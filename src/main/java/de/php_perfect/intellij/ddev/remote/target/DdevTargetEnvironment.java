@@ -115,9 +115,11 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
             @NotNull DownloadRoot downloadRoot
     ) {
         final Path localRoot = downloadRoot.getLocalRootPath();
-        final String mapped = localRoot != null ? executor.translateToRemotePath(localRoot.toString()) : null;
-        if (mapped != null && localRoot != null) {
-            return new BindMountedDownloadableVolume(localRoot, mapped);
+        if (localRoot != null) {
+            final String mapped = executor.translateToRemotePath(localRoot.toString());
+            if (mapped != null) {
+                return new BindMountedDownloadableVolume(localRoot, mapped);
+            }
         }
 
         final Path effectiveLocal = localRoot != null ? localRoot : Path.of(FileUtil.getTempDirectory(), "ddev-downloads");

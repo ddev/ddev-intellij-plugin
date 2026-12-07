@@ -11,15 +11,16 @@ import com.intellij.execution.target.TargetProgressIndicator;
 import com.intellij.openapi.project.Project;
 import de.php_perfect.intellij.ddev.remote.DdevContainerExecutor;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public final class DdevTargetEnvironmentRequest extends BaseTargetEnvironmentRequest {
     private static final @NotNull TargetPlatform UNIX_PLATFORM = new TargetPlatform(Platform.UNIX);
 
-    private final @NotNull Project project;
+    private final @Nullable Project project;
     private final @NotNull DdevTargetEnvironmentConfiguration configuration;
 
     public DdevTargetEnvironmentRequest(
-            @NotNull Project project,
+            @Nullable Project project,
             @NotNull DdevTargetEnvironmentConfiguration configuration
     ) {
         this.project = project;
@@ -51,6 +52,9 @@ public final class DdevTargetEnvironmentRequest extends BaseTargetEnvironmentReq
 
     @Override
     public @NotNull TargetEnvironment prepareEnvironment(@NotNull TargetProgressIndicator progressIndicator) throws ExecutionException {
+        if (this.project == null) {
+            throw new ExecutionException("Cannot prepare DDEV target environment without an open project");
+        }
         DdevContainerExecutor.getInstance(this.project).requireRunningDdevBinary();
         final DdevTargetEnvironment environment = new DdevTargetEnvironment(this, this.project, this.configuration);
         this.environmentPrepared(environment, progressIndicator);

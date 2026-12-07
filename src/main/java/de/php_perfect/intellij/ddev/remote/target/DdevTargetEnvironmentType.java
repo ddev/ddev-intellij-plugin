@@ -51,7 +51,7 @@ public final class DdevTargetEnvironmentType extends TargetEnvironmentType<DdevT
 
     @Override
     public @NotNull TargetEnvironmentRequest createEnvironmentRequest(
-            @NotNull Project project,
+            @Nullable Project project,
             @NotNull DdevTargetEnvironmentConfiguration config
     ) {
         return new DdevTargetEnvironmentRequest(project, config);

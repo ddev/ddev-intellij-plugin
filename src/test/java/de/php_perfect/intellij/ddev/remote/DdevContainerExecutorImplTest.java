@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.remote;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessOutput;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -40,6 +41,41 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void requireRunningFailsWhenBinaryNotConfigured() {
+        mockDdevState(null, true, Description.Status.RUNNING);
+
+        final DdevContainerExecutor executor = new DdevContainerExecutorImpl(this.getProject());
+        final ExecutionException ex = Assertions.assertThrows(ExecutionException.class, executor::requireRunningDdevBinary);
+        Assertions.assertNotNull(ex.getMessage());
+    }
+
+    @Test
+    void requireRunningFailsWhenProjectNotConfigured() {
+        mockDdevState("/usr/bin/ddev", false, Description.Status.RUNNING);
+
+        final DdevContainerExecutor executor = new DdevContainerExecutorImpl(this.getProject());
+        final ExecutionException ex = Assertions.assertThrows(ExecutionException.class, executor::requireRunningDdevBinary);
+        Assertions.assertNotNull(ex.getMessage());
+    }
+
+    @Test
+    void requireRunningFailsWhenDescriptionNull() {
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.isBinaryConfigured()).thenReturn(true);
+        Mockito.when(state.getDdevBinary()).thenReturn("/usr/bin/ddev");
+        Mockito.when(state.isConfigured()).thenReturn(true);
+        Mockito.when(state.getDescription()).thenReturn(null);
+
+        final DdevStateManager stateManager = Mockito.mock(DdevStateManager.class);
+        Mockito.when(stateManager.getState()).thenReturn(state);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, stateManager, this.getTestRootDisposable());
+
+        final DdevContainerExecutor executor = new DdevContainerExecutorImpl(this.getProject());
+        final ExecutionException ex = Assertions.assertThrows(ExecutionException.class, executor::requireRunningDdevBinary);
+        Assertions.assertTrue(ex.getMessage().contains("not running"));
+    }
+
+    @Test
     void requireRunningFailsWhenStopped() {
         mockDdevState("/usr/bin/ddev", true, Description.Status.STOPPED);
 
@@ -58,7 +94,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
 
     private void mockDdevState(String binary, boolean configured, Description.Status status) {
         final State state = Mockito.mock(State.class);
-        Mockito.when(state.isBinaryConfigured()).thenReturn(binary != null && !binary.isEmpty());
+        Mockito.when(state.isBinaryConfigured()).thenReturn(binary != null && !binary.isBlank());
         Mockito.when(state.getDdevBinary()).thenReturn(binary);
         Mockito.when(state.isConfigured()).thenReturn(configured);
         Mockito.when(state.getDescription()).thenReturn(Description.builder().name("demo").status(status).build());
@@ -93,6 +129,31 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                         "-q", "--",
                         "exec env 'JETBRAINS_REMOTE_RUN=1' 'XDEBUG_MODE=debug' 'php8.3' '-v' '-d' 'display_errors=1'"
                 ),
+                cmd.getParametersList().getList()
+        );
+    }
+
+    @Test
+    void buildsExecCommandLineDefaultsServiceAndOmitsBlankOptions() {
+        final Map<String, String> env = new HashMap<>();
+        env.put("", "ignored");
+        env.put(null, "ignored");
+        env.put("NULL_VAL", null);
+        env.put("PATH", "   ");
+
+        final GeneralCommandLine cmd = DdevContainerExecutorImpl.buildExecCommandLine(
+                "/usr/bin/ddev",
+                null,
+                "   ",
+                null,
+                env,
+                "php",
+                List.of()
+        );
+
+        Assertions.assertNull(cmd.getWorkDirectory());
+        Assertions.assertEquals(
+                List.of("exec", "-s", "web", "-q", "--", "exec 'php'"),
                 cmd.getParametersList().getList()
         );
     }
@@ -135,42 +196,173 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         final String basePath = this.getProject().getBasePath();
         Assertions.assertNotNull(basePath);
 
+        Assertions.assertNull(executor.translateToRemotePath(null));
+        Assertions.assertNull(executor.translateToRemotePath("  "));
         Assertions.assertEquals("/var/www/html", executor.translateToRemotePath(basePath));
+        Assertions.assertEquals("/var/www/html", executor.translateToRemotePath(basePath + "/"));
         Assertions.assertEquals("/var/www/html/src/index.php", executor.translateToRemotePath(basePath + "/src/index.php"));
+        Assertions.assertNull(executor.translateToRemotePath(basePath + "2/src/index.php"));
         Assertions.assertNull(executor.translateToRemotePath("/opt/phpstorm/plugins/javascript"));
         Assertions.assertNull(executor.translateToRemotePath("/tmp/some-upload"));
         Assertions.assertNull(executor.translateToRemotePath("/completely/unrelated/path"));
 
+        Assertions.assertNull(executor.translateToLocalPath(null));
+        Assertions.assertNull(executor.translateToLocalPath("  "));
         Assertions.assertEquals(basePath, executor.translateToLocalPath("/var/www/html"));
+        Assertions.assertEquals(basePath, executor.translateToLocalPath("/var/www/html/"));
         Assertions.assertEquals(basePath + "/src/index.php", executor.translateToLocalPath("/var/www/html/src/index.php"));
+        Assertions.assertNull(executor.translateToLocalPath("/var/www/html2/index.php"));
         Assertions.assertNull(executor.translateToLocalPath("/tmp/other"));
     }
 
     @Test
-    void writesDirectoryAsValidTarArchive() throws IOException {
+    void writesDirectoryAndSingleFileAsValidTarArchive() throws IOException {
         final Path tempDir = Files.createTempDirectory("ddev-tar-test");
         try {
-            Files.writeString(tempDir.resolve("a.txt"), "hello", StandardCharsets.UTF_8);
+            final Path regularFile = tempDir.resolve("a.txt");
+            Files.writeString(regularFile, "hello", StandardCharsets.UTF_8);
+            final Path execFile = tempDir.resolve("run.sh");
+            Files.writeString(execFile, "#!/bin/sh\necho hi\n", StandardCharsets.UTF_8);
+            Assertions.assertTrue(execFile.toFile().setExecutable(true));
             Files.createDirectories(tempDir.resolve("nested"));
             Files.writeString(tempDir.resolve("nested/b.php"), "<?php echo 1;", StandardCharsets.UTF_8);
 
-            final ByteArrayOutputStream out = new ByteArrayOutputStream();
-            DdevContainerExecutorImpl.writeDirectoryAsTar(tempDir, out);
+            try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                DdevContainerExecutorImpl.writeDirectoryAsTar(tempDir, out);
 
-            final Map<String, String> extracted = new HashMap<>();
-            try (TarArchiveInputStream tarIn = new TarArchiveInputStream(new ByteArrayInputStream(out.toByteArray()))) {
-                TarArchiveEntry entry;
-                while ((entry = tarIn.getNextEntry()) != null) {
-                    if (!entry.isDirectory()) {
-                        extracted.put(entry.getName(), new String(tarIn.readAllBytes(), StandardCharsets.UTF_8));
+                final Map<String, String> extracted = new HashMap<>();
+                try (TarArchiveInputStream tarIn = new TarArchiveInputStream(new ByteArrayInputStream(out.toByteArray()))) {
+                    TarArchiveEntry entry;
+                    while ((entry = tarIn.getNextEntry()) != null) {
+                        if (!entry.isDirectory()) {
+                            extracted.put(entry.getName(), new String(tarIn.readAllBytes(), StandardCharsets.UTF_8));
+                        }
                     }
                 }
+
+                Assertions.assertEquals("hello", extracted.get("a.txt"));
+                Assertions.assertEquals("<?php echo 1;", extracted.get("nested/b.php"));
+                Assertions.assertTrue(extracted.containsKey("run.sh"));
             }
 
-            Assertions.assertEquals("hello", extracted.get("a.txt"));
-            Assertions.assertEquals("<?php echo 1;", extracted.get("nested/b.php"));
+            try (ByteArrayOutputStream singleOut = new ByteArrayOutputStream()) {
+                DdevContainerExecutorImpl.writeDirectoryAsTar(regularFile, singleOut);
+                try (TarArchiveInputStream tarIn = new TarArchiveInputStream(new ByteArrayInputStream(singleOut.toByteArray()))) {
+                    final TarArchiveEntry entry = tarIn.getNextEntry();
+                    Assertions.assertNotNull(entry);
+                    Assertions.assertEquals("a.txt", entry.getName());
+                    Assertions.assertEquals("hello", new String(tarIn.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
         } finally {
-            Files.walk(tempDir).sorted((a, b) -> b.compareTo(a)).forEach(p -> p.toFile().delete());
+            deleteRecursively(tempDir);
+        }
+    }
+
+    @Test
+    void executesCommandsAndTransfersFilesThroughFakeDdevBinary() throws Exception {
+        final Path sandbox = Files.createTempDirectory("ddev-fake-bin");
+        Files.createDirectories(Path.of(this.getProject().getBasePath()));
+        try {
+            final Path fakeDdev = createFakeDdevScript(sandbox, false);
+            mockDdevState(fakeDdev.toString(), true, Description.Status.RUNNING);
+
+            final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject());
+
+            final ProcessOutput output = executor.executeAndCapture("web", null, Map.of("MY_VAR", "42"), "sh", List.of("-c", "echo $MY_VAR"));
+            Assertions.assertEquals(0, output.getExitCode());
+            Assertions.assertEquals("42", output.getStdout().trim());
+
+            // Upload & download single file
+            final Path remoteFile = sandbox.resolve("remote-root/sub/hello.txt");
+            executor.uploadFile("web", "payload".getBytes(StandardCharsets.UTF_8), remoteFile.toString());
+            Assertions.assertEquals("payload", Files.readString(remoteFile, StandardCharsets.UTF_8));
+
+            final byte[] downloaded = executor.downloadFile("web", remoteFile.toString());
+            Assertions.assertEquals("payload", new String(downloaded, StandardCharsets.UTF_8));
+
+            // Upload directory with caching, cache hit, cache invalidation on missing dir, and clearUploadCache
+            final Path localUpload = sandbox.resolve("local-upload");
+            Files.createDirectories(localUpload.resolve("dir"));
+            Files.writeString(localUpload.resolve("dir/file.txt"), "v1", StandardCharsets.UTF_8);
+
+            final Path remoteUpload = sandbox.resolve("remote-upload");
+            executor.uploadDirectory("web", localUpload, remoteUpload.toString(), "cache-key-1");
+            Assertions.assertEquals("v1", Files.readString(remoteUpload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
+
+            // Modify local file: cache hit should skip re-upload while remote dir exists
+            Files.writeString(localUpload.resolve("dir/file.txt"), "v2", StandardCharsets.UTF_8);
+            executor.uploadDirectory("web", localUpload, remoteUpload.toString(), "cache-key-1");
+            Assertions.assertEquals("v1", Files.readString(remoteUpload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
+
+            // Delete remote dir: stale cache entry should detect missing dir and re-upload
+            executor.deleteRemotePath("web", remoteUpload.toString());
+            Assertions.assertFalse(Files.exists(remoteUpload));
+            executor.uploadDirectory("web", localUpload, remoteUpload.toString(), "cache-key-1");
+            Assertions.assertEquals("v2", Files.readString(remoteUpload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
+
+            // clearUploadCache forces re-upload
+            Files.writeString(localUpload.resolve("dir/file.txt"), "v3", StandardCharsets.UTF_8);
+            executor.clearUploadCache();
+            executor.uploadDirectory("web", localUpload, remoteUpload.toString(), "cache-key-1");
+            Assertions.assertEquals("v3", Files.readString(remoteUpload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
+
+            // Download directory
+            final Path localDownload = sandbox.resolve("local-download");
+            executor.downloadDirectory("web", remoteUpload.toString(), localDownload);
+            Assertions.assertEquals("v3", Files.readString(localDownload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
+
+            // Missing local dir throws IOException
+            final Path missingDir = sandbox.resolve("does-not-exist");
+            Assertions.assertThrows(IOException.class, () -> executor.uploadDirectory("web", missingDir, remoteUpload.toString(), null));
+        } finally {
+            deleteRecursively(sandbox);
+        }
+    }
+
+    @Test
+    void transferOperationsThrowIoExceptionWhenDdevExitsNonZero() throws Exception {
+        final Path sandbox = Files.createTempDirectory("ddev-fail-bin");
+        Files.createDirectories(Path.of(this.getProject().getBasePath()));
+        try {
+            final Path failingDdev = createFakeDdevScript(sandbox, true);
+            mockDdevState(failingDdev.toString(), true, Description.Status.RUNNING);
+
+            final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject());
+            final Path localDir = sandbox.resolve("src");
+            Files.createDirectories(localDir);
+            Files.writeString(localDir.resolve("a.txt"), "x", StandardCharsets.UTF_8);
+
+            Assertions.assertThrows(IOException.class, () -> executor.uploadDirectory("web", localDir, "/tmp/out", null));
+            Assertions.assertThrows(IOException.class, () -> executor.uploadFile("web", new byte[]{1, 2}, "/tmp/out/f"));
+            Assertions.assertThrows(IOException.class, () -> executor.downloadFile("web", "/tmp/out/f"));
+            Assertions.assertThrows(IOException.class, () -> executor.downloadDirectory("web", "/tmp/out", sandbox.resolve("dl")));
+        } finally {
+            deleteRecursively(sandbox);
+        }
+    }
+
+    private static Path createFakeDdevScript(Path dir, boolean alwaysFail) throws IOException {
+        final Path script = dir.resolve(alwaysFail ? "fake-ddev-fail.sh" : "fake-ddev.sh");
+        final String body = alwaysFail
+                ? "#!/bin/sh\necho 'simulated failure' >&2\nexit 1\n"
+                : "#!/bin/sh\n"
+                + "while [ $# -gt 0 ]; do\n"
+                + "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
+                + "  shift\n"
+                + "done\n"
+                + "exec sh -c \"$1\"\n";
+        Files.writeString(script, body, StandardCharsets.UTF_8);
+        Assertions.assertTrue(script.toFile().setExecutable(true));
+        return script;
+    }
+
+    private static void deleteRecursively(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (var walk = Files.walk(dir)) {
+            walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> p.toFile().delete());
         }
     }
 }

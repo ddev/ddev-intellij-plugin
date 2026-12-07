@@ -8,7 +8,6 @@ import com.jetbrains.php.config.interpreters.PhpSdkHelpersManager;
 import com.jetbrains.php.remote.PhpRemoteTransfer;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
 import de.php_perfect.intellij.ddev.remote.DdevContainerExecutor;
-import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 

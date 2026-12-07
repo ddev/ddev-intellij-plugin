@@ -157,10 +157,7 @@ public final class NodeInterpreterProviderImpl implements NodeInterpreterProvide
 
         final NodeJSRemoteInterpreterManager nodeRemoteInterpreterManager = NodeJSRemoteInterpreterManager.getInstance();
         try {
-            final PathMappingSettings gathered = nodeRemoteInterpreterManager.setupMappings(this.project, sdkData);
-            if (gathered != null) {
-                mappings.addAll(gathered);
-            }
+            mappings.addAll(nodeRemoteInterpreterManager.setupMappings(this.project, sdkData));
         } catch (ExecutionException ignored) {
             // Project root mapping above is already configured
         }

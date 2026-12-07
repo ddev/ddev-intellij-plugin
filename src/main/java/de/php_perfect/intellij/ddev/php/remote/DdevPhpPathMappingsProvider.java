@@ -13,6 +13,7 @@ import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public final class DdevPhpPathMappingsProvider extends PathMappingProviderEx {
     private static final @NotNull PathMappingType DDEV_PHP_MAPPING_TYPE = new PathMappingType(
@@ -31,7 +32,7 @@ public final class DdevPhpPathMappingsProvider extends PathMappingProviderEx {
     }
 
     @Override
-    public boolean accepts(@NotNull RemoteSdkAdditionalData data) {
+    public boolean accepts(@Nullable RemoteSdkAdditionalData data) {
         return data instanceof PhpRemoteSdkAdditionalData
                 && data.getRemoteConnectionType() instanceof DdevCredentialsType;
     }

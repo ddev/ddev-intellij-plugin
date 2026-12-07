@@ -31,9 +31,16 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
             int timeout
     ) throws ExecutionException, IOException {
         final String service = DdevPhpRemoteProcessManager.resolveServiceName(this.sdkData);
-        this.remoteTempDir = REMOTE_TMP_ROOT + "/" + UUID.randomUUID();
+        this.remoteTempDir = new StringBuilder(REMOTE_TMP_ROOT)
+                .append('/')
+                .append(UUID.randomUUID())
+                .toString();
         final String suffix = extension.isEmpty() || extension.startsWith(".") ? extension : "." + extension;
-        final String remotePath = this.remoteTempDir + "/" + name + suffix;
+        final String remotePath = new StringBuilder(this.remoteTempDir)
+                .append('/')
+                .append(name)
+                .append(suffix)
+                .toString();
 
         DdevContainerExecutor.getInstance(project).uploadFile(service, content.getBytes(StandardCharsets.UTF_8), remotePath);
         return remotePath;

@@ -1,10 +1,23 @@
 package de.php_perfect.intellij.ddev.php.remote;
 
 import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.configurations.RunConfiguration;
+import com.intellij.execution.configurations.coverage.CoverageEnabledConfiguration;
+import com.intellij.execution.process.ProcessEvent;
+import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.process.ProcessOutput;
+import com.intellij.remote.RemoteSdkAdditionalData;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.PathMappingSettings;
 import com.jetbrains.php.remote.PhpRemoteProcessManager;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
+import com.jetbrains.php.run.PhpRunConfiguration;
+import com.jetbrains.php.settingsSummary.util.PhpCredentialsContribution;
+import de.php_perfect.intellij.ddev.remote.DdevContainerExecutor;
 import de.php_perfect.intellij.ddev.remote.DdevContainerExecutorImpl;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
@@ -12,7 +25,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
@@ -31,10 +51,12 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
     @Test
     void processManagerIsDiscoveredForDdevCredentials() throws ExecutionException {
         final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
+        final PhpRemoteSdkAdditionalData nonDdev = createNonDdevPhpSdkData();
 
         final PhpRemoteProcessManager manager = PhpRemoteProcessManager.getInstance(sdkData);
         Assertions.assertInstanceOf(DdevPhpRemoteProcessManager.class, manager);
         Assertions.assertTrue(manager.accepts(sdkData));
+        Assertions.assertFalse(manager.accepts(nonDdev));
         Assertions.assertSame(DdevPhpRemoteProcessRunner.getInstance(), manager.getRemoteProcessRunner(sdkData));
         Assertions.assertInstanceOf(DdevPhpSdkHelpersManager.class, manager.getSdkHelpersManager(sdkData));
         Assertions.assertInstanceOf(DdevPhpCoverageResultManager.class, manager.getCoverageResultManager(sdkData));
@@ -45,6 +67,12 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
                 Map.of("ddev.project", "my-project", "ddev.service", "web"),
                 manager.getSdkProperties(sdkData)
         );
+        Assertions.assertEquals(Map.of(), manager.getSdkProperties(nonDdev));
+        Assertions.assertEquals("web", DdevPhpRemoteProcessManager.resolveServiceName(nonDdev));
+
+        final PhpRemoteSdkAdditionalData customService = new PhpRemoteSdkAdditionalData("php8.3");
+        customService.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), new DdevCredentialsHolder("my-project", "worker"));
+        Assertions.assertEquals("worker", DdevPhpRemoteProcessManager.resolveServiceName(customService));
     }
 
     @Test
@@ -53,14 +81,42 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         final DdevCredentialsHolder valid = new DdevCredentialsHolder("my-project");
         final DdevCredentialsHolder invalid = new DdevCredentialsHolder("");
 
+        Assertions.assertSame(DdevCredentialsType.getInstance(), contribution.getType());
+        Assertions.assertEquals(PhpCredentialsContribution.class, contribution.getLanguageContributionClass());
+        Assertions.assertSame(contribution, contribution.getLanguageContribution());
         Assertions.assertEquals("my-project", contribution.suggestName(valid, null));
+        Assertions.assertEquals("DDEV", contribution.suggestName(invalid, null));
         Assertions.assertEquals("DDEV (my-project:web)", contribution.getConnectionPresentableName(valid));
+        Assertions.assertEquals("DDEV", contribution.getConnectionPresentableName(invalid));
         Assertions.assertNull(contribution.validate(this.getProject(), valid));
-        Assertions.assertNotNull(contribution.validate(this.getProject(), invalid));
+        Assertions.assertNotNull(contribution.validate(null, invalid));
 
         final StringBuilder settings = new StringBuilder();
         contribution.collectSettings(valid, settings);
         Assertions.assertTrue(settings.toString().contains("my-project"));
+    }
+
+    @Test
+    void phpPathMappingsProviderMapsScratchesWhenConfigured() {
+        final DdevPhpPathMappingsProvider provider = new DdevPhpPathMappingsProvider();
+        final PhpRemoteSdkAdditionalData ddevData = createDdevPhpSdkData("my-project", "php8.3");
+        final PhpRemoteSdkAdditionalData nonDdev = createNonDdevPhpSdkData();
+
+        Assertions.assertNotNull(provider.getMappingType());
+        Assertions.assertEquals("DDEV", provider.getProviderPresentableName(ddevData));
+        Assertions.assertFalse(provider.accepts(null));
+        Assertions.assertFalse(provider.accepts(nonDdev));
+        Assertions.assertFalse(provider.accepts(Mockito.mock(RemoteSdkAdditionalData.class)));
+        Assertions.assertTrue(provider.accepts(ddevData));
+
+        final PhpRemoteSdkAdditionalData spied = Mockito.spy(ddevData);
+        Mockito.doReturn("").when(spied).getScratchesPath();
+        Assertions.assertTrue(provider.getPathMappingSettings(this.getProject(), spied).getPathMappings().isEmpty());
+
+        Mockito.doReturn("/tmp/.phpstorm_scratches").when(spied).getScratchesPath();
+        final PathMappingSettings mapped = provider.getPathMappingSettings(this.getProject(), spied);
+        Assertions.assertEquals(1, mapped.getPathMappings().size());
+        Assertions.assertEquals("/tmp/.phpstorm_scratches", mapped.getPathMappings().get(0).getRemoteRoot());
     }
 
     @Test
@@ -72,33 +128,192 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void helpersManagerResolvesScriptPath() {
-        final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
-        sdkData.setHelpersPath("/tmp/.phpstorm_helpers");
+    void helpersManagerResolvesAndUploadsHelpers() throws Exception {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
 
-        final DdevPhpSdkHelpersManager helpersManager = new DdevPhpSdkHelpersManager(sdkData);
-        Assertions.assertEquals("/tmp/.phpstorm_helpers/phpinfo.php", helpersManager.getHelperScript("phpinfo.php", null));
+        final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
+        sdkData.setHelpersPath("");
+        final DdevPhpSdkHelpersManager defaultHelpers = new DdevPhpSdkHelpersManager(sdkData);
+        Assertions.assertEquals(DdevPhpSdkHelpersManager.DEFAULT_HELPERS_DIR + "/phpinfo.php", defaultHelpers.getHelperScript("phpinfo.php", null));
+
+        sdkData.setHelpersPath("/tmp/.custom_helpers");
+        final DdevPhpSdkHelpersManager customHelpers = new DdevPhpSdkHelpersManager(sdkData);
+        Assertions.assertEquals("/tmp/.custom_helpers/phpinfo.php", customHelpers.getHelperScript("phpinfo.php", null));
+
+        customHelpers.update(this.getProject(), null);
+        Mockito.verify(executor).uploadDirectory(Mockito.eq("web"), Mockito.any(Path.class), Mockito.eq("/tmp/.custom_helpers"), Mockito.startsWith("phpstorm-helpers:"));
+
+        Mockito.doThrow(new IOException("disk full")).when(executor)
+                .uploadDirectory(Mockito.anyString(), Mockito.any(Path.class), Mockito.anyString(), Mockito.anyString());
+        Assertions.assertThrows(ExecutionException.class, () -> customHelpers.update(this.getProject(), null));
     }
 
     @Test
-    void runnerResolvesWorkDirAndEnvironment() {
-        final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject());
+    void sdkFileTransferCreatesAndDeletesRemoteFiles() throws Exception {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+
+        final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
+        final DdevPhpSdkFileTransfer transfer = new DdevPhpSdkFileTransfer(sdkData);
+
+        // Deleting before creating is a no-op
+        transfer.delete(this.getProject(), 5, true);
+        Mockito.verify(executor, Mockito.never()).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+
+        final String pathWithExt = transfer.createFile(this.getProject(), "probe", "php", "<?php echo 1;", 5);
+        Assertions.assertTrue(pathWithExt.startsWith("/tmp/.phpstorm_ddev_tmp/"));
+        Assertions.assertTrue(pathWithExt.endsWith("/probe.php"));
+        Mockito.verify(executor).uploadFile("web", "<?php echo 1;".getBytes(StandardCharsets.UTF_8), pathWithExt);
+
+        transfer.delete(this.getProject(), 5, false);
+        Mockito.verify(executor).deleteRemotePath(Mockito.eq("web"), Mockito.startsWith("/tmp/.phpstorm_ddev_tmp/"));
+
+        final String pathDotExt = transfer.createFile(this.getProject(), "probe", ".inc", "x", 5);
+        Assertions.assertTrue(pathDotExt.endsWith("/probe.inc"));
+        final String pathEmptyExt = transfer.createFile(this.getProject(), "probe", "", "y", 5);
+        Assertions.assertTrue(pathEmptyExt.endsWith("/probe"));
+
+        // Failure handling for throwIfFailed = false vs true
+        Mockito.doThrow(new ExecutionException("rm failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+        Assertions.assertDoesNotThrow(() -> transfer.delete(this.getProject(), 5, false));
+
+        transfer.createFile(this.getProject(), "probe", "php", "z", 5);
+        Assertions.assertThrows(ExecutionException.class, () -> transfer.delete(this.getProject(), 5, true));
+    }
+
+    @Test
+    void coverageResultManagerDownloadsAndCleansUpCoverage() throws Exception {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+
+        final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
+        final DdevPhpCoverageResultManager manager = new DdevPhpCoverageResultManager(sdkData);
+
+        // Calling copyFromRemote before processCoverageFile is a no-op
+        manager.copyFromRemote(this.getProject());
+        Mockito.verify(executor, Mockito.never()).downloadFile(Mockito.anyString(), Mockito.anyString());
+
+        final Path tempDir = Files.createTempDirectory("ddev-cov-test");
+        try {
+            final Path localTarget = tempDir.resolve("nested/clover.xml");
+            final String remotePath = manager.processCoverageFile(localTarget.toString());
+            Assertions.assertTrue(remotePath.startsWith("/tmp/.phpstorm_ddev_coverage/"));
+            Assertions.assertTrue(remotePath.endsWith("/clover.xml"));
+
+            Mockito.when(executor.downloadFile("web", remotePath))
+                    .thenReturn("<coverage/>".getBytes(StandardCharsets.UTF_8));
+
+            final PhpRunConfiguration runConfig = findRealPhpRunConfiguration();
+            Assertions.assertNotNull(runConfig);
+
+            final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+            manager.attachToProcess(this.getProject(), runConfig, handler, null);
+
+            final ArgumentCaptor<ProcessListener> listenerCaptor = ArgumentCaptor.forClass(ProcessListener.class);
+            Mockito.verify(handler).addProcessListener(listenerCaptor.capture());
+            listenerCaptor.getValue().processTerminated(new ProcessEvent(handler, 0));
+
+            Assertions.assertEquals("<coverage/>", Files.readString(localTarget, StandardCharsets.UTF_8));
+            Mockito.verify(executor).deleteRemotePath(Mockito.eq("web"), Mockito.startsWith("/tmp/.phpstorm_ddev_coverage/"));
+
+            // Download failure and cleanup failure are handled gracefully
+            Mockito.when(executor.downloadFile("web", remotePath)).thenThrow(new ExecutionException("missing"));
+            Mockito.doThrow(new ExecutionException("rm failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+            Assertions.assertDoesNotThrow(() -> manager.copyFromRemote(this.getProject()));
+        } finally {
+            try (var walk = Files.walk(tempDir)) {
+                walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> p.toFile().delete());
+            }
+        }
+    }
+
+    @Test
+    void runnerExecutesProcessesAndResolvesWorkDirAndEnvironment() throws Exception {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        final ProcessOutput expectedOutput = new ProcessOutput("PHP 8.3.0", "", 0, false, false);
+        final Process expectedProcess = Mockito.mock(Process.class);
+        Mockito.when(executor.executeAndCapture(
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyMap(),
+                Mockito.anyString(),
+                Mockito.anyList()
+        )).thenReturn(expectedOutput);
+        Mockito.when(executor.startExecProcess(
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyMap(),
+                Mockito.anyString(),
+                Mockito.anyList()
+        )).thenReturn(expectedProcess);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+
+        final PhpRemoteSdkAdditionalData sdkData = Mockito.spy(createDdevPhpSdkData("my-project", "php8.3"));
+        sdkData.setHelpersPath("/tmp/.phpstorm_helpers");
+        Mockito.doReturn("/tmp/.phpstorm_scratches").when(sdkData).getScratchesPath();
+
+        final DdevPhpRemoteProcessRunner runner = DdevPhpRemoteProcessRunner.getInstance();
+        Assertions.assertTrue(runner.canRunBackgroundProcess(this.getProject(), sdkData));
+
+        final GeneralCommandLine cmd = new GeneralCommandLine("php8.3", "-v").withEnvironment("FOO", "bar");
+        Assertions.assertSame(expectedOutput, runner.getProcessOutput(this.getProject(), sdkData, cmd, "Check PHP", null));
+        Assertions.assertSame(expectedProcess, runner.getRemoteProcess(this.getProject(), sdkData, cmd));
+        Assertions.assertSame(expectedProcess, runner.getRemoteBackgroundProcess(this.getProject(), sdkData, cmd));
+        Assertions.assertSame(expectedProcess, runner.startRemoteProcessWithoutHelpers(this.getProject(), sdkData, cmd, true));
+
+        Mockito.verify(executor).executeAndCapture(
+                Mockito.eq("web"),
+                Mockito.eq("/var/www/html"),
+                Mockito.argThat(env -> "1".equals(env.get("JETBRAINS_REMOTE_RUN")) && "bar".equals(env.get("FOO"))),
+                Mockito.eq("php8.3"),
+                Mockito.eq(List.of("-v"))
+        );
+        Mockito.verify(executor, Mockito.times(3)).startExecProcess(
+                Mockito.eq("web"),
+                Mockito.eq("/var/www/html"),
+                Mockito.anyMap(),
+                Mockito.eq("php8.3"),
+                Mockito.eq(List.of("-v"))
+        );
+
+        final DdevContainerExecutorImpl realExecutor = new DdevContainerExecutorImpl(this.getProject());
         final String basePath = this.getProject().getBasePath();
         Assertions.assertNotNull(basePath);
 
-        final GeneralCommandLine cmd = new GeneralCommandLine("php8.3", "-v")
-                .withWorkDirectory(basePath + "/tests")
-                .withEnvironment("FOO", "bar");
+        Assertions.assertEquals("/var/www/html", DdevPhpRemoteProcessRunner.resolveRemoteWorkDir(realExecutor, new GeneralCommandLine("php")));
+        Assertions.assertEquals("/var/www/html/tests", DdevPhpRemoteProcessRunner.resolveRemoteWorkDir(realExecutor, new GeneralCommandLine("php").withWorkDirectory(basePath + "/tests")));
+        Assertions.assertEquals("/var/www/html", DdevPhpRemoteProcessRunner.resolveRemoteWorkDir(realExecutor, new GeneralCommandLine("php").withWorkDirectory("/var/www/html")));
+        Assertions.assertEquals("/var/www/html/app", DdevPhpRemoteProcessRunner.resolveRemoteWorkDir(realExecutor, new GeneralCommandLine("php").withWorkDirectory("/var/www/html/app")));
+        Assertions.assertEquals("/var/www/html", DdevPhpRemoteProcessRunner.resolveRemoteWorkDir(realExecutor, new GeneralCommandLine("php").withWorkDirectory("/opt/unrelated")));
 
-        Assertions.assertEquals("/var/www/html/tests", DdevPhpRemoteProcessRunner.resolveRemoteWorkDir(executor, cmd));
         final Map<String, String> env = DdevPhpRemoteProcessRunner.buildEnvironment(cmd);
         Assertions.assertEquals("1", env.get("JETBRAINS_REMOTE_RUN"));
         Assertions.assertEquals("bar", env.get("FOO"));
+    }
+
+    private PhpRunConfiguration findRealPhpRunConfiguration() {
+        for (ConfigurationType type : ConfigurationType.CONFIGURATION_TYPE_EP.getExtensionList()) {
+            for (var factory : type.getConfigurationFactories()) {
+                final RunConfiguration cfg = factory.createTemplateConfiguration(this.getProject());
+                if (cfg instanceof PhpRunConfiguration phpCfg && CoverageEnabledConfiguration.isApplicableTo(phpCfg)) {
+                    return phpCfg;
+                }
+            }
+        }
+        return null;
     }
 
     private static PhpRemoteSdkAdditionalData createDdevPhpSdkData(String projectName, String phpBinary) {
         final PhpRemoteSdkAdditionalData sdkData = new PhpRemoteSdkAdditionalData(phpBinary);
         sdkData.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), new DdevCredentialsHolder(projectName));
         return sdkData;
+    }
+
+    private static PhpRemoteSdkAdditionalData createNonDdevPhpSdkData() {
+        final PhpRemoteSdkAdditionalData data = Mockito.mock(PhpRemoteSdkAdditionalData.class, Mockito.RETURNS_DEEP_STUBS);
+        Mockito.when(data.getRemoteConnectionType()).thenReturn(null);
+        Mockito.when(data.connectionCredentials().getCredentials()).thenReturn("other");
+        return data;
     }
 }

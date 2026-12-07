@@ -38,7 +38,12 @@ public final class DdevPhpCoverageResultManager extends PhpCoverageResultManager
     public @NotNull String processCoverageFile(@NotNull String localPath) {
         this.localPath = localPath;
         final String fileName = Path.of(localPath).getFileName().toString();
-        this.remotePath = COVERAGE_ROOT + "/" + UUID.randomUUID() + "/" + fileName;
+        this.remotePath = new StringBuilder(COVERAGE_ROOT)
+                .append('/')
+                .append(UUID.randomUUID())
+                .append('/')
+                .append(fileName)
+                .toString();
         return this.remotePath;
     }
 

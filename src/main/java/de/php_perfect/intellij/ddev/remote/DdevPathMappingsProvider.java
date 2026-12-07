@@ -8,6 +8,7 @@ import com.intellij.remote.ext.PathMappingType;
 import com.intellij.util.PathMappingSettings;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public final class DdevPathMappingsProvider extends PathMappingProviderEx {
     public static final @NotNull String CONTAINER_PROJECT_ROOT = "/var/www/html";
@@ -28,8 +29,8 @@ public final class DdevPathMappingsProvider extends PathMappingProviderEx {
     }
 
     @Override
-    public boolean accepts(@NotNull RemoteSdkAdditionalData data) {
-        return data.getRemoteConnectionType() instanceof DdevCredentialsType;
+    public boolean accepts(@Nullable RemoteSdkAdditionalData data) {
+        return data != null && data.getRemoteConnectionType() instanceof DdevCredentialsType;
     }
 
     @Override

@@ -2,15 +2,23 @@ package de.php_perfect.intellij.ddev.remote;
 
 import com.intellij.remote.RemoteSdkAdditionalData;
 import com.intellij.remote.ext.CannotLoadCredentialsException;
+import com.intellij.remote.ext.CredentialsLanguageContribution;
 import com.intellij.remote.ext.RemoteCredentialsHandler;
+import com.intellij.remote.ui.BundleAccessor;
+import com.intellij.remote.ui.RemoteSdkEditorForm;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.PathMappingSettings;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.state.State;
 import org.jdom.Element;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 final class DdevCredentialsTypeTest extends BasePlatformTestCase {
     @Override
@@ -29,9 +37,44 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
     void extensionIsRegisteredWithPrefix() {
         final DdevCredentialsType type = DdevCredentialsType.getInstance();
         Assertions.assertEquals("DDEV", type.getName());
+        Assertions.assertEquals(100, type.getWeight());
         Assertions.assertTrue(type.hasPrefix("dbst://"));
         Assertions.assertTrue(type.hasPrefix("dbst://ddev/my-project/"));
         Assertions.assertFalse(type.hasPrefix("docker-compose://foo"));
+        Assertions.assertTrue(type.isAvailable(Mockito.mock(CredentialsLanguageContribution.class)));
+        Assertions.assertEquals("php", type.getDefaultInterpreterPath(Mockito.mock(BundleAccessor.class)));
+        Assertions.assertInstanceOf(
+                DdevCredentialsEditor.class,
+                type.createEditor(this.getProject(), Mockito.mock(CredentialsLanguageContribution.class), Mockito.mock(RemoteSdkEditorForm.class))
+        );
+    }
+
+    @Test
+    void credentialsHolderDefaultsAndEquality() {
+        final DdevCredentialsHolder defaultHolder = new DdevCredentialsHolder();
+        Assertions.assertEquals("", defaultHolder.getProjectName());
+        Assertions.assertEquals("web", defaultHolder.getServiceName());
+
+        final DdevCredentialsHolder emptyService = new DdevCredentialsHolder("site", "");
+        Assertions.assertEquals("web", emptyService.getServiceName());
+        emptyService.setServiceName("");
+        Assertions.assertEquals("web", emptyService.getServiceName());
+        emptyService.setServiceName("worker");
+        Assertions.assertEquals("worker", emptyService.getServiceName());
+
+        final DdevCredentialsHolder a = new DdevCredentialsHolder("site", "web");
+        final DdevCredentialsHolder b = new DdevCredentialsHolder("site", "web");
+        final DdevCredentialsHolder diffProject = new DdevCredentialsHolder("other", "web");
+        final DdevCredentialsHolder diffService = new DdevCredentialsHolder("site", "db");
+
+        Assertions.assertEquals(a, a);
+        Assertions.assertEquals(a, b);
+        Assertions.assertEquals(a.hashCode(), b.hashCode());
+        Assertions.assertNotEquals(a, null);
+        Assertions.assertNotEquals(a, "site");
+        Assertions.assertNotEquals(a, diffProject);
+        Assertions.assertNotEquals(a, diffService);
+        Assertions.assertTrue(a.toString().contains("site"));
     }
 
     @Test
@@ -42,6 +85,7 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
 
         Assertions.assertEquals("dbst://ddev/my-site/", saveHandler.getId());
         Assertions.assertEquals("DDEV my-site (php8.3)", saveHandler.getPresentableDetails("php8.3"));
+        Assertions.assertEquals("DDEV (php8.3)", type.getHandler(new DdevCredentialsHolder()).getPresentableDetails("php8.3"));
 
         final Element element = new Element("credentials");
         saveHandler.save(element);
@@ -49,6 +93,14 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
         final DdevCredentialsHolder loaded = type.createCredentials();
         type.getHandler(loaded).load(element);
         Assertions.assertEquals(original, loaded);
+
+        // Missing service attribute falls back to default service
+        final Element projectOnly = new Element("credentials");
+        projectOnly.setAttribute("DDEV_PROJECT_NAME", "only-name");
+        final DdevCredentialsHolder loadedDefault = type.createCredentials();
+        type.getHandler(loadedDefault).load(projectOnly);
+        Assertions.assertEquals("only-name", loadedDefault.getProjectName());
+        Assertions.assertEquals("web", loadedDefault.getServiceName());
     }
 
     @Test
@@ -77,18 +129,43 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
     }
 
     @Test
-    void editorValidatesAndSavesCredentials() {
+    void editorPrefillsValidatesAndSavesCredentials() {
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().name("prefilled-proj").build());
+        final DdevStateManager stateManager = Mockito.mock(DdevStateManager.class);
+        Mockito.when(stateManager.getState()).thenReturn(state);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, stateManager, this.getTestRootDisposable());
+
         final DdevCredentialsEditor editor = new DdevCredentialsEditor(this.getProject());
+        Assertions.assertEquals("DDEV", editor.getName());
+        Assertions.assertNotNull(editor.getMainPanel());
+        Assertions.assertNull(editor.validate());
+
+        final DdevCredentialsHolder fromPrefill = new DdevCredentialsHolder();
+        editor.saveCredentials(fromPrefill);
+        Assertions.assertEquals("prefilled-proj", fromPrefill.getProjectName());
+        Assertions.assertEquals("web", fromPrefill.getServiceName());
+
+        // Blank project name fails validate + validateFinal, and onSelected re-prefills
         editor.init(new DdevCredentialsHolder("", "web"));
         Assertions.assertNotNull(editor.validate());
-
-        editor.init(new DdevCredentialsHolder("demo", "web"));
+        Assertions.assertNotNull(editor.validateFinal(() -> Mockito.mock(RemoteSdkAdditionalData.class), s -> {}));
+        editor.onSelected();
         Assertions.assertNull(editor.validate());
+
+        // Blank service name fails validation
+        editor.init(new DdevCredentialsHolder("demo", "web"));
+        editor.onSelected(); // already filled -> keeps "demo"
+        Assertions.assertNull(editor.validateFinal(() -> Mockito.mock(RemoteSdkAdditionalData.class), s -> {}));
 
         final DdevCredentialsHolder saved = new DdevCredentialsHolder();
         editor.saveCredentials(saved);
         Assertions.assertEquals("demo", saved.getProjectName());
         Assertions.assertEquals("web", saved.getServiceName());
+
+        // Null project constructor works safely
+        final DdevCredentialsEditor nullProjectEditor = new DdevCredentialsEditor(null);
+        Assertions.assertNotNull(nullProjectEditor.validate());
     }
 
     @Test
@@ -97,7 +174,12 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
         final PhpRemoteSdkAdditionalData data = new PhpRemoteSdkAdditionalData("php8.3");
         data.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), new DdevCredentialsHolder("demo"));
 
+        Assertions.assertNotNull(provider.getMappingType());
+        Assertions.assertEquals("DDEV", provider.getProviderPresentableName(data));
+        Assertions.assertFalse(provider.accepts(null));
+        Assertions.assertFalse(provider.accepts(Mockito.mock(RemoteSdkAdditionalData.class)));
         Assertions.assertTrue(provider.accepts(data));
+
         final PathMappingSettings mappings = provider.getPathMappingSettings(this.getProject(), data);
         Assertions.assertEquals(1, mappings.getPathMappings().size());
         Assertions.assertEquals(DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT, mappings.getPathMappings().get(0).getRemoteRoot());

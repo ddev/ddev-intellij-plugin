@@ -37,6 +37,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     private static final @NotNull Logger LOG = Logger.getInstance(DdevContainerExecutorImpl.class);
     private static final @NotNull String DDEV_NONINTERACTIVE_ENV = "DDEV_NONINTERACTIVE";
+    private static final int POSIX_MODE_EXECUTABLE = 0_755;
+    private static final int POSIX_MODE_REGULAR = 0_644;
 
     private final @NotNull Project project;
     private final @NotNull Set<String> uploadedCacheKeys = ConcurrentHashMap.newKeySet();
@@ -182,9 +184,9 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
                 if (!value.isBlank()) {
                     extraPath = value;
                 }
-                continue;
+            } else {
+                envAssignments.add(key + "=" + value);
             }
-            envAssignments.add(key + "=" + value);
         }
 
         if (extraPath != null) {
@@ -369,7 +371,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
                     if (!dir.equals(sourcePath)) {
                         final String rel = FileUtil.toSystemIndependentName(sourcePath.relativize(dir).toString()) + "/";
                         final TarArchiveEntry entry = new TarArchiveEntry(rel);
-                        entry.setMode(0755);
+                        entry.setMode(POSIX_MODE_EXECUTABLE);
                         tarOut.putArchiveEntry(entry);
                         tarOut.closeArchiveEntry();
                     }
@@ -390,7 +392,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     private static void addFileEntry(@NotNull TarArchiveOutputStream tarOut, @NotNull Path file, @NotNull String entryName) throws IOException {
         final TarArchiveEntry entry = new TarArchiveEntry(entryName);
         entry.setSize(Files.size(file));
-        entry.setMode(Files.isExecutable(file) ? 0755 : 0644);
+        entry.setMode(Files.isExecutable(file) ? POSIX_MODE_EXECUTABLE : POSIX_MODE_REGULAR);
         tarOut.putArchiveEntry(entry);
         Files.copy(file, tarOut);
         tarOut.closeArchiveEntry();

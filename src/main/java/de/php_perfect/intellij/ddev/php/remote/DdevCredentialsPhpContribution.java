@@ -47,7 +47,7 @@ public final class DdevCredentialsPhpContribution
     }
 
     @Override
-    public @Nullable String validate(@NotNull Project project, @NotNull DdevCredentialsHolder credentials) {
+    public @Nullable String validate(@Nullable Project project, @NotNull DdevCredentialsHolder credentials) {
         if (StringUtil.isEmptyOrSpaces(credentials.getProjectName())) {
             return DdevIntegrationBundle.message("remote.credentials.editor.projectName.required");
         }
