@@ -40,11 +40,26 @@ final class DdevComposerExecutionTest extends BasePlatformTestCase {
     @Test
     void processCreationFailureIsReported() {
         final String workingDir = missingDirectory();
+        Mockito.when(this.state.getDdevBinary()).thenReturn("/nonexistent/custom-ddev");
 
         final ExecutionException exception = Assertions.assertThrows(ExecutionException.class, () ->
                 new DdevComposerExecution().createProcessHandler(this.getProject(), workingDir, List.of("install"), "composer install"));
 
         Assertions.assertTrue(exception.getMessage().startsWith("Failed to start DDEV Composer process: "));
+
+        Mockito.when(this.state.getDdevBinary()).thenReturn("   ");
+        Assertions.assertThrows(ExecutionException.class, () ->
+                new DdevComposerExecution().createProcessHandler(this.getProject(), workingDir, List.of("install"), "composer install"));
+
+        final Project blankBaseProject = Mockito.mock(Project.class);
+        Mockito.when(blankBaseProject.getBasePath()).thenReturn("   ");
+        final DdevStateManager blankBaseStateManager = Mockito.mock(DdevStateManager.class);
+        final State customBinState = Mockito.mock(State.class);
+        Mockito.when(customBinState.getDdevBinary()).thenReturn("/nonexistent/ddev-bin");
+        Mockito.when(blankBaseStateManager.getState()).thenReturn(customBinState);
+        Mockito.when(blankBaseProject.getService(DdevStateManager.class)).thenReturn(blankBaseStateManager);
+        Assertions.assertThrows(ExecutionException.class, () ->
+                new DdevComposerExecution().createProcessHandler(blankBaseProject, "", List.of("install"), "composer install"));
     }
 
     @Test

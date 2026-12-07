@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.remote;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -49,6 +50,14 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         final DdevContainerExecutor executor = new DdevContainerExecutorImpl(this.getProject());
         final ExecutionException ex = Assertions.assertThrows(ExecutionException.class, executor::requireRunningDdevBinary);
         Assertions.assertNotNull(ex.getMessage());
+
+        final State blankState = Mockito.mock(State.class);
+        Mockito.when(blankState.isBinaryConfigured()).thenReturn(true);
+        Mockito.when(blankState.getDdevBinary()).thenReturn("   ");
+        final DdevStateManager stateManager = Mockito.mock(DdevStateManager.class);
+        Mockito.when(stateManager.getState()).thenReturn(blankState);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, stateManager, this.getTestRootDisposable());
+        Assertions.assertThrows(ExecutionException.class, executor::requireRunningDdevBinary);
     }
 
     @Test
@@ -158,6 +167,18 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                 List.of("exec", "-s", "web", "-q", "--", "exec 'php'"),
                 cmd.getParametersList().getList()
         );
+
+        final GeneralCommandLine blankOptions = DdevContainerExecutorImpl.buildExecCommandLine(
+                "/usr/bin/ddev",
+                "   ",
+                "web",
+                "   ",
+                Map.of(),
+                "php",
+                List.of()
+        );
+        Assertions.assertNull(blankOptions.getWorkDirectory());
+        Assertions.assertEquals(List.of("exec", "-s", "web", "-q", "--", "exec 'php'"), blankOptions.getParametersList().getList());
     }
 
     @Test
@@ -215,6 +236,17 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(basePath + "/src/index.php", executor.translateToLocalPath("/var/www/html/src/index.php"));
         Assertions.assertNull(executor.translateToLocalPath("/var/www/html2/index.php"));
         Assertions.assertNull(executor.translateToLocalPath("/tmp/other"));
+        Assertions.assertNull(executor.translateToRemotePath("/"));
+
+        final Project noBaseProject = Mockito.mock(Project.class);
+        Mockito.when(noBaseProject.getBasePath()).thenReturn(null);
+        final DdevContainerExecutorImpl noBaseExecutor = new DdevContainerExecutorImpl(noBaseProject);
+        Assertions.assertNull(noBaseExecutor.translateToRemotePath("/some/path"));
+        Assertions.assertNull(noBaseExecutor.translateToLocalPath("/var/www/html"));
+
+        Mockito.when(noBaseProject.getBasePath()).thenReturn("   ");
+        Assertions.assertNull(noBaseExecutor.translateToRemotePath("/some/path"));
+        Assertions.assertNull(noBaseExecutor.translateToLocalPath("/var/www/html"));
     }
 
     @Test
@@ -304,11 +336,12 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
             executor.uploadDirectory("web", localUpload, remoteUpload.toString(), "cache-key-1");
             Assertions.assertEquals("v2", Files.readString(remoteUpload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
 
-            // clearUploadCache forces re-upload
+            // clearUploadCache forces re-upload; uncached upload (null cacheKey) also succeeds
             Files.writeString(localUpload.resolve("dir/file.txt"), "v3", StandardCharsets.UTF_8);
             executor.clearUploadCache();
             executor.uploadDirectory("web", localUpload, remoteUpload.toString(), "cache-key-1");
             Assertions.assertEquals("v3", Files.readString(remoteUpload.resolve("dir/file.txt"), StandardCharsets.UTF_8));
+            executor.uploadDirectory("web", localUpload, remoteUpload.toString(), null);
 
             // Download directory
             final Path localDownload = sandbox.resolve("local-download");
@@ -351,6 +384,9 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         final String body = alwaysFail
                 ? """
                   #!/bin/sh
+                  case "$*" in
+                    *tar\\ -xf*|*cat\\ \\>*) cat >/dev/null ;;
+                  esac
                   echo 'simulated failure' >&2
                   exit 1
                   """

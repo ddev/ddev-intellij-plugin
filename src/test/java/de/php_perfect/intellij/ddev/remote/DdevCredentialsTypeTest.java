@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.remote;
 
+import com.intellij.openapi.project.Project;
 import com.intellij.remote.RemoteSdkAdditionalData;
 import com.intellij.remote.ext.CannotLoadCredentialsException;
 import com.intellij.remote.ext.CredentialsLanguageContribution;
@@ -8,6 +9,7 @@ import com.intellij.remote.ui.BundleAccessor;
 import com.intellij.remote.ui.RemoteSdkEditorForm;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.PathMappingSettings;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -19,6 +21,11 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.util.ArrayList;
+import java.util.List;
 
 final class DdevCredentialsTypeTest extends BasePlatformTestCase {
     @Override
@@ -164,9 +171,22 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
         Assertions.assertEquals("demo", saved.getProjectName());
         Assertions.assertEquals("web", saved.getServiceName());
 
-        // Null project constructor works safely
+        // Blank service name fails validation
+        final List<JBTextField> fields = findTextFields(editor.getMainPanel());
+        fields.get(1).setText("   ");
+        Assertions.assertNotNull(editor.validate());
+
+        // Null or disposed project constructor works safely
         final DdevCredentialsEditor nullProjectEditor = new DdevCredentialsEditor(null);
         Assertions.assertNotNull(nullProjectEditor.validate());
+
+        final Project disposedProject = Mockito.mock(Project.class);
+        Mockito.when(disposedProject.isDisposed()).thenReturn(true);
+        Assertions.assertNotNull(new DdevCredentialsEditor(disposedProject).validate());
+
+        // Empty project name in description leaves project field empty
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().name("").build());
+        Assertions.assertNotNull(new DdevCredentialsEditor(this.getProject()).validate());
     }
 
     @Test
@@ -175,7 +195,7 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
         final PhpRemoteSdkAdditionalData data = new PhpRemoteSdkAdditionalData("php8.3");
         data.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), new DdevCredentialsHolder("demo"));
 
-        Assertions.assertNotNull(provider.getMappingType());
+        Assertions.assertNotNull(provider.getMappingType().getTooltip());
         Assertions.assertEquals("DDEV", provider.getProviderPresentableName(data));
         Assertions.assertFalse(provider.accepts(null));
         Assertions.assertFalse(provider.accepts(Mockito.mock(RemoteSdkAdditionalData.class)));
@@ -184,5 +204,23 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
         final PathMappingSettings mappings = provider.getPathMappingSettings(this.getProject(), data);
         Assertions.assertEquals(1, mappings.getPathMappings().size());
         Assertions.assertEquals(DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT, mappings.getPathMappings().get(0).getRemoteRoot());
+
+        final Project noBaseProject = Mockito.mock(Project.class);
+        Mockito.when(noBaseProject.getBasePath()).thenReturn(null);
+        Assertions.assertTrue(provider.getPathMappingSettings(noBaseProject, data).getPathMappings().isEmpty());
+        Mockito.when(noBaseProject.getBasePath()).thenReturn("");
+        Assertions.assertTrue(provider.getPathMappingSettings(noBaseProject, data).getPathMappings().isEmpty());
+    }
+
+    private static List<JBTextField> findTextFields(Component component) {
+        final List<JBTextField> result = new ArrayList<>();
+        if (component instanceof JBTextField field) {
+            result.add(field);
+        } else if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                result.addAll(findTextFields(child));
+            }
+        }
+        return result;
     }
 }

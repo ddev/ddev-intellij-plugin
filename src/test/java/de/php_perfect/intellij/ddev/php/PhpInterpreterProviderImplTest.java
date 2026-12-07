@@ -1,6 +1,10 @@
 package de.php_perfect.intellij.ddev.php;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationsManager;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.remote.RemoteMappingsManager;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.jetbrains.php.composer.ComposerDataService;
 import com.jetbrains.php.composer.execution.ComposerExecution;
@@ -52,6 +56,11 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
             PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName(null);
             ComposerDataService.getInstance(this.getProject()).setComposerExecution(this.originalComposerExecution);
             ManagedConfigurationIndex.getInstance(this.getProject()).remove(DdevInterpreterConfig.class);
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            final NotificationsManager notificationsManager = NotificationsManager.getNotificationsManager();
+            for (Notification notification : notificationsManager.getNotificationsOfType(Notification.class, this.getProject())) {
+                notificationsManager.expire(notification);
+            }
         } finally {
             super.tearDown();
         }
@@ -185,5 +194,31 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
 
         provider.registerInterpreter(new DdevInterpreterConfig("new-name", "php8.3"));
         Assertions.assertEquals("new-name", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+    }
+
+    @Test
+    void recreatesInterpreterWhenIndexedInterpreterIsMissingOrNonDdev() {
+        final DdevInterpreterConfig config = new DdevInterpreterConfig("acol", "php8.3");
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(config);
+
+        final PhpInterpretersManagerImpl interpretersManager = PhpInterpretersManagerImpl.getInstance(this.getProject());
+        // Indexed ID missing from interpreters list -> recreates interpreter
+        interpretersManager.setInterpreters(new ArrayList<>());
+        provider.registerInterpreter(config);
+        Assertions.assertEquals(1, interpretersManager.getInterpreters().size());
+
+        // Indexed interpreter replaced with non-DDEV local interpreter -> updates it back to DDEV credentials
+        final PhpInterpreter existing = interpretersManager.getInterpreters().get(0);
+        final PhpInterpreter localReplacement = new PhpInterpreter();
+        localReplacement.setId(existing.getId());
+        localReplacement.setName("local");
+        interpretersManager.setInterpreters(new ArrayList<>(List.of(localReplacement)));
+        provider.registerInterpreter(config);
+        Assertions.assertInstanceOf(PhpRemoteSdkAdditionalData.class, localReplacement.getPhpSdkAdditionalData());
+        Assertions.assertSame(
+                DdevCredentialsType.getInstance(),
+                ((PhpRemoteSdkAdditionalData) localReplacement.getPhpSdkAdditionalData()).getRemoteConnectionType()
+        );
     }
 }

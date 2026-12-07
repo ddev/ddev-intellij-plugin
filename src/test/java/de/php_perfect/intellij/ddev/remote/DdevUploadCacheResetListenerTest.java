@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.remote;
 
+import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -34,5 +35,10 @@ final class DdevUploadCacheResetListenerTest extends BasePlatformTestCase {
         listener.onDescriptionChanged(Description.builder().name("demo").status(Description.Status.STOPPED).build());
         listener.onDescriptionChanged(null);
         Mockito.verify(executor, Mockito.times(2)).clearUploadCache();
+
+        final Project disposed = Mockito.mock(Project.class);
+        Mockito.when(disposed.isDisposed()).thenReturn(true);
+        new DdevUploadCacheResetListener(disposed).onDescriptionChanged(null);
+        Mockito.verify(disposed, Mockito.never()).getService(DdevContainerExecutor.class);
     }
 }

@@ -231,7 +231,7 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         }
     }
 
-    private record BindMountedUploadableVolume(@NotNull Path localRoot, @NotNull String targetRoot) implements UploadableVolume {
+    private record BindMountedUploadableVolume(Path localRoot, String targetRoot) implements UploadableVolume {
         @Override
         public @NotNull Path getLocalRoot() {
             return this.localRoot;
@@ -254,10 +254,10 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
     }
 
     private record DdevUploadableVolume(
-            @NotNull DdevContainerExecutor executor,
-            @NotNull String service,
-            @NotNull Path localRoot,
-            @NotNull String targetRoot,
+            DdevContainerExecutor executor,
+            String service,
+            Path localRoot,
+            String targetRoot,
             boolean cacheable
     ) implements UploadableVolume {
         @Override
@@ -295,7 +295,7 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         }
     }
 
-    private record BindMountedDownloadableVolume(@NotNull Path localRoot, @NotNull String targetRoot) implements DownloadableVolume {
+    private record BindMountedDownloadableVolume(Path localRoot, String targetRoot) implements DownloadableVolume {
         @Override
         public @NotNull Path getLocalRoot() {
             return this.localRoot;
@@ -318,10 +318,10 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
     }
 
     private record DdevDownloadableVolume(
-            @NotNull DdevContainerExecutor executor,
-            @NotNull String service,
-            @NotNull Path localRoot,
-            @NotNull String targetRoot
+            DdevContainerExecutor executor,
+            String service,
+            Path localRoot,
+            String targetRoot
     ) implements DownloadableVolume {
         @Override
         public @NotNull Path getLocalRoot() {

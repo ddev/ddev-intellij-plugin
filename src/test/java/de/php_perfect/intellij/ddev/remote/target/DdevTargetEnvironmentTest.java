@@ -13,6 +13,7 @@ import com.intellij.javascript.nodejs.execution.NodeTargetRunOptions;
 import com.intellij.javascript.nodejs.interpreter.NodeTargetRunSetup;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBTextField;
@@ -81,6 +82,12 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
         );
         Assertions.assertInstanceOf(DdevTargetEnvironmentRequest.class, setup.getRequest());
         Assertions.assertEquals("/var/www/html", setup.getRequest().getProjectPathOnTarget());
+
+        final Project noBaseProject = Mockito.mock(Project.class);
+        Mockito.when(noBaseProject.getBasePath()).thenReturn(null);
+        Assertions.assertNotNull(factory.createTargetRunSetup(noBaseProject, sdkData, NodeTargetRunOptions.of(false, null), credentials));
+        Mockito.when(noBaseProject.getBasePath()).thenReturn("   ");
+        Assertions.assertNotNull(factory.createTargetRunSetup(noBaseProject, sdkData, NodeTargetRunOptions.of(false, null), credentials));
     }
 
     @Test
@@ -112,6 +119,14 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
 
         copy.setProjectName("other");
         Assertions.assertNotEquals(copy, config);
+
+        final DdevTargetEnvironmentConfiguration diffService = new DdevTargetEnvironmentConfiguration("app", "db");
+        diffService.setProjectRootOnTarget("/srv/app");
+        Assertions.assertNotEquals(diffService, config);
+
+        final DdevTargetEnvironmentConfiguration diffRoot = new DdevTargetEnvironmentConfiguration("app", "worker");
+        diffRoot.setProjectRootOnTarget("/other/root");
+        Assertions.assertNotEquals(diffRoot, config);
     }
 
     @Test
@@ -126,22 +141,22 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
         final Configurable configurable = type.createConfigurable(this.getProject(), config, null, null);
         Assertions.assertEquals("DDEV", configurable.getDisplayName());
         Assertions.assertFalse(configurable.isModified());
+        configurable.apply();
+        configurable.reset();
         final JComponent panel = configurable.createComponent();
         Assertions.assertNotNull(panel);
         Assertions.assertFalse(configurable.isModified());
 
         final List<JBTextField> fields = findTextFields(panel);
         Assertions.assertEquals(2, fields.size());
+        fields.get(1).setText("db");
+        Assertions.assertTrue(configurable.isModified());
+        configurable.reset();
+        Assertions.assertFalse(configurable.isModified());
+
         fields.get(0).setText("renamed-app");
         fields.get(1).setText("db");
         Assertions.assertTrue(configurable.isModified());
-
-        configurable.reset();
-        Assertions.assertFalse(configurable.isModified());
-        Assertions.assertEquals("app", fields.get(0).getText());
-
-        fields.get(0).setText("renamed-app");
-        fields.get(1).setText("db");
         configurable.apply();
         Assertions.assertEquals("renamed-app", config.getProjectName());
         Assertions.assertEquals("db", config.getServiceName());
@@ -211,6 +226,7 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             final TargetEnvironment.UploadableVolume removableVolume = env.getUploadVolumes().get(removableUpload);
             Assertions.assertNotNull(removableVolume);
             removableVolume.upload("", TargetProgressIndicator.EMPTY);
+            removableVolume.upload("missing-file.txt", TargetProgressIndicator.EMPTY);
             Mockito.verify(executor).uploadDirectory(Mockito.eq("web"), Mockito.eq(externalDir), Mockito.eq(removableVolume.getTargetRoot()), Mockito.isNull());
 
             Mockito.doThrow(new ExecutionException("boom")).when(executor).uploadFile(Mockito.anyString(), Mockito.any(), Mockito.anyString());
@@ -260,6 +276,11 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             Mockito.verify(executor).downloadDirectory("web", extDl.getTargetRoot(), downloadDir);
             extDl.download("sub/result.txt", new EmptyProgressIndicator());
             Assertions.assertEquals("downloaded", Files.readString(downloadDir.resolve("sub/result.txt"), StandardCharsets.UTF_8));
+
+            final Path existingSubDir = downloadDir.resolve("existing-dir");
+            Files.createDirectories(existingSubDir);
+            extDl.download("existing-dir", new EmptyProgressIndicator());
+            Mockito.verify(executor).downloadDirectory("web", extDl.getTargetRoot() + "/existing-dir", existingSubDir);
 
             final TargetEnvironment.DownloadableVolume nullDl = env.getDownloadVolumes().get(nullLocalDownload);
             Assertions.assertNotNull(nullDl);
@@ -334,25 +355,56 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             Assertions.assertSame(mockProcess, env.createProcess(cmdBuilder.build(), new EmptyProgressIndicator()));
             Mockito.verify(executor).startExecProcess("web", "/var/www/html", Map.of("NODE_ENV", "test"), "node", List.of("-v"));
 
+            cmdBuilder.setWorkingDirectory("   ");
+            Assertions.assertSame(mockProcess, env.createProcess(cmdBuilder.build(), new EmptyProgressIndicator()));
             cmdBuilder.setWorkingDirectory("/var/www/html/sub");
             Assertions.assertSame(mockProcess, env.createProcess(cmdBuilder.build(), new EmptyProgressIndicator()));
             Mockito.verify(executor).startExecProcess("web", "/var/www/html/sub", Map.of("NODE_ENV", "test"), "node", List.of("-v"));
 
             final TargetEnvironment.UploadableVolume removableVolume = env.getUploadVolumes().get(removableUpload);
             Assertions.assertNotNull(removableVolume);
-            Mockito.doThrow(new ExecutionException("ignore")).when(executor).deleteRemotePath(Mockito.eq("web"), Mockito.anyString());
             env.shutdown();
             Mockito.verify(executor).deleteRemotePath("web", removableVolume.getTargetRoot());
+
+            Mockito.doThrow(new ExecutionException("ignore")).when(executor).deleteRemotePath(Mockito.eq("web"), Mockito.anyString());
+            env.shutdown();
         } finally {
             deleteRecursively(sandbox);
         }
     }
 
     @Test
+    void shutdownSkipsEmptyAndExternalPersistentPaths() throws ExecutionException {
+        final String basePath = this.getProject().getBasePath();
+        Assertions.assertNotNull(basePath);
+        final DdevContainerExecutor executor = mockExecutorForProject(Path.of(basePath));
+
+        final DdevTargetEnvironmentRequest emptyRequest = new DdevTargetEnvironmentRequest(
+                this.getProject(),
+                new DdevTargetEnvironmentConfiguration("my-app", "web")
+        );
+        emptyRequest.prepareEnvironment(TargetProgressIndicator.EMPTY).shutdown();
+
+        final DdevTargetEnvironmentRequest persistentRequest = new DdevTargetEnvironmentRequest(
+                this.getProject(),
+                new DdevTargetEnvironmentConfiguration("my-app", "web")
+        );
+        persistentRequest.getUploadVolumes().add(new TargetEnvironment.UploadRoot(
+                Path.of("/opt/persistent-dir"),
+                new TargetEnvironment.TargetPath.Persistent("/opt/custom-target"),
+                true
+        ));
+        persistentRequest.prepareEnvironment(TargetProgressIndicator.EMPTY).shutdown();
+        Mockito.verify(executor, Mockito.never()).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+    }
+
+    @Test
     void helperMethodsResolvePathsAndHashes() {
         final Path local = Path.of("/tmp/sample");
         Assertions.assertEquals("/fixed", DdevTargetEnvironment.resolveTargetRoot(new TargetEnvironment.TargetPath.Persistent("/fixed"), "/def", local));
+        Assertions.assertTrue(DdevTargetEnvironment.resolveTargetRoot(new TargetEnvironment.TargetPath.Persistent("   "), "/def", local).startsWith("/def/"));
         Assertions.assertTrue(DdevTargetEnvironment.resolveTargetRoot(new TargetEnvironment.TargetPath.Temporary("hint", null, "/custom"), "/def", local).startsWith("/custom/"));
+        Assertions.assertTrue(DdevTargetEnvironment.resolveTargetRoot(new TargetEnvironment.TargetPath.Temporary("hint", null, "   "), "/def", local).startsWith("/def/"));
         Assertions.assertTrue(DdevTargetEnvironment.resolveTargetRoot(new TargetEnvironment.TargetPath.Temporary(), "/def", local).startsWith("/def/"));
 
         Assertions.assertEquals("/base", DdevTargetEnvironment.joinUnixPath("/base", null));
