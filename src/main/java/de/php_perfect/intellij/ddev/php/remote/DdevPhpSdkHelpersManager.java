@@ -37,7 +37,7 @@ public final class DdevPhpSdkHelpersManager extends PhpSdkHelpersManager {
         try {
             final VirtualFile helpersRoot = PhpRemoteTransfer.getHelpersRoot();
             if (helpersRoot == null) {
-                throw new CantRunException("PhpStorm helpers root directory could not be located.");
+                throw new CantRunException("PhpStorm helpers root directory could not be located");
             }
             DdevContainerExecutor.getInstance(project).uploadDirectory(
                     service,

@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.remote.target;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.Platform;
 import com.intellij.execution.target.ResolvedPortBinding;
@@ -423,7 +424,16 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
                 new DdevTargetEnvironmentConfiguration("my-app", "web")
         );
 
-        Assertions.assertThrows(ExecutionException.class, () -> request.prepareEnvironment(TargetProgressIndicator.EMPTY));
+        final ExecutionException ex = Assertions.assertThrows(ExecutionException.class, () -> request.prepareEnvironment(TargetProgressIndicator.EMPTY));
+        Assertions.assertTrue(ex.getMessage().endsWith("."));
+        Assertions.assertFalse(ex.getMessage().endsWith(".."));
+
+        Assertions.assertEquals("msg.", DdevTargetEnvironment.withTrailingPeriod(new CantRunException("msg")).getMessage());
+        Assertions.assertEquals("msg.", DdevTargetEnvironment.withTrailingPeriod(new CantRunException("msg.")).getMessage());
+        final CantRunException blank = new CantRunException("  ");
+        Assertions.assertSame(blank, DdevTargetEnvironment.withTrailingPeriod(blank));
+        final CantRunException nullMsg = new CantRunException(null);
+        Assertions.assertSame(nullMsg, DdevTargetEnvironment.withTrailingPeriod(nullMsg));
     }
 
     private DdevContainerExecutor mockExecutorForProject(Path projectDir) throws ExecutionException {

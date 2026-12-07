@@ -163,13 +163,25 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
                 : DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT;
         final Map<String, String> environment = commandLine.getEnvironmentVariables();
 
-        return DdevContainerExecutor.getInstance(this.project).startExecProcess(
-                this.configuration.getServiceName(),
-                effectiveWorkDir,
-                environment,
-                executable,
-                arguments
-        );
+        try {
+            return DdevContainerExecutor.getInstance(this.project).startExecProcess(
+                    this.configuration.getServiceName(),
+                    effectiveWorkDir,
+                    environment,
+                    executable,
+                    arguments
+            );
+        } catch (CantRunException e) {
+            throw withTrailingPeriod(e);
+        }
+    }
+
+    static @NotNull CantRunException withTrailingPeriod(@NotNull CantRunException e) {
+        final String message = e.getMessage();
+        if (message == null || message.isBlank() || message.endsWith(".")) {
+            return e;
+        }
+        return new CantRunException(message + ".");
     }
 
     @Override

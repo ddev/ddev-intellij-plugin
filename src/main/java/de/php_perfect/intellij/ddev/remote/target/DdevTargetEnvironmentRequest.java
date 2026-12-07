@@ -56,7 +56,11 @@ public final class DdevTargetEnvironmentRequest extends BaseTargetEnvironmentReq
         if (this.project == null) {
             throw new CantRunException("Cannot prepare DDEV target environment without an open project.");
         }
-        DdevContainerExecutor.getInstance(this.project).requireRunningDdevBinary();
+        try {
+            DdevContainerExecutor.getInstance(this.project).requireRunningDdevBinary();
+        } catch (CantRunException e) {
+            throw DdevTargetEnvironment.withTrailingPeriod(e);
+        }
         final DdevTargetEnvironment environment = new DdevTargetEnvironment(this, this.project, this.configuration);
         this.environmentPrepared(environment, progressIndicator);
         return environment;
