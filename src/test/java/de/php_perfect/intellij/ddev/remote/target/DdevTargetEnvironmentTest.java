@@ -84,39 +84,46 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
     }
 
     @Test
-    void configurationAndTypeManageStateDuplicationAndConfigurable() throws Exception {
+    void configurationManagesStateDefaultsAndEquality() {
         final DdevTargetEnvironmentType type = new DdevTargetEnvironmentType();
-        Assertions.assertEquals("DDEV", type.getDisplayName());
-        Assertions.assertNotNull(type.getIcon());
-
         final DdevTargetEnvironmentConfiguration def = type.createDefaultConfig();
         Assertions.assertEquals("", def.getProjectName());
         Assertions.assertEquals("web", def.getServiceName());
         Assertions.assertEquals(DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT, def.getProjectRootOnTarget());
-        Assertions.assertSame(def, type.createSerializer(def));
 
-        final DdevTargetEnvironmentConfiguration blankService = new DdevTargetEnvironmentConfiguration("app", "   ");
-        Assertions.assertEquals("web", blankService.getServiceName());
-        blankService.setServiceName("   ");
-        Assertions.assertEquals("web", blankService.getServiceName());
-        blankService.setServiceName("worker");
-        Assertions.assertEquals("worker", blankService.getServiceName());
-        blankService.setProjectRootOnTarget("   ");
-        Assertions.assertEquals(DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT, blankService.getProjectRootOnTarget());
-        blankService.setProjectRootOnTarget("/srv/app");
-        Assertions.assertEquals("/srv/app", blankService.getProjectRootOnTarget());
+        final DdevTargetEnvironmentConfiguration config = new DdevTargetEnvironmentConfiguration("app", "   ");
+        Assertions.assertEquals("web", config.getServiceName());
+        config.setServiceName("   ");
+        Assertions.assertEquals("web", config.getServiceName());
+        config.setServiceName("worker");
+        Assertions.assertEquals("worker", config.getServiceName());
+        config.setProjectRootOnTarget("   ");
+        Assertions.assertEquals(DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT, config.getProjectRootOnTarget());
+        config.setProjectRootOnTarget("/srv/app");
+        Assertions.assertEquals("/srv/app", config.getProjectRootOnTarget());
 
-        final DdevTargetEnvironmentConfiguration copy = type.duplicateConfig(blankService);
-        Assertions.assertEquals(blankService, copy);
-        Assertions.assertEquals(blankService.hashCode(), copy.hashCode());
-        Assertions.assertEquals(blankService, blankService);
-        Assertions.assertNotEquals(blankService, null);
-        Assertions.assertNotEquals(blankService, "app");
+        final DdevTargetEnvironmentConfiguration copy = type.duplicateConfig(config);
+        final Object differentType = new Object();
+        final boolean equalsNull = config.equals(null);
+        Assertions.assertEquals(config, copy);
+        Assertions.assertEquals(config.hashCode(), copy.hashCode());
+        Assertions.assertFalse(equalsNull);
+        Assertions.assertNotEquals(differentType, config);
 
         copy.setProjectName("other");
-        Assertions.assertNotEquals(blankService, copy);
+        Assertions.assertNotEquals(copy, config);
+    }
 
-        final Configurable configurable = type.createConfigurable(this.getProject(), blankService, null, null);
+    @Test
+    void typeCreatesSerializerConfigurableAndValidatesNullProject() throws Exception {
+        final DdevTargetEnvironmentType type = new DdevTargetEnvironmentType();
+        Assertions.assertEquals("DDEV", type.getDisplayName());
+        Assertions.assertNotNull(type.getIcon());
+
+        final DdevTargetEnvironmentConfiguration config = new DdevTargetEnvironmentConfiguration("app", "worker");
+        Assertions.assertSame(config, type.createSerializer(config));
+
+        final Configurable configurable = type.createConfigurable(this.getProject(), config, null, null);
         Assertions.assertEquals("DDEV", configurable.getDisplayName());
         Assertions.assertFalse(configurable.isModified());
         final JComponent panel = configurable.createComponent();
@@ -136,16 +143,16 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
         fields.get(0).setText("renamed-app");
         fields.get(1).setText("db");
         configurable.apply();
-        Assertions.assertEquals("renamed-app", blankService.getProjectName());
-        Assertions.assertEquals("db", blankService.getServiceName());
+        Assertions.assertEquals("renamed-app", config.getProjectName());
+        Assertions.assertEquals("db", config.getServiceName());
         Assertions.assertFalse(configurable.isModified());
 
-        final TargetEnvironmentRequest nullProjectReq = type.createEnvironmentRequest(null, blankService);
+        final TargetEnvironmentRequest nullProjectReq = type.createEnvironmentRequest(null, config);
         Assertions.assertThrows(ExecutionException.class, () -> nullProjectReq.prepareEnvironment(TargetProgressIndicator.EMPTY));
     }
 
     @Test
-    void requestDuplicatesConfigurationAndPreparesEnvironment() throws ExecutionException {
+    void requestDuplicatesConfigurationAndReportsUnixPlatform() {
         mockDdevState(Description.Status.RUNNING);
 
         final DdevTargetEnvironmentConfiguration config = new DdevTargetEnvironmentConfiguration("my-app", "worker");
@@ -161,59 +168,30 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
     }
 
     @Test
-    void prepareEnvironmentMapsVolumesPortBindingsAndRunsProcesses() throws Exception {
-        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+    void prepareEnvironmentMapsUploadVolumes() throws Exception {
         final String basePath = this.getProject().getBasePath();
         Assertions.assertNotNull(basePath);
-        Mockito.when(executor.requireRunningDdevBinary()).thenReturn("/usr/bin/ddev");
-        Mockito.when(executor.translateToRemotePath(basePath)).thenReturn("/var/www/html");
-        final Process mockProcess = Mockito.mock(Process.class);
-        Mockito.when(executor.startExecProcess(
-                Mockito.anyString(),
-                Mockito.anyString(),
-                Mockito.anyMap(),
-                Mockito.anyString(),
-                Mockito.anyList()
-        )).thenReturn(mockProcess);
-        Mockito.when(executor.downloadFile(Mockito.eq("web"), Mockito.anyString()))
-                .thenReturn("downloaded".getBytes(StandardCharsets.UTF_8));
-        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+        final Path projectDir = Path.of(basePath);
+        final DdevContainerExecutor executor = mockExecutorForProject(projectDir);
 
-        final Path sandbox = Files.createTempDirectory("ddev-target-test");
+        final Path sandbox = Files.createTempDirectory("ddev-target-up-test");
         try {
             final Path externalDir = sandbox.resolve("helper-dir");
             Files.createDirectories(externalDir);
-            final Path helperFile = externalDir.resolve("tool.js");
-            Files.writeString(helperFile, "console.log(1);", StandardCharsets.UTF_8);
+            Files.writeString(externalDir.resolve("tool.js"), "console.log(1);", StandardCharsets.UTF_8);
 
-            final Path downloadDir = sandbox.resolve("downloads");
-            Files.createDirectories(downloadDir);
+            final DdevTargetEnvironmentRequest request = new DdevTargetEnvironmentRequest(
+                    this.getProject(),
+                    new DdevTargetEnvironmentConfiguration("my-app", "web")
+            );
 
-            final DdevTargetEnvironmentConfiguration config = new DdevTargetEnvironmentConfiguration("my-app", "web");
-            final DdevTargetEnvironmentRequest request = new DdevTargetEnvironmentRequest(this.getProject(), config);
-
-            final Path projectDir = Path.of(basePath);
             final TargetEnvironment.UploadRoot projectUpload = new TargetEnvironment.UploadRoot(projectDir, new TargetEnvironment.TargetPath.Temporary());
             final TargetEnvironment.UploadRoot helperUpload = new TargetEnvironment.UploadRoot(externalDir, new TargetEnvironment.TargetPath.Temporary());
             final TargetEnvironment.UploadRoot removableUpload = new TargetEnvironment.UploadRoot(externalDir, new TargetEnvironment.TargetPath.Temporary(), true);
-
-            final TargetEnvironment.DownloadRoot projectDownload = new TargetEnvironment.DownloadRoot(projectDir, new TargetEnvironment.TargetPath.Temporary());
-            final TargetEnvironment.DownloadRoot externalDownload = new TargetEnvironment.DownloadRoot(downloadDir, new TargetEnvironment.TargetPath.Temporary());
-            final TargetEnvironment.DownloadRoot nullLocalDownload = new TargetEnvironment.DownloadRoot(null, new TargetEnvironment.TargetPath.Persistent("/tmp/custom-dl"));
-
-            final TargetEnvironment.LocalPortBinding localPort = new TargetEnvironment.LocalPortBinding(9229, null);
-            final TargetEnvironment.TargetPortBinding targetPortWithLocal = new TargetEnvironment.TargetPortBinding(8080, 3000);
-            final TargetEnvironment.TargetPortBinding targetPortDefaultLocal = new TargetEnvironment.TargetPortBinding(null, 4000);
-
             request.getUploadVolumes().addAll(List.of(projectUpload, helperUpload, removableUpload));
-            request.getDownloadVolumes().addAll(List.of(projectDownload, externalDownload, nullLocalDownload));
-            request.getLocalPortBindings().add(localPort);
-            request.getTargetPortBindings().addAll(List.of(targetPortWithLocal, targetPortDefaultLocal));
 
             final TargetEnvironment env = request.prepareEnvironment(TargetProgressIndicator.EMPTY);
-            Assertions.assertEquals(Platform.UNIX, env.getTargetPlatform().getPlatform());
 
-            // Bind-mounted upload volume
             final TargetEnvironment.UploadableVolume projectVolume = env.getUploadVolumes().get(projectUpload);
             Assertions.assertNotNull(projectVolume);
             Assertions.assertEquals(projectDir, projectVolume.getLocalRoot());
@@ -221,7 +199,6 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             Assertions.assertEquals("/var/www/html/package.json", projectVolume.resolveTargetPath("package.json"));
             projectVolume.upload("package.json", TargetProgressIndicator.EMPTY);
 
-            // External cacheable upload volume (dir + single file)
             final TargetEnvironment.UploadableVolume helperVolume = env.getUploadVolumes().get(helperUpload);
             Assertions.assertNotNull(helperVolume);
             Assertions.assertEquals(externalDir, helperVolume.getLocalRoot());
@@ -231,13 +208,44 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             helperVolume.upload("tool.js", TargetProgressIndicator.EMPTY);
             Mockito.verify(executor).uploadFile(Mockito.eq("web"), Mockito.any(), Mockito.eq(helperVolume.getTargetRoot() + "/tool.js"));
 
-            // Non-cacheable upload volume removed at shutdown
             final TargetEnvironment.UploadableVolume removableVolume = env.getUploadVolumes().get(removableUpload);
             Assertions.assertNotNull(removableVolume);
             removableVolume.upload("", TargetProgressIndicator.EMPTY);
             Mockito.verify(executor).uploadDirectory(Mockito.eq("web"), Mockito.eq(externalDir), Mockito.eq(removableVolume.getTargetRoot()), Mockito.isNull());
 
-            // Bind-mounted download volume
+            Mockito.doThrow(new ExecutionException("boom")).when(executor).uploadFile(Mockito.anyString(), Mockito.any(), Mockito.anyString());
+            Assertions.assertThrows(IOException.class, () -> helperVolume.upload("tool.js", TargetProgressIndicator.EMPTY));
+        } finally {
+            deleteRecursively(sandbox);
+        }
+    }
+
+    @Test
+    void prepareEnvironmentMapsDownloadVolumes() throws Exception {
+        final String basePath = this.getProject().getBasePath();
+        Assertions.assertNotNull(basePath);
+        final Path projectDir = Path.of(basePath);
+        final DdevContainerExecutor executor = mockExecutorForProject(projectDir);
+        Mockito.when(executor.downloadFile(Mockito.eq("web"), Mockito.anyString()))
+                .thenReturn("downloaded".getBytes(StandardCharsets.UTF_8));
+
+        final Path sandbox = Files.createTempDirectory("ddev-target-dl-test");
+        try {
+            final Path downloadDir = sandbox.resolve("downloads");
+            Files.createDirectories(downloadDir);
+
+            final DdevTargetEnvironmentRequest request = new DdevTargetEnvironmentRequest(
+                    this.getProject(),
+                    new DdevTargetEnvironmentConfiguration("my-app", "web")
+            );
+
+            final TargetEnvironment.DownloadRoot projectDownload = new TargetEnvironment.DownloadRoot(projectDir, new TargetEnvironment.TargetPath.Temporary());
+            final TargetEnvironment.DownloadRoot externalDownload = new TargetEnvironment.DownloadRoot(downloadDir, new TargetEnvironment.TargetPath.Temporary());
+            final TargetEnvironment.DownloadRoot nullLocalDownload = new TargetEnvironment.DownloadRoot(null, new TargetEnvironment.TargetPath.Persistent("/tmp/custom-dl"));
+            request.getDownloadVolumes().addAll(List.of(projectDownload, externalDownload, nullLocalDownload));
+
+            final TargetEnvironment env = request.prepareEnvironment(TargetProgressIndicator.EMPTY);
+
             final TargetEnvironment.DownloadableVolume bindDl = env.getDownloadVolumes().get(projectDownload);
             Assertions.assertNotNull(bindDl);
             Assertions.assertEquals(projectDir, bindDl.getLocalRoot());
@@ -245,21 +253,62 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             Assertions.assertEquals("/var/www/html/out.xml", bindDl.resolveTargetPath("out.xml"));
             bindDl.download("out.xml", new EmptyProgressIndicator());
 
-            // External download volume (dir + single file)
             final TargetEnvironment.DownloadableVolume extDl = env.getDownloadVolumes().get(externalDownload);
             Assertions.assertNotNull(extDl);
             Assertions.assertEquals(downloadDir, extDl.getLocalRoot());
             extDl.download(".", new EmptyProgressIndicator());
-            Mockito.verify(executor).downloadDirectory(Mockito.eq("web"), Mockito.eq(extDl.getTargetRoot()), Mockito.eq(downloadDir));
+            Mockito.verify(executor).downloadDirectory("web", extDl.getTargetRoot(), downloadDir);
             extDl.download("sub/result.txt", new EmptyProgressIndicator());
             Assertions.assertEquals("downloaded", Files.readString(downloadDir.resolve("sub/result.txt"), StandardCharsets.UTF_8));
 
-            // Null local root download volume uses persistent target path
             final TargetEnvironment.DownloadableVolume nullDl = env.getDownloadVolumes().get(nullLocalDownload);
             Assertions.assertNotNull(nullDl);
             Assertions.assertEquals("/tmp/custom-dl", nullDl.getTargetRoot());
 
-            // Port bindings
+            Mockito.doThrow(new ExecutionException("boom")).when(executor).downloadDirectory(Mockito.anyString(), Mockito.anyString(), Mockito.any());
+            Assertions.assertThrows(IOException.class, () -> extDl.download("", new EmptyProgressIndicator()));
+        } finally {
+            deleteRecursively(sandbox);
+        }
+    }
+
+    @Test
+    void prepareEnvironmentMapsPortsRunsProcessesAndCleansUpOnShutdown() throws Exception {
+        final String basePath = this.getProject().getBasePath();
+        Assertions.assertNotNull(basePath);
+        final Path projectDir = Path.of(basePath);
+        final DdevContainerExecutor executor = mockExecutorForProject(projectDir);
+        final Process mockProcess = Mockito.mock(Process.class);
+        Mockito.when(executor.startExecProcess(
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyMap(),
+                Mockito.anyString(),
+                Mockito.anyList()
+        )).thenReturn(mockProcess);
+
+        final Path sandbox = Files.createTempDirectory("ddev-target-proc-test");
+        try {
+            final Path externalDir = sandbox.resolve("removable");
+            Files.createDirectories(externalDir);
+
+            final DdevTargetEnvironmentRequest request = new DdevTargetEnvironmentRequest(
+                    this.getProject(),
+                    new DdevTargetEnvironmentConfiguration("my-app", "web")
+            );
+
+            final TargetEnvironment.UploadRoot removableUpload = new TargetEnvironment.UploadRoot(externalDir, new TargetEnvironment.TargetPath.Temporary(), true);
+            final TargetEnvironment.LocalPortBinding localPort = new TargetEnvironment.LocalPortBinding(9229, null);
+            final TargetEnvironment.TargetPortBinding targetPortWithLocal = new TargetEnvironment.TargetPortBinding(8080, 3000);
+            final TargetEnvironment.TargetPortBinding targetPortDefaultLocal = new TargetEnvironment.TargetPortBinding(null, 4000);
+
+            request.getUploadVolumes().add(removableUpload);
+            request.getLocalPortBindings().add(localPort);
+            request.getTargetPortBindings().addAll(List.of(targetPortWithLocal, targetPortDefaultLocal));
+
+            final TargetEnvironment env = request.prepareEnvironment(TargetProgressIndicator.EMPTY);
+            Assertions.assertEquals(Platform.UNIX, env.getTargetPlatform().getPlatform());
+
             final ResolvedPortBinding resolvedLocal = env.getLocalPortBindings().get(localPort);
             Assertions.assertNotNull(resolvedLocal);
             Assertions.assertEquals("host.docker.internal", resolvedLocal.getTargetEndpoint().getHost());
@@ -274,7 +323,6 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             Assertions.assertNotNull(resolvedTarget2);
             Assertions.assertEquals(4000, resolvedTarget2.getLocalEndpoint().getPort());
 
-            // createProcess: empty command fails, valid command executes with explicit & default workdir
             final TargetedCommandLine emptyCmd = Mockito.mock(TargetedCommandLine.class);
             Mockito.when(emptyCmd.collectCommandsSynchronously()).thenReturn(List.of());
             Assertions.assertThrows(ExecutionException.class, () -> env.createProcess(emptyCmd, new EmptyProgressIndicator()));
@@ -290,20 +338,13 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
             Assertions.assertSame(mockProcess, env.createProcess(cmdBuilder.build(), new EmptyProgressIndicator()));
             Mockito.verify(executor).startExecProcess("web", "/var/www/html/sub", Map.of("NODE_ENV", "test"), "node", List.of("-v"));
 
-            // Upload / download ExecutionException is wrapped as IOException
-            Mockito.doThrow(new ExecutionException("boom")).when(executor).uploadFile(Mockito.anyString(), Mockito.any(), Mockito.anyString());
-            Assertions.assertThrows(IOException.class, () -> helperVolume.upload("tool.js", TargetProgressIndicator.EMPTY));
-            Mockito.doThrow(new ExecutionException("boom")).when(executor).downloadDirectory(Mockito.anyString(), Mockito.anyString(), Mockito.any());
-            Assertions.assertThrows(IOException.class, () -> extDl.download("", new EmptyProgressIndicator()));
-
-            // Shutdown removes temporary uploads and swallows cleanup failures
+            final TargetEnvironment.UploadableVolume removableVolume = env.getUploadVolumes().get(removableUpload);
+            Assertions.assertNotNull(removableVolume);
             Mockito.doThrow(new ExecutionException("ignore")).when(executor).deleteRemotePath(Mockito.eq("web"), Mockito.anyString());
             env.shutdown();
             Mockito.verify(executor).deleteRemotePath("web", removableVolume.getTargetRoot());
         } finally {
-            try (var walk = Files.walk(sandbox)) {
-                walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> p.toFile().delete());
-            }
+            deleteRecursively(sandbox);
         }
     }
 
@@ -331,6 +372,23 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
         );
 
         Assertions.assertThrows(ExecutionException.class, () -> request.prepareEnvironment(TargetProgressIndicator.EMPTY));
+    }
+
+    private DdevContainerExecutor mockExecutorForProject(Path projectDir) throws ExecutionException {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        Mockito.when(executor.requireRunningDdevBinary()).thenReturn("/usr/bin/ddev");
+        Mockito.when(executor.translateToRemotePath(projectDir.toString())).thenReturn("/var/www/html");
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+        return executor;
+    }
+
+    private static void deleteRecursively(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (var walk = Files.walk(dir)) {
+            walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> p.toFile().delete());
+        }
     }
 
     private static List<JBTextField> findTextFields(Component component) {

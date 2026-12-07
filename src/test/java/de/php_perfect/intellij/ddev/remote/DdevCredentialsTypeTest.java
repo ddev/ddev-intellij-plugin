@@ -67,13 +67,14 @@ final class DdevCredentialsTypeTest extends BasePlatformTestCase {
         final DdevCredentialsHolder diffProject = new DdevCredentialsHolder("other", "web");
         final DdevCredentialsHolder diffService = new DdevCredentialsHolder("site", "db");
 
-        Assertions.assertEquals(a, a);
+        final Object differentType = new Object();
+        final boolean equalsNull = a.equals(null);
         Assertions.assertEquals(a, b);
         Assertions.assertEquals(a.hashCode(), b.hashCode());
-        Assertions.assertNotEquals(a, null);
-        Assertions.assertNotEquals(a, "site");
-        Assertions.assertNotEquals(a, diffProject);
-        Assertions.assertNotEquals(a, diffService);
+        Assertions.assertFalse(equalsNull);
+        Assertions.assertNotEquals(differentType, a);
+        Assertions.assertNotEquals(diffProject, a);
+        Assertions.assertNotEquals(diffService, a);
         Assertions.assertTrue(a.toString().contains("site"));
     }
 

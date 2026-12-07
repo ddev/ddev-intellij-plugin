@@ -14,6 +14,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.mockito.Mockito;
 
 import java.io.ByteArrayInputStream;
@@ -260,6 +262,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS)
     void executesCommandsAndTransfersFilesThroughFakeDdevBinary() throws Exception {
         final Path sandbox = Files.createTempDirectory("ddev-fake-bin");
         Files.createDirectories(Path.of(this.getProject().getBasePath()));
@@ -321,6 +324,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS)
     void transferOperationsThrowIoExceptionWhenDdevExitsNonZero() throws Exception {
         final Path sandbox = Files.createTempDirectory("ddev-fail-bin");
         Files.createDirectories(Path.of(this.getProject().getBasePath()));
@@ -345,13 +349,19 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     private static Path createFakeDdevScript(Path dir, boolean alwaysFail) throws IOException {
         final Path script = dir.resolve(alwaysFail ? "fake-ddev-fail.sh" : "fake-ddev.sh");
         final String body = alwaysFail
-                ? "#!/bin/sh\necho 'simulated failure' >&2\nexit 1\n"
-                : "#!/bin/sh\n"
-                + "while [ $# -gt 0 ]; do\n"
-                + "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
-                + "  shift\n"
-                + "done\n"
-                + "exec sh -c \"$1\"\n";
+                ? """
+                  #!/bin/sh
+                  echo 'simulated failure' >&2
+                  exit 1
+                  """
+                : """
+                  #!/bin/sh
+                  while [ $# -gt 0 ]; do
+                    if [ "$1" = "--" ]; then shift; break; fi
+                    shift
+                  done
+                  exec sh -c "$1"
+                  """;
         Files.writeString(script, body, StandardCharsets.UTF_8);
         Assertions.assertTrue(script.toFile().setExecutable(true));
         return script;
