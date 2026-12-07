@@ -6,12 +6,14 @@ import com.intellij.execution.process.ProcessHandler;
 import com.intellij.openapi.project.Project;
 import com.jetbrains.php.composer.execution.ComposerExecution;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -27,12 +29,22 @@ public class DdevComposerExecution implements ComposerExecution {
     @Override
     @NotNull
     public ProcessHandler createProcessHandler(@NotNull Project project, String workingDir, @NotNull List<String> command, @NotNull String commandText) throws ExecutionException {
+        final DdevStateManager stateManager = DdevStateManager.getInstance(project);
+        final String configuredBinary = stateManager != null ? stateManager.getState().getDdevBinary() : null;
+        final String ddevBinary = (configuredBinary != null && !configuredBinary.isBlank()) ? configuredBinary : "ddev";
+        final String effectiveWorkDir = workingDir != null ? workingDir : project.getBasePath();
+
         // Build the DDEV command: ddev composer [args...]
-        GeneralCommandLine commandLine = new GeneralCommandLine();
-        commandLine.setExePath("ddev");
-        commandLine.addParameter("composer");
-        commandLine.addParameters(command);
-        commandLine.setWorkDirectory(workingDir != null ? workingDir : project.getBasePath());
+        GeneralCommandLine commandLine = new GeneralCommandLine()
+                .withExePath(ddevBinary)
+                .withParameters("composer")
+                .withParameters(command)
+                .withCharset(StandardCharsets.UTF_8)
+                .withEnvironment("DDEV_NONINTERACTIVE", "true");
+        if (effectiveWorkDir != null && !effectiveWorkDir.isBlank()) {
+            commandLine.withWorkDirectory(effectiveWorkDir);
+            commandLine = WslAware.patchCommandLine(commandLine);
+        }
 
         try {
             return new DdevComposerProcessHandler(commandLine.createProcess(), commandText);

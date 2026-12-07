@@ -6,6 +6,11 @@
                         serviceInterface="de.php_perfect.intellij.ddev.php.PhpInterpreterProvider"/>
         <projectService serviceImplementation="de.php_perfect.intellij.ddev.php.ConfigurationProviderImpl"
                         serviceInterface="de.php_perfect.intellij.ddev.php.ConfigurationProvider"/>
+
+        <remote.credentialsLanguageContribution
+                implementation="de.php_perfect.intellij.ddev.php.remote.DdevCredentialsPhpContribution"/>
+        <remote.pathMappingProvider
+                implementation="de.php_perfect.intellij.ddev.php.remote.DdevPhpPathMappingsProvider"/>
     </extensions>
 
     <extensions defaultExtensionNs="de.php_perfect.intellij.ddev">
@@ -14,6 +19,10 @@
 
     <extensions defaultExtensionNs="com.jetbrains.php">
         <composer.execProvider implementation="de.php_perfect.intellij.ddev.php.composer.DdevComposerExecutionProvider"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.jetbrains.php.remote">
+        <remoteProcessManager implementation="de.php_perfect.intellij.ddev.php.remote.DdevPhpRemoteProcessManager"/>
     </extensions>
 
     <projectListeners>

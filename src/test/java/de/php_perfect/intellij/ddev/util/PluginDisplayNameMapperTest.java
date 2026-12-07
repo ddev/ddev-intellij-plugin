@@ -25,8 +25,6 @@ final class PluginDisplayNameMapperTest extends BasePlatformTestCase {
     @CsvSource({
             "com.jetbrains.php,PHP",
             "org.jetbrains.plugins.phpstorm-remote-interpreter,PHP Remote Interpreter",
-            "org.jetbrains.plugins.phpstorm-docker,PHP Docker",
-            "Docker,Docker",
             "NodeJS,Node.js",
             "org.jetbrains.plugins.node-remote-interpreter,Node.js Remote Interpreter",
             "com.intellij.database,Database Tools and SQL",

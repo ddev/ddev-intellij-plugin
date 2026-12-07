@@ -1,10 +1,8 @@
 package de.php_perfect.intellij.ddev.node;
 
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DescriptionChangedListener;
 import de.php_perfect.intellij.ddev.cmd.Description;
-import de.php_perfect.intellij.ddev.docker_compose.DdevComposeFileLoader;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
@@ -25,13 +23,11 @@ public final class AutoConfigureNodeInterpreterListener implements DescriptionCh
             return;
         }
 
-        if (!DdevSettingsState.getInstance(this.project).autoConfigureNodeJsInterpreter) {
+        if (description.getStatus() != Description.Status.RUNNING) {
             return;
         }
 
-        final VirtualFile composeFile = DdevComposeFileLoader.getInstance(this.project).load();
-
-        if (composeFile == null || !composeFile.exists()) {
+        if (!DdevSettingsState.getInstance(this.project).autoConfigureNodeJsInterpreter) {
             return;
         }
 
@@ -39,7 +35,7 @@ public final class AutoConfigureNodeInterpreterListener implements DescriptionCh
             return;
         }
 
-        final NodeInterpreterConfig nodeInterpreterConfig = new NodeInterpreterConfig(description.getName(), composeFile.getPath(), "node");
+        final NodeInterpreterConfig nodeInterpreterConfig = new NodeInterpreterConfig(description.getName(), "node");
         NodeInterpreterProvider.getInstance(this.project).configureNodeInterpreter(nodeInterpreterConfig);
     }
 }
