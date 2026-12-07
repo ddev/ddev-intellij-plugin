@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.remote;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
@@ -137,11 +138,25 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                 List.of(
                         "exec", "-s", "web",
                         "-d", "/var/www/html/sub",
+                        "--json-output=false",
                         "-q", "--",
                         "exec env 'JETBRAINS_REMOTE_RUN=1' 'XDEBUG_MODE=debug' 'php8.3' '-v' '-d' 'display_errors=1'"
                 ),
                 cmd.getParametersList().getList()
         );
+
+        final GeneralCommandLine internalCmd = DdevContainerExecutorImpl.buildExecCommandLine(
+                "/usr/bin/ddev",
+                "/tmp/project",
+                "web",
+                null,
+                Map.of(),
+                "test",
+                List.of("-d", "/tmp"),
+                true
+        );
+        Assertions.assertTrue(internalCmd.getParametersList().getList().contains("--skip-hooks"));
+        Assertions.assertTrue(internalCmd.getParametersList().getList().contains("--json-output=false"));
     }
 
     @Test
@@ -164,7 +179,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
 
         Assertions.assertNull(cmd.getWorkDirectory());
         Assertions.assertEquals(
-                List.of("exec", "-s", "web", "-q", "--", "exec 'php'"),
+                List.of("exec", "-s", "web", "--json-output=false", "-q", "--", "exec 'php'"),
                 cmd.getParametersList().getList()
         );
 
@@ -178,7 +193,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                 List.of()
         );
         Assertions.assertNull(blankOptions.getWorkDirectory());
-        Assertions.assertEquals(List.of("exec", "-s", "web", "-q", "--", "exec 'php'"), blankOptions.getParametersList().getList());
+        Assertions.assertEquals(List.of("exec", "-s", "web", "--json-output=false", "-q", "--", "exec 'php'"), blankOptions.getParametersList().getList());
     }
 
     @Test
@@ -201,6 +216,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                 List.of(
                         "exec", "-s", "web",
                         "-d", "/var/www/html",
+                        "--json-output=false",
                         "-q", "--",
                         "PATH='/usr/local/bin':\"$PATH\" exec env 'NODE_ENV=test' 'node' '-v'"
                 ),
@@ -373,7 +389,63 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
             Assertions.assertThrows(IOException.class, () -> executor.uploadDirectory("web", localDir, "/tmp/out", null));
             Assertions.assertThrows(IOException.class, () -> executor.uploadFile("web", new byte[]{1, 2}, "/tmp/out/f"));
             Assertions.assertThrows(IOException.class, () -> executor.downloadFile("web", "/tmp/out/f"));
-            Assertions.assertThrows(IOException.class, () -> executor.downloadDirectory("web", "/tmp/out", sandbox.resolve("dl")));
+            final IOException dlDirErr = Assertions.assertThrows(IOException.class, () -> executor.downloadDirectory("web", "/tmp/out", sandbox.resolve("dl")));
+            Assertions.assertTrue(dlDirErr.getMessage().contains("simulated failure"));
+
+            // Silent failure without stderr still produces a clean transfer error
+            final Path silentFail = sandbox.resolve("silent-fail.sh");
+            Files.writeString(silentFail, "#!/bin/sh\nexit 2\n", StandardCharsets.UTF_8);
+            Assertions.assertTrue(silentFail.toFile().setExecutable(true));
+            mockDdevState(silentFail.toString(), true, Description.Status.RUNNING);
+            final IOException silentErr = Assertions.assertThrows(IOException.class, () -> executor.downloadFile("web", "/tmp/out/f"));
+            Assertions.assertTrue(silentErr.getMessage().contains("exit 2"));
+        } finally {
+            deleteRecursively(sandbox);
+        }
+    }
+
+    @Test
+    void missingBinaryOnDiskThrowsCantRunException() throws IOException {
+        Files.createDirectories(Path.of(this.getProject().getBasePath()));
+        mockDdevState("/nonexistent/ddev-missing-binary", true, Description.Status.RUNNING);
+
+        final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject());
+        final CantRunException startEx = Assertions.assertThrows(
+                CantRunException.class,
+                () -> executor.startExecProcess("web", null, Map.of(), "php", List.of("-v"))
+        );
+        Assertions.assertTrue(startEx.getMessage().contains("Could not start DDEV"));
+
+        final CantRunException captureEx = Assertions.assertThrows(
+                CantRunException.class,
+                () -> executor.executeAndCapture("web", null, Map.of(), "php", List.of("-v"))
+        );
+        Assertions.assertTrue(captureEx.getMessage().contains("Could not start DDEV"));
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void hangingDdevTimesOutCleanly() throws IOException {
+        final Path sandbox = Files.createTempDirectory("ddev-timeout-bin");
+        Files.createDirectories(Path.of(this.getProject().getBasePath()));
+        try {
+            final Path slowDdev = sandbox.resolve("slow-ddev.sh");
+            Files.writeString(slowDdev, "#!/bin/sh\nsleep 5\n", StandardCharsets.UTF_8);
+            Assertions.assertTrue(slowDdev.toFile().setExecutable(true));
+            mockDdevState(slowDdev.toString(), true, Description.Status.RUNNING);
+
+            final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject(), 150);
+            final CantRunException captureTimeout = Assertions.assertThrows(
+                    CantRunException.class,
+                    () -> executor.executeAndCapture("web", null, Map.of(), "php", List.of("-v"))
+            );
+            Assertions.assertTrue(captureTimeout.getMessage().contains("Timed out"));
+
+            final IOException transferTimeout = Assertions.assertThrows(
+                    IOException.class,
+                    () -> executor.downloadFile("web", "/tmp/file")
+            );
+            Assertions.assertTrue(transferTimeout.getMessage().contains("Timed out"));
         } finally {
             deleteRecursively(sandbox);
         }
@@ -386,6 +458,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                   #!/bin/sh
                   case "$*" in
                     *tar\\ -xf*|*cat\\ \\>*) cat >/dev/null ;;
+                    *tar\\ -cf*) printf 'not-a-tar-stream' ;;
                   esac
                   echo 'simulated failure' >&2
                   exit 1

@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.php.remote;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
@@ -36,7 +37,7 @@ public final class DdevPhpSdkHelpersManager extends PhpSdkHelpersManager {
         try {
             final VirtualFile helpersRoot = PhpRemoteTransfer.getHelpersRoot();
             if (helpersRoot == null) {
-                throw new ExecutionException("PhpStorm helpers root directory could not be located");
+                throw new CantRunException("PhpStorm helpers root directory could not be located.");
             }
             DdevContainerExecutor.getInstance(project).uploadDirectory(
                     service,
@@ -45,7 +46,7 @@ public final class DdevPhpSdkHelpersManager extends PhpSdkHelpersManager {
                     "phpstorm-helpers:" + helpersRoot.getPath()
             );
         } catch (IOException e) {
-            throw new ExecutionException("Failed to upload PhpStorm helpers to DDEV container: " + e.getMessage(), e);
+            throw new CantRunException(e.getMessage());
         }
     }
 

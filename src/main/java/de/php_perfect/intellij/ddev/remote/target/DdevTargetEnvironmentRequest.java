@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.remote.target;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.Platform;
 import com.intellij.execution.target.BaseTargetEnvironmentRequest;
@@ -53,7 +54,7 @@ public final class DdevTargetEnvironmentRequest extends BaseTargetEnvironmentReq
     @Override
     public @NotNull TargetEnvironment prepareEnvironment(@NotNull TargetProgressIndicator progressIndicator) throws ExecutionException {
         if (this.project == null) {
-            throw new ExecutionException("Cannot prepare DDEV target environment without an open project");
+            throw new CantRunException("Cannot prepare DDEV target environment without an open project.");
         }
         DdevContainerExecutor.getInstance(this.project).requireRunningDdevBinary();
         final DdevTargetEnvironment environment = new DdevTargetEnvironment(this, this.project, this.configuration);

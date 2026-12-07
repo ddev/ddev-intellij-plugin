@@ -17,10 +17,6 @@
         <ddevConfigArgumentProvider implementation="de.php_perfect.intellij.ddev.php.PhpVersionArgumentProvider"/>
     </extensions>
 
-    <extensions defaultExtensionNs="com.jetbrains.php">
-        <composer.execProvider implementation="de.php_perfect.intellij.ddev.php.composer.DdevComposerExecutionProvider"/>
-    </extensions>
-
     <extensions defaultExtensionNs="com.jetbrains.php.remote">
         <remoteProcessManager implementation="de.php_perfect.intellij.ddev.php.remote.DdevPhpRemoteProcessManager"/>
     </extensions>

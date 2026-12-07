@@ -8,6 +8,8 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.jetbrains.php.composer.ComposerDataService;
 import com.jetbrains.php.composer.execution.ComposerExecution;
+import com.jetbrains.php.composer.execution.UnknownComposerExecution;
+import com.jetbrains.php.composer.execution.executable.ExecutableComposerExecution;
 import com.jetbrains.php.config.PhpProjectConfigurationFacade;
 import com.jetbrains.php.config.interpreters.PhpInterpreter;
 import com.jetbrains.php.config.interpreters.PhpInterpretersManagerImpl;
@@ -15,10 +17,10 @@ import com.jetbrains.php.config.interpreters.PhpInterpretersPhpInfoCacheImpl;
 import com.jetbrains.php.config.interpreters.PhpInterpretersSerializer;
 import com.jetbrains.php.config.phpInfo.PhpInfo;
 import com.jetbrains.php.config.phpInfo.PhpInfoUtil;
+import com.jetbrains.php.remote.composer.ComposerRemoteInterpreterExecution;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
 import de.php_perfect.intellij.ddev.index.IndexEntry;
 import de.php_perfect.intellij.ddev.index.ManagedConfigurationIndex;
-import de.php_perfect.intellij.ddev.php.composer.DdevComposerExecution;
 import de.php_perfect.intellij.ddev.php.remote.DdevPhpSdkHelpersManager;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
@@ -45,6 +47,7 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         this.phpInfoUtil = Mockito.mockStatic(PhpInfoUtil.class);
         this.phpInfoUtil.when(() -> PhpInfoUtil.getPhpInfo(Mockito.any(), Mockito.any(PhpInterpreter.class), Mockito.any())).thenReturn(this.phpInfo);
         this.originalComposerExecution = ComposerDataService.getInstance(this.getProject()).getComposerExecution();
+        ComposerDataService.getInstance(this.getProject()).setComposerExecution(ComposerExecution.DEFAULT);
     }
 
     @Override
@@ -86,7 +89,10 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(new DdevCredentialsHolder("acol"), sdkData.connectionCredentials().getCredentials());
 
         Assertions.assertEquals("acol", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
-        Assertions.assertInstanceOf(DdevComposerExecution.class, ComposerDataService.getInstance(this.getProject()).getComposerExecution());
+        final ComposerExecution composerExecution = ComposerDataService.getInstance(this.getProject()).getComposerExecution();
+        Assertions.assertInstanceOf(ComposerRemoteInterpreterExecution.class, composerExecution);
+        Assertions.assertEquals("acol", ((ComposerRemoteInterpreterExecution) composerExecution).getInterpreterName());
+        Assertions.assertEquals("composer", ((ComposerRemoteInterpreterExecution) composerExecution).getComposerPath());
         Assertions.assertSame(this.phpInfo, PhpInterpretersPhpInfoCacheImpl.getInstance(this.getProject()).getPhpInfo("acol"));
 
         final IndexEntry indexEntry = ManagedConfigurationIndex.getInstance(this.getProject()).get(DdevInterpreterConfig.class);
@@ -131,7 +137,7 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void legacyInterpreterIsReusedAndMigrated() {
+    void legacyInterpreterIsReusedAndPreservesExplicitComposerExecutable() {
         final PhpInterpretersManagerImpl interpretersManager = PhpInterpretersManagerImpl.getInstance(this.getProject());
         final PhpInterpreter legacyInterpreter = new PhpInterpreter();
         legacyInterpreter.setName("DDEV");
@@ -139,8 +145,8 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         interpretersManager.setInterpreters(new ArrayList<>(List.of(legacyInterpreter)));
 
         PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("other");
-        final DdevComposerExecution composerExecution = new DdevComposerExecution();
-        ComposerDataService.getInstance(this.getProject()).setComposerExecution(composerExecution);
+        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/usr/local/bin/composer");
+        ComposerDataService.getInstance(this.getProject()).setComposerExecution(customComposer);
 
         new PhpInterpreterProviderImpl(this.getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.1"));
 
@@ -153,7 +159,71 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 ((PhpRemoteSdkAdditionalData) interpreters.get(0).getPhpSdkAdditionalData()).getRemoteConnectionType()
         );
         Assertions.assertEquals("other", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
-        Assertions.assertSame(composerExecution, ComposerDataService.getInstance(this.getProject()).getComposerExecution());
+        Assertions.assertSame(customComposer, ComposerDataService.getInstance(this.getProject()).getComposerExecution());
+    }
+
+    @Test
+    void remapsLegacyDdevComposerXmlExecutionToRemoteInterpreter() {
+        final ComposerDataService composerService = ComposerDataService.getInstance(this.getProject());
+        final Element legacyExecutionElement = new Element("execution")
+                .addContent(new Element("ddev").setAttribute("type", "ddev"));
+        final ComposerDataService.ComposerState state = composerService.getState();
+        state.setExecutionElement(legacyExecutionElement);
+        composerService.loadState(state);
+        Assertions.assertInstanceOf(UnknownComposerExecution.class, composerService.getComposerExecution());
+
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        final DdevInterpreterConfig config = new DdevInterpreterConfig("acol", "php8.3");
+        provider.registerInterpreter(config);
+
+        final ComposerExecution migrated = composerService.getComposerExecution();
+        Assertions.assertInstanceOf(ComposerRemoteInterpreterExecution.class, migrated);
+        Assertions.assertEquals("acol", ((ComposerRemoteInterpreterExecution) migrated).getInterpreterName());
+        Assertions.assertEquals("composer", ((ComposerRemoteInterpreterExecution) migrated).getComposerPath());
+
+        // Also remaps on the up-to-date interpreter fast path (e.g. direct <ddev/> UnknownComposerExecution)
+        composerService.setComposerExecution(new UnknownComposerExecution(new Element("ddev")));
+        provider.registerInterpreter(config);
+        final ComposerExecution remappedOnFastPath = composerService.getComposerExecution();
+        Assertions.assertInstanceOf(ComposerRemoteInterpreterExecution.class, remappedOnFastPath);
+        Assertions.assertEquals("acol", ((ComposerRemoteInterpreterExecution) remappedOnFastPath).getInterpreterName());
+    }
+
+    @Test
+    void composerRemoteExecutionFollowsRenamesAndRemapsBrokenInterpreters() {
+        final PhpInterpretersManagerImpl interpretersManager = PhpInterpretersManagerImpl.getInstance(this.getProject());
+        final PhpInterpreter otherValid = new PhpInterpreter();
+        otherValid.setName("custom-php");
+        interpretersManager.setInterpreters(new ArrayList<>(List.of(otherValid)));
+
+        final ComposerDataService composerService = ComposerDataService.getInstance(this.getProject());
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+
+        // Broken remote interpreter reference is remapped to DDEV
+        composerService.setComposerExecution(new ComposerRemoteInterpreterExecution("deleted-php", ""));
+        provider.registerInterpreter(new DdevInterpreterConfig("old-name", "php8.3"));
+        ComposerRemoteInterpreterExecution remote = (ComposerRemoteInterpreterExecution) composerService.getComposerExecution();
+        Assertions.assertEquals("old-name", remote.getInterpreterName());
+        Assertions.assertEquals("composer", remote.getComposerPath());
+
+        // Custom composer path is preserved across DDEV interpreter rename
+        composerService.setComposerExecution(new ComposerRemoteInterpreterExecution("old-name", "/usr/local/bin/composer"));
+        provider.registerInterpreter(new DdevInterpreterConfig("new-name", "php8.3"));
+        remote = (ComposerRemoteInterpreterExecution) composerService.getComposerExecution();
+        Assertions.assertEquals("new-name", remote.getInterpreterName());
+        Assertions.assertEquals("/usr/local/bin/composer", remote.getComposerPath());
+
+        // Explicit valid non-DDEV remote interpreter is preserved
+        composerService.setComposerExecution(new ComposerRemoteInterpreterExecution("custom-php", "composer"));
+        provider.registerInterpreter(new DdevInterpreterConfig("new-name", "php8.3"));
+        remote = (ComposerRemoteInterpreterExecution) composerService.getComposerExecution();
+        Assertions.assertEquals("custom-php", remote.getInterpreterName());
+
+        // Unknown non-DDEV composer execution is left alone
+        final UnknownComposerExecution foreignUnknown = new UnknownComposerExecution(new Element("execution").addContent(new Element("other")));
+        composerService.setComposerExecution(foreignUnknown);
+        provider.registerInterpreter(new DdevInterpreterConfig("new-name", "php8.3"));
+        Assertions.assertSame(foreignUnknown, composerService.getComposerExecution());
     }
 
     @Test
@@ -203,12 +273,10 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         provider.registerInterpreter(config);
 
         final PhpInterpretersManagerImpl interpretersManager = PhpInterpretersManagerImpl.getInstance(this.getProject());
-        // Indexed ID missing from interpreters list -> recreates interpreter
         interpretersManager.setInterpreters(new ArrayList<>());
         provider.registerInterpreter(config);
         Assertions.assertEquals(1, interpretersManager.getInterpreters().size());
 
-        // Indexed interpreter replaced with non-DDEV local interpreter -> updates it back to DDEV credentials
         final PhpInterpreter existing = interpretersManager.getInterpreters().get(0);
         final PhpInterpreter localReplacement = new PhpInterpreter();
         localReplacement.setId(existing.getId());

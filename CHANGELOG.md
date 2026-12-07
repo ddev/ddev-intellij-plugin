@@ -7,7 +7,7 @@ The formats is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 ## [1.3.0]
 
 ### Changed
-* Run PHP and Node.js remote interpreters directly through `ddev exec` instead of `docker compose`, dropping the Docker and PHP Docker plugin dependencies by @AkibaAT
+* Run PHP, Composer, and Node.js remote interpreters directly through `ddev exec` instead of `docker compose`, dropping the Docker and PHP Docker plugin dependencies and migrating projects from the custom DDEV Composer option to the built-in Remote Interpreter Composer execution by @AkibaAT
 * Publish prereleases to the JetBrains Marketplace beta and alpha channels from the `beta` and `alpha` branches by @AkibaAT in https://github.com/ddev/ddev-intellij-plugin/pull/544
 * Base prerelease notes on each channel's previous tag by @AkibaAT in https://github.com/ddev/ddev-intellij-plugin/pull/545
 * Expand unit test coverage across the plugin by @AkibaAT in https://github.com/ddev/ddev-intellij-plugin/pull/543

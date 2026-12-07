@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.php.remote;
 
 import com.intellij.coverage.CoverageDataManager;
 import com.intellij.coverage.CoverageHelper;
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.RunnerSettings;
 import com.intellij.execution.process.ProcessEvent;
@@ -83,8 +84,10 @@ public final class DdevPhpCoverageResultManager extends PhpCoverageResultManager
                 Files.createDirectories(parent);
             }
             Files.write(localFile, content);
+        } catch (CantRunException e) {
+            LOG.debug("Skipping coverage copy from DDEV container: " + e.getMessage());
         } catch (ExecutionException | IOException e) {
-            LOG.warn("Failed to copy coverage file from DDEV container: " + sourceRemote, e);
+            LOG.info("Could not copy coverage file from DDEV container (" + sourceRemote + "): " + e.getMessage());
         } finally {
             try {
                 final String remoteParent = FileUtil.toSystemIndependentName(Path.of(sourceRemote).getParent().toString());

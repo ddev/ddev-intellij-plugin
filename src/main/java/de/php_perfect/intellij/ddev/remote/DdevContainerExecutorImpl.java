@@ -1,8 +1,10 @@
 package de.php_perfect.intellij.ddev.remote;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.CapturingProcessHandler;
+import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
@@ -33,18 +35,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     private static final @NotNull Logger LOG = Logger.getInstance(DdevContainerExecutorImpl.class);
     private static final @NotNull String DDEV_NONINTERACTIVE_ENV = "DDEV_NONINTERACTIVE";
     private static final int POSIX_MODE_EXECUTABLE = 0_755;
     private static final int POSIX_MODE_REGULAR = 0_644;
+    private static final int DEFAULT_TIMEOUT_MS = 60_000;
 
     private final @NotNull Project project;
+    private final int timeoutMs;
     private final @NotNull Set<String> uploadedCacheKeys = ConcurrentHashMap.newKeySet();
 
     public DdevContainerExecutorImpl(@NotNull Project project) {
+        this(project, DEFAULT_TIMEOUT_MS);
+    }
+
+    DdevContainerExecutorImpl(@NotNull Project project, int timeoutMs) {
         this.project = project;
+        this.timeoutMs = timeoutMs;
     }
 
     @Override
@@ -52,16 +62,16 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         final State state = DdevStateManager.getInstance(this.project).getState();
         final String ddevBinary = state.getDdevBinary();
         if (!state.isBinaryConfigured() || ddevBinary == null || ddevBinary.isBlank()) {
-            throw new ExecutionException(DdevIntegrationBundle.message("remote.exec.error.binaryNotConfigured"));
+            throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.binaryNotConfigured"));
         }
 
         if (!state.isConfigured()) {
-            throw new ExecutionException(DdevIntegrationBundle.message("remote.exec.error.projectNotConfigured"));
+            throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.projectNotConfigured"));
         }
 
         final Description description = state.getDescription();
         if (description == null || description.getStatus() != Description.Status.RUNNING) {
-            throw new ExecutionException(DdevIntegrationBundle.message("remote.exec.error.notRunning"));
+            throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.notRunning"));
         }
 
         return ddevBinary;
@@ -135,6 +145,19 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) {
+        return buildExecCommandLine(ddevBinary, projectBasePath, service, remoteWorkDir, environment, executable, arguments, false);
+    }
+
+    static @NotNull GeneralCommandLine buildExecCommandLine(
+            @NotNull String ddevBinary,
+            @Nullable String projectBasePath,
+            @NotNull String service,
+            @Nullable String remoteWorkDir,
+            @NotNull Map<String, String> environment,
+            @NotNull String executable,
+            @NotNull List<String> arguments,
+            boolean skipHooks
+    ) {
         final String effectiveService = service.isBlank() ? DdevCredentialsHolder.DEFAULT_SERVICE : service;
         final List<String> params = new ArrayList<>();
         params.add("exec");
@@ -147,6 +170,10 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         // Avoid --raw: ddev's --raw runs a preliminary `echo $PATH` exec that consumes piped stdin
         // (breaking tar uploads and stdio protocols like ESLint). Passing a single POSIX-quoted
         // command string lets ddev pass it verbatim to bash without extra round-trips or stdin loss.
+        params.add("--json-output=false");
+        if (skipHooks) {
+            params.add("--skip-hooks");
+        }
         params.add("-q");
         params.add("--");
         params.add(buildPosixCommand(environment, executable, arguments));
@@ -221,11 +248,27 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        final GeneralCommandLine commandLine = this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments);
+        return this.startProcess(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+    }
+
+    private @NotNull Process startInternalExecProcess(
+            @NotNull String service,
+            @NotNull String executable,
+            @NotNull List<String> arguments
+    ) throws ExecutionException {
+        final String ddevBinary = this.requireRunningDdevBinary();
+        return this.startProcess(buildExecCommandLine(ddevBinary, this.project.getBasePath(), service, null, Map.of(), executable, arguments, true));
+    }
+
+    private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
             LOG.debug("Starting DDEV exec process: " + commandLine.getCommandLineString());
         }
-        return commandLine.createProcess();
+        try {
+            return commandLine.createProcess();
+        } catch (ProcessNotCreatedException e) {
+            throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.binaryNotExecutable", commandLine.getExePath()));
+        }
     }
 
     @Override
@@ -236,11 +279,32 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        final GeneralCommandLine commandLine = this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments);
+        return this.runAndCapture(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+    }
+
+    private @NotNull ProcessOutput executeInternalAndCapture(
+            @NotNull String service,
+            @NotNull String executable,
+            @NotNull List<String> arguments
+    ) throws ExecutionException {
+        final String ddevBinary = this.requireRunningDdevBinary();
+        return this.runAndCapture(buildExecCommandLine(ddevBinary, this.project.getBasePath(), service, null, Map.of(), executable, arguments, true));
+    }
+
+    private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
             LOG.debug("Executing DDEV exec command: " + commandLine.getCommandLineString());
         }
-        return new CapturingProcessHandler(commandLine).runProcess();
+        final ProcessOutput output;
+        try {
+            output = new CapturingProcessHandler(commandLine).runProcess(this.timeoutMs);
+        } catch (ProcessNotCreatedException e) {
+            throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.binaryNotExecutable", commandLine.getExePath()));
+        }
+        if (output.isTimeout()) {
+            throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.timeout"));
+        }
+        return output;
     }
 
     @Override
@@ -252,17 +316,15 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         final String effectiveKey = cacheKey != null ? (service + "|" + remoteDir + "|" + cacheKey) : null;
         if (effectiveKey != null && this.uploadedCacheKeys.contains(effectiveKey)) {
             // Confirm directory still exists inside container (e.g. if container was recreated outside IDE)
-            final ProcessOutput check = this.executeAndCapture(service, null, Map.of(), "test", List.of("-d", remoteDir));
+            final ProcessOutput check = this.executeInternalAndCapture(service, "test", List.of("-d", remoteDir));
             if (check.getExitCode() == 0) {
                 return;
             }
             this.uploadedCacheKeys.remove(effectiveKey);
         }
 
-        final Process process = this.startExecProcess(
+        final Process process = this.startInternalExecProcess(
                 service,
-                null,
-                Map.of(),
                 "sh",
                 List.of("-c", "mkdir -p \"$1\" && tar -xf - -C \"$1\"", "_", remoteDir)
         );
@@ -275,9 +337,9 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             writeDirectoryAsTar(localDir, stdin);
         }
 
-        final int exitCode = waitForProcess(process, stderrReader, stdoutReader);
+        final int exitCode = waitForProcess(process, stderrReader, stdoutReader, this.timeoutMs);
         if (exitCode != 0) {
-            throw new IOException("Failed to upload directory " + localDir + " to " + remoteDir + " (exit " + exitCode + "): " + stderrBuffer.toString(StandardCharsets.UTF_8));
+            throw transferFailure("upload files", exitCode, stderrBuffer);
         }
 
         if (effectiveKey != null) {
@@ -287,10 +349,8 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
 
     @Override
     public void uploadFile(@NotNull String service, byte @NotNull [] content, @NotNull String remotePath) throws ExecutionException, IOException {
-        final Process process = this.startExecProcess(
+        final Process process = this.startInternalExecProcess(
                 service,
-                null,
-                Map.of(),
                 "sh",
                 List.of("-c", "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", "_", remotePath)
         );
@@ -303,24 +363,24 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             stdin.write(content);
         }
 
-        final int exitCode = waitForProcess(process, stderrReader, stdoutReader);
+        final int exitCode = waitForProcess(process, stderrReader, stdoutReader, this.timeoutMs);
         if (exitCode != 0) {
-            throw new IOException("Failed to upload file to " + remotePath + " (exit " + exitCode + "): " + stderrBuffer.toString(StandardCharsets.UTF_8));
+            throw transferFailure("upload file", exitCode, stderrBuffer);
         }
     }
 
     @Override
     public byte @NotNull [] downloadFile(@NotNull String service, @NotNull String remotePath) throws ExecutionException, IOException {
-        final Process process = this.startExecProcess(service, null, Map.of(), "cat", List.of(remotePath));
+        final Process process = this.startInternalExecProcess(service, "cat", List.of(remotePath));
 
         final ByteArrayOutputStream stdoutBuffer = new ByteArrayOutputStream();
         final ByteArrayOutputStream stderrBuffer = new ByteArrayOutputStream();
         final Thread stdoutReader = drainAsync(process.getInputStream(), stdoutBuffer);
         final Thread stderrReader = drainAsync(process.getErrorStream(), stderrBuffer);
 
-        final int exitCode = waitForProcess(process, stderrReader, stdoutReader);
+        final int exitCode = waitForProcess(process, stderrReader, stdoutReader, this.timeoutMs);
         if (exitCode != 0) {
-            throw new IOException("Failed to download file " + remotePath + " (exit " + exitCode + "): " + stderrBuffer.toString(StandardCharsets.UTF_8));
+            throw transferFailure("download file", exitCode, stderrBuffer);
         }
 
         return stdoutBuffer.toByteArray();
@@ -329,24 +389,30 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     @Override
     public void downloadDirectory(@NotNull String service, @NotNull String remoteDir, @NotNull Path localDir) throws ExecutionException, IOException {
         Files.createDirectories(localDir);
-        final Process process = this.startExecProcess(service, null, Map.of(), "tar", List.of("-cf", "-", "-C", remoteDir, "."));
+        final Process process = this.startInternalExecProcess(service, "tar", List.of("-cf", "-", "-C", remoteDir, "."));
 
         final ByteArrayOutputStream stderrBuffer = new ByteArrayOutputStream();
         final Thread stderrReader = drainAsync(process.getErrorStream(), stderrBuffer);
 
+        IOException extractFailure = null;
         try (InputStream stdout = process.getInputStream()) {
             new Decompressor.Tar(stdout).extract(localDir);
+        } catch (IOException e) {
+            extractFailure = e;
         }
 
-        final int exitCode = waitForProcess(process, stderrReader, null);
+        final int exitCode = waitForProcess(process, stderrReader, null, this.timeoutMs);
         if (exitCode != 0) {
-            throw new IOException("Failed to download directory " + remoteDir + " (exit " + exitCode + "): " + stderrBuffer.toString(StandardCharsets.UTF_8));
+            throw transferFailure("download files", exitCode, stderrBuffer);
+        }
+        if (extractFailure != null) {
+            throw extractFailure;
         }
     }
 
     @Override
     public void deleteRemotePath(@NotNull String service, @NotNull String remotePath) throws ExecutionException {
-        this.executeAndCapture(service, null, Map.of(), "rm", List.of("-rf", remotePath));
+        this.executeInternalAndCapture(service, "rm", List.of("-rf", remotePath));
     }
 
     @Override
@@ -411,9 +477,21 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         return thread;
     }
 
-    private static int waitForProcess(@NotNull Process process, @Nullable Thread t1, @Nullable Thread t2) throws IOException {
+    private static @NotNull IOException transferFailure(String operation, int exitCode, ByteArrayOutputStream stderrBuffer) {
+        final String details = stderrBuffer.toString(StandardCharsets.UTF_8).trim();
+        if (details.isEmpty()) {
+            return new IOException(DdevIntegrationBundle.message("remote.exec.error.transferFailedNoOutput", operation, exitCode));
+        }
+        return new IOException(DdevIntegrationBundle.message("remote.exec.error.transferFailed", operation, exitCode, details));
+    }
+
+    private static int waitForProcess(Process process, @Nullable Thread t1, @Nullable Thread t2, long timeoutMs) throws IOException {
         try {
-            final int exitCode = process.waitFor();
+            if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly();
+                throw new IOException(DdevIntegrationBundle.message("remote.exec.error.timeout"));
+            }
+            final int exitCode = process.exitValue();
             if (t1 != null) t1.join(5_000);
             if (t2 != null) t2.join(5_000);
             return exitCode;

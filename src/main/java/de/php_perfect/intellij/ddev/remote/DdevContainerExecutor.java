@@ -19,7 +19,7 @@ public interface DdevContainerExecutor {
 
     /**
      * Ensures DDEV is configured and currently running for this project, returning the ddev binary path.
-     * Throws {@link ExecutionException} with a user-facing message instead of auto-starting containers.
+     * Throws {@link com.intellij.execution.CantRunException} with a user-facing message instead of auto-starting containers.
      */
     @NotNull String requireRunningDdevBinary() throws ExecutionException;
 

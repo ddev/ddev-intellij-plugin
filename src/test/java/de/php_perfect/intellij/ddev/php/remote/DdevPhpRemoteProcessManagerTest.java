@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.php.remote;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.configurations.GeneralCommandLine;
@@ -229,8 +230,10 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
             Mockito.verify(handlerWithSettings).addProcessListener(settingsListener.capture());
             settingsListener.getValue().processTerminated(new ProcessEvent(handlerWithSettings, 0));
 
-            // Download failure and cleanup failure are handled gracefully
-            Mockito.when(executor.downloadFile("web", remotePath)).thenThrow(new ExecutionException("missing"));
+            // Download failure (both expected CantRunException and IO/exec errors) and cleanup failure are handled gracefully
+            Mockito.doThrow(new CantRunException("DDEV not running")).when(executor).downloadFile("web", remotePath);
+            Assertions.assertDoesNotThrow(() -> manager.copyFromRemote(this.getProject()));
+            Mockito.doThrow(new ExecutionException("missing")).when(executor).downloadFile("web", remotePath);
             Mockito.doThrow(new ExecutionException("rm failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
             Assertions.assertDoesNotThrow(() -> manager.copyFromRemote(this.getProject()));
         } finally {

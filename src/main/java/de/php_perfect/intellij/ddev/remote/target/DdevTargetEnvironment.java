@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.remote.target;
 
+import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.Platform;
 import com.intellij.execution.target.HostPort;
@@ -151,7 +152,7 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
     public @NotNull Process createProcess(@NotNull TargetedCommandLine commandLine, @NotNull ProgressIndicator indicator) throws ExecutionException {
         final List<String> commands = commandLine.collectCommandsSynchronously();
         if (commands.isEmpty()) {
-            throw new ExecutionException("Cannot execute empty command in DDEV container");
+            throw new CantRunException("Cannot execute an empty command in the DDEV container.");
         }
 
         final String executable = commands.get(0);
