@@ -231,20 +231,37 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         }
     }
 
-    private record BindMountedUploadableVolume(Path localRoot, String targetRoot) implements UploadableVolume {
-        @Override
+    private abstract static class BaseVolume {
+        private final Path localRoot;
+        private final String targetRoot;
+
+        protected BaseVolume(Path localRoot, String targetRoot) {
+            this.localRoot = localRoot;
+            this.targetRoot = targetRoot;
+        }
+
         public @NotNull Path getLocalRoot() {
             return this.localRoot;
         }
 
-        @Override
         public @NotNull String getTargetRoot() {
             return this.targetRoot;
         }
 
-        @Override
         public @NotNull String resolveTargetPath(@NotNull String relativePath) {
             return joinUnixPath(this.targetRoot, relativePath);
+        }
+
+        protected Path resolveLocalPath(String relativePath) {
+            return (relativePath.isEmpty() || ".".equals(relativePath))
+                    ? this.localRoot
+                    : this.localRoot.resolve(relativePath);
+        }
+    }
+
+    private static final class BindMountedUploadableVolume extends BaseVolume implements UploadableVolume {
+        private BindMountedUploadableVolume(Path localRoot, String targetRoot) {
+            super(localRoot, targetRoot);
         }
 
         @Override
@@ -253,34 +270,28 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         }
     }
 
-    private record DdevUploadableVolume(
-            DdevContainerExecutor executor,
-            String service,
-            Path localRoot,
-            String targetRoot,
-            boolean cacheable
-    ) implements UploadableVolume {
-        @Override
-        public @NotNull Path getLocalRoot() {
-            return this.localRoot;
-        }
+    private static final class DdevUploadableVolume extends BaseVolume implements UploadableVolume {
+        private final DdevContainerExecutor executor;
+        private final String service;
+        private final boolean cacheable;
 
-        @Override
-        public @NotNull String getTargetRoot() {
-            return this.targetRoot;
-        }
-
-        @Override
-        public @NotNull String resolveTargetPath(@NotNull String relativePath) {
-            return joinUnixPath(this.targetRoot, relativePath);
+        private DdevUploadableVolume(
+                DdevContainerExecutor executor,
+                String service,
+                Path localRoot,
+                String targetRoot,
+                boolean cacheable
+        ) {
+            super(localRoot, targetRoot);
+            this.executor = executor;
+            this.service = service;
+            this.cacheable = cacheable;
         }
 
         @Override
         public void upload(@NotNull String relativePath, @NotNull TargetProgressIndicator targetProgressIndicator) throws IOException {
-            final Path source = (relativePath.isEmpty() || ".".equals(relativePath))
-                    ? this.localRoot
-                    : this.localRoot.resolve(relativePath);
-            final String remoteDest = resolveTargetPath(relativePath);
+            final Path source = this.resolveLocalPath(relativePath);
+            final String remoteDest = this.resolveTargetPath(relativePath);
 
             try {
                 if (Files.isDirectory(source)) {
@@ -295,20 +306,9 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         }
     }
 
-    private record BindMountedDownloadableVolume(Path localRoot, String targetRoot) implements DownloadableVolume {
-        @Override
-        public @NotNull Path getLocalRoot() {
-            return this.localRoot;
-        }
-
-        @Override
-        public @NotNull String getTargetRoot() {
-            return this.targetRoot;
-        }
-
-        @Override
-        public @NotNull String resolveTargetPath(@NotNull String relativePath) {
-            return joinUnixPath(this.targetRoot, relativePath);
+    private static final class BindMountedDownloadableVolume extends BaseVolume implements DownloadableVolume {
+        private BindMountedDownloadableVolume(Path localRoot, String targetRoot) {
+            super(localRoot, targetRoot);
         }
 
         @Override
@@ -317,33 +317,25 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         }
     }
 
-    private record DdevDownloadableVolume(
-            DdevContainerExecutor executor,
-            String service,
-            Path localRoot,
-            String targetRoot
-    ) implements DownloadableVolume {
-        @Override
-        public @NotNull Path getLocalRoot() {
-            return this.localRoot;
-        }
+    private static final class DdevDownloadableVolume extends BaseVolume implements DownloadableVolume {
+        private final DdevContainerExecutor executor;
+        private final String service;
 
-        @Override
-        public @NotNull String getTargetRoot() {
-            return this.targetRoot;
-        }
-
-        @Override
-        public @NotNull String resolveTargetPath(@NotNull String relativePath) {
-            return joinUnixPath(this.targetRoot, relativePath);
+        private DdevDownloadableVolume(
+                DdevContainerExecutor executor,
+                String service,
+                Path localRoot,
+                String targetRoot
+        ) {
+            super(localRoot, targetRoot);
+            this.executor = executor;
+            this.service = service;
         }
 
         @Override
         public void download(@NotNull String relativePath, @NotNull ProgressIndicator progressIndicator) throws IOException {
-            final Path destination = (relativePath.isEmpty() || ".".equals(relativePath))
-                    ? this.localRoot
-                    : this.localRoot.resolve(relativePath);
-            final String remoteSource = resolveTargetPath(relativePath);
+            final Path destination = this.resolveLocalPath(relativePath);
+            final String remoteSource = this.resolveTargetPath(relativePath);
 
             try {
                 if (Files.isDirectory(destination) || relativePath.isEmpty() || ".".equals(relativePath)) {
