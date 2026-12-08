@@ -23,6 +23,10 @@ import org.mockito.Mockito;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -365,6 +369,64 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
             // Missing local dir throws IOException
             final Path missingDir = sandbox.resolve("does-not-exist");
             Assertions.assertThrows(IOException.class, () -> executor.uploadDirectory("web", missingDir, remoteUpload.toString(), null));
+        } finally {
+            deleteRecursively(sandbox);
+        }
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void openTcpTunnelStreamsLargePayloadsAndHandlesClosedPortsViaNodeBridge() throws Exception {
+        final Path sandbox = Files.createTempDirectory("ddev-tunnel-bin");
+        Files.createDirectories(Path.of(this.getProject().getBasePath()));
+        try {
+            final Path fakeDdev = createFakeDdevScript(sandbox, false);
+            mockDdevState(fakeDdev.toString(), true, Description.Status.RUNNING);
+            final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject());
+
+            final String expectedPayload = "chunk-0123456789abcdef\n".repeat(4000);
+            try (ServerSocket backend = new ServerSocket(0, 10, InetAddress.getLoopbackAddress())) {
+                final int backendPort = backend.getLocalPort();
+                final Thread serverThread = new Thread(() -> {
+                    try (Socket peer = backend.accept()) {
+                        final byte[] request = peer.getInputStream().readAllBytes();
+                        final OutputStream out = peer.getOutputStream();
+                        out.write(request);
+                        out.write(expectedPayload.getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    } catch (IOException ignored) {
+                        // Server closed
+                    }
+                }, "test-tcp-backend");
+                serverThread.setDaemon(true);
+                serverThread.start();
+
+                final Process tunnel = executor.openTcpTunnel("web", backendPort);
+                try {
+                    try (OutputStream stdin = tunnel.getOutputStream()) {
+                        stdin.write("HEADER:".getBytes(StandardCharsets.UTF_8));
+                        stdin.flush();
+                    }
+                    final String received = new String(tunnel.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                    Assertions.assertEquals(0, tunnel.waitFor());
+                    Assertions.assertEquals("HEADER:" + expectedPayload, received);
+                } finally {
+                    tunnel.destroyForcibly();
+                }
+                serverThread.join(5_000);
+            }
+
+            // Closed port exits non-zero cleanly
+            final int closedPort;
+            try (ServerSocket tmp = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                closedPort = tmp.getLocalPort();
+            }
+            final Process failedTunnel = executor.openTcpTunnel("web", closedPort);
+            try {
+                Assertions.assertNotEquals(0, failedTunnel.waitFor());
+            } finally {
+                failedTunnel.destroyForcibly();
+            }
         } finally {
             deleteRecursively(sandbox);
         }

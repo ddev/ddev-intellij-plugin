@@ -338,12 +338,16 @@ final class DdevTargetEnvironmentTest extends BasePlatformTestCase {
 
             final ResolvedPortBinding resolvedTarget1 = env.getTargetPortBindings().get(targetPortWithLocal);
             Assertions.assertNotNull(resolvedTarget1);
-            Assertions.assertEquals(8080, resolvedTarget1.getLocalEndpoint().getPort());
+            Assertions.assertEquals("127.0.0.1", resolvedTarget1.getLocalEndpoint().getHost());
+            Assertions.assertTrue(resolvedTarget1.getLocalEndpoint().getPort() > 0);
+            Assertions.assertEquals("127.0.0.1", resolvedTarget1.getTargetEndpoint().getHost());
             Assertions.assertEquals(3000, resolvedTarget1.getTargetEndpoint().getPort());
 
             final ResolvedPortBinding resolvedTarget2 = env.getTargetPortBindings().get(targetPortDefaultLocal);
             Assertions.assertNotNull(resolvedTarget2);
-            Assertions.assertEquals(4000, resolvedTarget2.getLocalEndpoint().getPort());
+            Assertions.assertEquals("127.0.0.1", resolvedTarget2.getLocalEndpoint().getHost());
+            Assertions.assertTrue(resolvedTarget2.getLocalEndpoint().getPort() > 0);
+            Assertions.assertEquals(4000, resolvedTarget2.getTargetEndpoint().getPort());
 
             final TargetedCommandLine emptyCmd = Mockito.mock(TargetedCommandLine.class);
             Mockito.when(emptyCmd.collectCommandsSynchronously()).thenReturn(List.of());

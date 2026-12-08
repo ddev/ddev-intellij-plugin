@@ -43,6 +43,16 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     private static final int POSIX_MODE_EXECUTABLE = 0_755;
     private static final int POSIX_MODE_REGULAR = 0_644;
     private static final int DEFAULT_TIMEOUT_MS = 60_000;
+    static final @NotNull String NODE_TCP_BRIDGE_SCRIPT =
+            "const s=require(\"net\").connect(Number(process.argv[1]),\"127.0.0.1\");"
+                    + "s.setNoDelay(true);"
+                    + "process.stdin.pipe(s);"
+                    + "s.pipe(process.stdout,{end:false});"
+                    + "let c=0;"
+                    + "s.on(\"error\",()=>{c=1;});"
+                    + "s.on(\"close\",()=>process.stdout.write(\"\",()=>process.exit(c)));"
+                    + "process.stdin.on(\"error\",()=>s.destroy());"
+                    + "process.stdout.on(\"error\",()=>{s.destroy();process.exit(0);});";
 
     private final @NotNull Project project;
     private final int timeoutMs;
@@ -270,6 +280,11 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull List<String> arguments
     ) throws ExecutionException {
         return this.startProcess(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+    }
+
+    @Override
+    public @NotNull Process openTcpTunnel(@NotNull String service, int targetPort) throws ExecutionException {
+        return this.startInternalExecProcess(service, "node", List.of("-e", NODE_TCP_BRIDGE_SCRIPT, String.valueOf(targetPort)));
     }
 
     private @NotNull Process startInternalExecProcess(

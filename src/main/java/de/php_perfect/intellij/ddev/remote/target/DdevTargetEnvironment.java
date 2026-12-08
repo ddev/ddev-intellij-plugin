@@ -37,6 +37,7 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
     private static final @NotNull String REMOTE_UPLOAD_ROOT = "/tmp/.ddev-intellij-uploads";
     private static final @NotNull String REMOTE_DOWNLOAD_ROOT = "/tmp/.ddev-intellij-downloads";
     private static final @NotNull String HOST_DOCKER_INTERNAL = "host.docker.internal";
+    private static final @NotNull String LOOPBACK_HOST = "127.0.0.1";
 
     private final @NotNull Project project;
     private final @NotNull DdevTargetEnvironmentConfiguration configuration;
@@ -45,12 +46,13 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
     private final @NotNull Map<LocalPortBinding, ResolvedPortBinding> localPortBindings;
     private final @NotNull Map<TargetPortBinding, ResolvedPortBinding> targetPortBindings;
     private final @NotNull List<String> pathsToRemoveOnShutdown = new ArrayList<>();
+    private final @NotNull List<DdevTargetPortForwarder> portForwarders = new ArrayList<>();
 
     public DdevTargetEnvironment(
             @NotNull TargetEnvironmentRequest request,
             @NotNull Project project,
             @NotNull DdevTargetEnvironmentConfiguration configuration
-    ) {
+    ) throws ExecutionException {
         super(request);
         this.project = project;
         this.configuration = configuration;
@@ -74,20 +76,26 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
         for (LocalPortBinding binding : request.getLocalPortBindings()) {
             final int localPort = binding.getLocal();
             locals.put(binding, new ResolvedPortBinding(
-                    new HostPort("127.0.0.1", localPort),
+                    new HostPort(LOOPBACK_HOST, localPort),
                     new HostPort(HOST_DOCKER_INTERNAL, localPort)
             ));
         }
         this.localPortBindings = Collections.unmodifiableMap(locals);
 
         final Map<TargetPortBinding, ResolvedPortBinding> targets = new LinkedHashMap<>();
-        for (TargetPortBinding binding : request.getTargetPortBindings()) {
-            final int targetPort = binding.getTarget();
-            final int localPort = binding.getLocal() != null ? binding.getLocal() : targetPort;
-            targets.put(binding, new ResolvedPortBinding(
-                    new HostPort("127.0.0.1", localPort),
-                    new HostPort("0.0.0.0", targetPort)
-            ));
+        try {
+            for (TargetPortBinding binding : request.getTargetPortBindings()) {
+                final int targetPort = binding.getTarget();
+                final DdevTargetPortForwarder forwarder = new DdevTargetPortForwarder(executor, service, binding.getLocal(), targetPort);
+                this.portForwarders.add(forwarder);
+                targets.put(binding, new ResolvedPortBinding(
+                        new HostPort(LOOPBACK_HOST, forwarder.getLocalPort()),
+                        new HostPort(LOOPBACK_HOST, targetPort)
+                ));
+            }
+        } catch (IOException e) {
+            this.closePortForwarders();
+            throw new ExecutionException("Failed to open local port forwarder for DDEV target.", e);
         }
         this.targetPortBindings = Collections.unmodifiableMap(targets);
     }
@@ -191,6 +199,7 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
 
     @Override
     public void shutdown() {
+        this.closePortForwarders();
         if (this.pathsToRemoveOnShutdown.isEmpty() || this.project.isDisposed()) {
             return;
         }
@@ -205,6 +214,13 @@ public final class DdevTargetEnvironment extends TargetEnvironment {
                 }
             }
         }
+    }
+
+    private void closePortForwarders() {
+        for (DdevTargetPortForwarder forwarder : this.portForwarders) {
+            forwarder.close();
+        }
+        this.portForwarders.clear();
     }
 
     static @NotNull String resolveTargetRoot(@NotNull TargetPath targetPath, @NotNull String defaultParent, @NotNull Path localRoot) {

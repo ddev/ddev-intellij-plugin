@@ -58,6 +58,12 @@ public interface DdevContainerExecutor {
     ) throws ExecutionException;
 
     /**
+     * Opens a stdio-to-TCP tunnel to {@code 127.0.0.1:<targetPort>} inside the running container,
+     * skipping DDEV exec hooks so raw TCP traffic is not corrupted.
+     */
+    @NotNull Process openTcpTunnel(@NotNull String service, int targetPort) throws ExecutionException;
+
+    /**
      * Executes a command inside the running DDEV container and captures its output.
      */
     @NotNull ProcessOutput executeAndCapture(
