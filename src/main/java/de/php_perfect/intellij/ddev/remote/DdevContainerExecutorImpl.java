@@ -136,16 +136,20 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         return buildExecCommandLine(ddevBinary, this.project.getBasePath(), service, remoteWorkDir, environment, executable, arguments);
     }
 
-    static @NotNull GeneralCommandLine buildExecCommandLine(
-            @NotNull String ddevBinary,
-            @Nullable String projectBasePath,
+    private @NotNull GeneralCommandLine createInternalExecCommandLine(
             @NotNull String service,
-            @Nullable String remoteWorkDir,
-            @NotNull Map<String, String> environment,
             @NotNull String executable,
             @NotNull List<String> arguments
-    ) {
-        return buildExecCommandLine(ddevBinary, projectBasePath, service, remoteWorkDir, environment, executable, arguments, false);
+    ) throws ExecutionException {
+        final String ddevBinary = this.requireRunningDdevBinary();
+        return buildExecCommandLine(
+                ddevBinary,
+                this.project.getBasePath(),
+                service,
+                null,
+                buildPosixCommand(Map.of(), executable, arguments),
+                true
+        );
     }
 
     static @NotNull GeneralCommandLine buildExecCommandLine(
@@ -155,7 +159,24 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @Nullable String remoteWorkDir,
             @NotNull Map<String, String> environment,
             @NotNull String executable,
-            @NotNull List<String> arguments,
+            @NotNull List<String> arguments
+    ) {
+        return buildExecCommandLine(
+                ddevBinary,
+                projectBasePath,
+                service,
+                remoteWorkDir,
+                buildPosixCommand(environment, executable, arguments),
+                false
+        );
+    }
+
+    static @NotNull GeneralCommandLine buildExecCommandLine(
+            @NotNull String ddevBinary,
+            @Nullable String projectBasePath,
+            @NotNull String service,
+            @Nullable String remoteWorkDir,
+            @NotNull String posixCommand,
             boolean skipHooks
     ) {
         final String effectiveService = service.isBlank() ? DdevCredentialsHolder.DEFAULT_SERVICE : service;
@@ -176,7 +197,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         }
         params.add("-q");
         params.add("--");
-        params.add(buildPosixCommand(environment, executable, arguments));
+        params.add(posixCommand);
 
         final GeneralCommandLine commandLine = new GeneralCommandLine()
                 .withExePath(ddevBinary)
@@ -256,8 +277,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        final String ddevBinary = this.requireRunningDdevBinary();
-        return this.startProcess(buildExecCommandLine(ddevBinary, this.project.getBasePath(), service, null, Map.of(), executable, arguments, true));
+        return this.startProcess(this.createInternalExecCommandLine(service, executable, arguments));
     }
 
     private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
@@ -287,8 +307,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        final String ddevBinary = this.requireRunningDdevBinary();
-        return this.runAndCapture(buildExecCommandLine(ddevBinary, this.project.getBasePath(), service, null, Map.of(), executable, arguments, true));
+        return this.runAndCapture(this.createInternalExecCommandLine(service, executable, arguments));
     }
 
     private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine) throws ExecutionException {

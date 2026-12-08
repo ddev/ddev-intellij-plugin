@@ -150,9 +150,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                 "/tmp/project",
                 "web",
                 null,
-                Map.of(),
-                "test",
-                List.of("-d", "/tmp"),
+                DdevContainerExecutorImpl.buildPosixCommand(Map.of(), "test", List.of("-d", "/tmp")),
                 true
         );
         Assertions.assertTrue(internalCmd.getParametersList().getList().contains("--skip-hooks"));
