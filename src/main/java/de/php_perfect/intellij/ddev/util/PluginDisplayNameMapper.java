@@ -16,8 +16,6 @@ public final class PluginDisplayNameMapper {
         // Initialize with known plugin IDs and their message bundle keys
         PLUGIN_DISPLAY_NAMES.put("com.jetbrains.php", "plugin.name.php");
         PLUGIN_DISPLAY_NAMES.put("org.jetbrains.plugins.phpstorm-remote-interpreter", "plugin.name.phpstorm-remote-interpreter");
-        PLUGIN_DISPLAY_NAMES.put("org.jetbrains.plugins.phpstorm-docker", "plugin.name.phpstorm-docker");
-        PLUGIN_DISPLAY_NAMES.put("Docker", "plugin.name.docker");
         PLUGIN_DISPLAY_NAMES.put("NodeJS", "plugin.name.nodejs");
         PLUGIN_DISPLAY_NAMES.put("org.jetbrains.plugins.node-remote-interpreter", "plugin.name.node-remote-interpreter");
         PLUGIN_DISPLAY_NAMES.put("com.intellij.database", "plugin.name.database");

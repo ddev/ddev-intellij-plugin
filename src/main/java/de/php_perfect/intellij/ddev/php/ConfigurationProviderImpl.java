@@ -1,9 +1,7 @@
 package de.php_perfect.intellij.ddev.php;
 
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.cmd.Description;
-import de.php_perfect.intellij.ddev.docker_compose.DdevComposeFileLoader;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
@@ -23,13 +21,11 @@ public final class ConfigurationProviderImpl implements ConfigurationProvider {
             return;
         }
 
-        if (description.getName() == null || description.getPhpVersion() == null) {
+        if (description.getStatus() != Description.Status.RUNNING) {
             return;
         }
 
-        final VirtualFile composeFile = DdevComposeFileLoader.getInstance(this.project).load();
-
-        if (composeFile == null || !composeFile.exists()) {
+        if (description.getName() == null || description.getPhpVersion() == null) {
             return;
         }
 
@@ -37,7 +33,7 @@ public final class ConfigurationProviderImpl implements ConfigurationProvider {
             return;
         }
 
-        final DdevInterpreterConfig ddevInterpreterConfig = new DdevInterpreterConfig(description.getName(), "php" + description.getPhpVersion(), composeFile.getPath());
+        final DdevInterpreterConfig ddevInterpreterConfig = new DdevInterpreterConfig(description.getName(), "php" + description.getPhpVersion());
         PhpInterpreterProvider.getInstance(this.project).registerInterpreter(ddevInterpreterConfig);
     }
 }

@@ -91,13 +91,11 @@ dependencies {
         testFramework(TestFrameworkType.Platform)
 
         bundledPlugins(
-            "Docker",
             "NodeJS",
             "com.intellij.database",
             "com.jetbrains.php",
             "com.jetbrains.plugins.webDeployment",
             "org.jetbrains.plugins.node-remote-interpreter",
-            "org.jetbrains.plugins.phpstorm-docker",
             "org.jetbrains.plugins.phpstorm-remote-interpreter",
             "org.jetbrains.plugins.remote-run",
             "org.jetbrains.plugins.terminal"
@@ -106,6 +104,9 @@ dependencies {
         // 2025.1 tests need explicit database plugin dependencies, see
         // https://github.com/JetBrains/intellij-platform-gradle-plugin/issues/2165
         testBundledPlugins(platformVariant.testBundledPlugins)
+        if (platformVariantName == "251") {
+            bundledModule("intellij.platform.coverage")
+        }
     }
 }
 
@@ -164,8 +165,15 @@ intellijPlatform {
 
     pluginVerification {
         // The 251 runner needs terminal hooks deprecated in 2025.3.
+        // PhpStorm 2026.3 retroactively marked PhpSdkHelpersManager, PhpCredentialsContribution,
+        // and PhpDebugErrorDetector @ApiStatus.Internal even though the public PhpRemoteProcessManager
+        // extension point requires those exact types.
         if (platformVariantName == "261") {
-            failureLevel.set(failureLevel.get() + VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES)
+            failureLevel.set(
+                failureLevel.get()
+                        + VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES
+                        - VerifyPluginTask.FailureLevel.INTERNAL_API_USAGES
+            )
         }
         ignoredProblemsFile = file("ignoredProblems.txt")
         // https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-faq.html#mutePluginVerifierProblems
@@ -174,8 +182,9 @@ intellijPlatform {
             "TemplateWordInPluginId,ForbiddenPluginIdPrefix,TemplateWordInPluginName"
         )
         ides {
-            // Every release line of the supported range, since the Docker plugin APIs this plugin
-            // implements change between releases; the other IDEs at both ends of the range.
+            // Every release line of the supported range, since the remote interpreter and
+            // terminal plugin APIs this plugin implements change between releases; the other
+            // IDEs at both ends of the range.
             platformVariant.verifiedVersions.forEach { version ->
                 create(IntelliJPlatformType.PhpStorm, version)
             }

@@ -2,6 +2,14 @@
     <extensions defaultExtensionNs="com.intellij">
         <projectService serviceImplementation="de.php_perfect.intellij.ddev.node.NodeInterpreterProviderImpl"
                         serviceInterface="de.php_perfect.intellij.ddev.node.NodeInterpreterProvider"/>
+
+        <remote.credentialsLanguageContribution
+                implementation="de.php_perfect.intellij.ddev.node.remote.DdevCredentialsNodeContribution"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="org.jetbrains.plugins.node-remote-interpreter">
+        <nodeRemoteTargetRunSetupFactory
+                implementation="de.php_perfect.intellij.ddev.node.remote.DdevNodeTargetRunSetupFactory"/>
     </extensions>
 
     <projectListeners>

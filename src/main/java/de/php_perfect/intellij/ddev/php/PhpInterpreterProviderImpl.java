@@ -1,35 +1,38 @@
 package de.php_perfect.intellij.ddev.php;
 
-import com.intellij.docker.remote.DockerComposeCredentialsHolder;
-import com.intellij.docker.remote.DockerComposeCredentialsType;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.remote.RemoteMappingsManager;
 import com.intellij.util.PathMappingSettings;
 import com.jetbrains.php.composer.ComposerDataService;
+import com.jetbrains.php.composer.execution.ComposerExecution;
+import com.jetbrains.php.composer.execution.UnknownComposerExecution;
+import com.jetbrains.php.composer.execution.executable.ExecutableComposerExecution;
 import com.jetbrains.php.config.PhpProjectConfigurationFacade;
 import com.jetbrains.php.config.interpreters.PhpInterpreter;
 import com.jetbrains.php.config.interpreters.PhpInterpretersManagerImpl;
 import com.jetbrains.php.config.interpreters.PhpInterpretersPhpInfoCacheImpl;
 import com.jetbrains.php.config.phpInfo.PhpInfo;
 import com.jetbrains.php.config.phpInfo.PhpInfoUtil;
-import de.php_perfect.intellij.ddev.php.composer.DdevComposerExecution;
-import com.jetbrains.php.remote.docker.compose.PhpDockerComposeStartCommand;
-import com.jetbrains.php.remote.docker.compose.PhpDockerComposeTypeData;
+import com.jetbrains.php.remote.composer.ComposerRemoteInterpreterExecution;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
 import com.jetbrains.php.run.remote.PhpRemoteInterpreterManager;
-import de.php_perfect.intellij.ddev.docker_compose.DockerComposeConfig;
-import de.php_perfect.intellij.ddev.docker_compose.DockerComposeCredentialProvider;
 import de.php_perfect.intellij.ddev.index.IndexEntry;
 import de.php_perfect.intellij.ddev.index.ManagedConfigurationIndex;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
+import de.php_perfect.intellij.ddev.php.remote.DdevPhpSdkHelpersManager;
+import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
+import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
+import de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider;
+import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 
 public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider {
     private static final String LEGACY_INTERPRETER_NAME = "DDEV";
-    private static final String HELPERS_DIR = "/opt/.phpstorm_helpers";
+    private static final String DEFAULT_COMPOSER_PATH = "composer";
     private static final @NotNull Logger LOG = Logger.getInstance(PhpInterpreterProviderImpl.class);
     private final @NotNull Project project;
 
@@ -45,8 +48,12 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         final IndexEntry indexEntry = managedConfigurationIndex.get(DdevInterpreterConfig.class);
 
         PhpInterpreter interpreter = null;
-        if (indexEntry != null && (interpreter = interpretersManager.findInterpreterById(indexEntry.id())) != null && indexEntry.hashEquals(hash)) {
+        if (indexEntry != null
+                && (interpreter = interpretersManager.findInterpreterById(indexEntry.id())) != null
+                && indexEntry.hashEquals(hash)
+                && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
+            this.updateComposerInterpreterIfNeeded(interpreter, null);
             return;
         }
 
@@ -55,6 +62,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         if (interpreter == null) {
             interpreter = interpretersManager.findInterpreter(LEGACY_INTERPRETER_NAME);
         }
+
+        final String previousName = interpreter != null ? interpreter.getName() : null;
 
         if (interpreter == null) {
             interpreter = new PhpInterpreter();
@@ -66,16 +75,21 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
         this.updateInterpreter(interpreter, interpreterConfig);
         this.loadPhpInfo(interpreter);
-        this.setDefaultIfNotSet(interpreter);
-        this.updateComposerInterpreterIfNotSet();
+        this.setDefaultIfNotSet(interpreter, previousName);
+        this.updateComposerInterpreterIfNeeded(interpreter, previousName);
         this.updateRemoteMapping(interpreter);
 
         managedConfigurationIndex.set(interpreter.getId(), DdevInterpreterConfig.class, hash);
         DdevNotifier.getInstance(project).notifyPhpInterpreterUpdated(interpreterConfig.phpVersion());
     }
 
+    private static boolean isDdevCredentials(@NotNull PhpInterpreter interpreter) {
+        return interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData remoteData
+                && remoteData.getRemoteConnectionType() instanceof DdevCredentialsType;
+    }
+
     private void updateRemoteMapping(@NotNull PhpInterpreter interpreter) {
-        final var pathMapping = new PathMappingSettings.PathMapping(project.getBasePath(), "/var/www/html");
+        final var pathMapping = new PathMappingSettings.PathMapping(project.getBasePath(), DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
         final var mappings = new RemoteMappingsManager.Mappings();
         mappings.setServerId("php", interpreter.getId());
         mappings.setSettings(List.of(pathMapping));
@@ -83,28 +97,65 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         RemoteMappingsManager.getInstance(project).setForServer(mappings);
     }
 
-    private void updateComposerInterpreterIfNotSet() {
-        final ComposerDataService composerSettings = ComposerDataService.getInstance(project);
+    private void updateComposerInterpreterIfNeeded(
+            @NotNull PhpInterpreter interpreter,
+            @Nullable String previousName
+    ) {
+        final ComposerDataService composerSettings = ComposerDataService.getInstance(this.project);
+        final ComposerExecution current = composerSettings.getComposerExecution();
 
-        if (!(composerSettings.getComposerExecution() instanceof DdevComposerExecution)) {
-            composerSettings.setComposerExecution(new DdevComposerExecution());
+        if (current instanceof ComposerRemoteInterpreterExecution remoteExecution) {
+            final String currentInterpreterName = remoteExecution.getInterpreterName();
+            if (interpreter.getName().equals(currentInterpreterName)) {
+                return;
+            }
+            final boolean matchesPrevious = previousName != null && previousName.equals(currentInterpreterName);
+            final boolean isBrokenOrBlank = currentInterpreterName == null
+                    || currentInterpreterName.isBlank()
+                    || PhpInterpretersManagerImpl.getInstance(this.project).findInterpreter(currentInterpreterName) == null;
+            if (matchesPrevious || isBrokenOrBlank) {
+                final String composerPath = remoteExecution.getComposerPath();
+                final String effectivePath = (composerPath != null && !composerPath.isBlank()) ? composerPath : DEFAULT_COMPOSER_PATH;
+                composerSettings.setComposerExecution(new ComposerRemoteInterpreterExecution(interpreter.getName(), effectivePath));
+            }
+            return;
+        }
+
+        if (isLegacyDdevComposer(current) || isUnconfiguredComposer(current)) {
+            composerSettings.setComposerExecution(new ComposerRemoteInterpreterExecution(interpreter.getName(), DEFAULT_COMPOSER_PATH));
         }
     }
 
+    private static boolean isLegacyDdevComposer(@NotNull ComposerExecution execution) {
+        if (execution instanceof UnknownComposerExecution unknown) {
+            final Element saved = unknown.save();
+            return "ddev".equals(saved.getName()) || saved.getChild("ddev") != null;
+        }
+        return false;
+    }
+
+    private static boolean isUnconfiguredComposer(@NotNull ComposerExecution execution) {
+        return execution instanceof ExecutableComposerExecution exec
+                && exec.getExecutablePath().isBlank();
+    }
+
     private void updateInterpreter(@NotNull PhpInterpreter interpreter, @NotNull DdevInterpreterConfig interpreterConfig) {
-        final DockerComposeCredentialsHolder credentials = DockerComposeCredentialProvider.getInstance().getDdevDockerComposeCredentials(new DockerComposeConfig(List.of(interpreterConfig.composeFilePath()), interpreterConfig.name()));
+        final DdevCredentialsHolder credentials = new DdevCredentialsHolder(interpreterConfig.name());
         final PhpRemoteSdkAdditionalData sdkData = this.buildSdkAdditionalData(interpreter, interpreterConfig, credentials);
         interpreter.setName(interpreterConfig.name());
         interpreter.setPhpSdkAdditionalData(sdkData);
         interpreter.setHomePath(sdkData.getSdkId());
     }
 
-    private @NotNull PhpRemoteSdkAdditionalData buildSdkAdditionalData(@NotNull PhpInterpreter interpreter, @NotNull DdevInterpreterConfig interpreterConfig, DockerComposeCredentialsHolder credentials) {
+    private @NotNull PhpRemoteSdkAdditionalData buildSdkAdditionalData(
+            @NotNull PhpInterpreter interpreter,
+            @NotNull DdevInterpreterConfig interpreterConfig,
+            @NotNull DdevCredentialsHolder credentials
+    ) {
         final PhpRemoteSdkAdditionalData sdkData = new PhpRemoteSdkAdditionalData(interpreterConfig.phpVersion());
         sdkData.setInterpreterId(interpreter.getId());
-        sdkData.setHelpersPath(HELPERS_DIR);
-        sdkData.setTypeData(new PhpDockerComposeTypeData(PhpDockerComposeStartCommand.EXEC));
-        sdkData.setCredentials(DockerComposeCredentialsType.getInstance().getCredentialsKey(), credentials);
+        sdkData.setHelpersPath(DdevPhpSdkHelpersManager.DEFAULT_HELPERS_DIR);
+        sdkData.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), credentials);
         sdkData.setPathMappings(this.loadPathMappings(sdkData));
 
         return sdkData;
@@ -125,11 +176,12 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         PhpInterpretersPhpInfoCacheImpl.getInstance(this.project).setPhpInfo(interpreter.getName(), phpInfo);
     }
 
-    private void setDefaultIfNotSet(final PhpInterpreter interpreter) {
+    private void setDefaultIfNotSet(final @NotNull PhpInterpreter interpreter, final @Nullable String previousName) {
         final var phpConfigurationFacade = PhpProjectConfigurationFacade.getInstance(this.project);
         final var phpConfiguration = phpConfigurationFacade.getProjectConfiguration();
+        final String currentInterpreterName = phpConfiguration.getInterpreterName();
 
-        if (phpConfiguration.getInterpreterName() == null) {
+        if (currentInterpreterName == null || (previousName != null && previousName.equals(currentInterpreterName))) {
             phpConfiguration.setInterpreterName(interpreter.getName());
         }
     }

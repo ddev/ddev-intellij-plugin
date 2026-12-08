@@ -17,8 +17,7 @@ public final class FeatureRequiredPlugins {
      */
     public static final @NotNull List<String> PHP_INTERPRETER = List.of(
             "com.jetbrains.php",
-            "org.jetbrains.plugins.phpstorm-remote-interpreter",
-            "org.jetbrains.plugins.phpstorm-docker"
+            "org.jetbrains.plugins.phpstorm-remote-interpreter"
     );
 
     /**
