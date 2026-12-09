@@ -56,9 +56,15 @@ public final class ExposedCommands {
         if (!COMMAND_NAME.matcher(name).matches()) {
             return null;
         }
-        final String path = trimmed.startsWith("/") ? trimmed
-                : CONTAINER_ROOT + "/" + (trimmed.startsWith("./") ? trimmed.substring(2) : trimmed);
-        return new Launcher(name, path);
+        return new Launcher(name, resolveContainerPath(trimmed));
+    }
+
+    private static @NotNull String resolveContainerPath(@NotNull String trimmed) {
+        if (trimmed.startsWith("/")) {
+            return trimmed;
+        }
+        final String relative = trimmed.startsWith("./") ? trimmed.substring(2) : trimmed;
+        return CONTAINER_ROOT + '/' + relative;
     }
 
     /**

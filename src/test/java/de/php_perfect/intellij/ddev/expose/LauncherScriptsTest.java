@@ -70,11 +70,13 @@ final class LauncherScriptsTest {
         LauncherWriter.write(this.temp.resolve("launchers"), LauncherWriter.Target.UNIX, "site", linkedRoot.toString(),
                 this.bin.resolve("ddev").toString(), List.of(new ExposedCommands.Launcher("wp", "wp")), true);
         final Path subfolder = Files.createDirectories(this.projectRoot.resolve("web/app"));
+        final Path physicalSubfolder = subfolder.toRealPath();
 
-        this.run(subfolder, 0, "plugin", subfolder.resolve("index.php").toString());
+        this.run(physicalSubfolder, 0, "plugin", physicalSubfolder.resolve("index.php").toString(),
+                linkedRoot.resolve("web/app/wp-config.php").toString());
 
         assertThat(this.recorded()).containsSubsequence("--dir", "/var/www/html/web/app", "--", "wp", "plugin",
-                "/var/www/html/web/app/index.php");
+                "/var/www/html/web/app/index.php", "/var/www/html/web/app/wp-config.php");
     }
 
     @Test

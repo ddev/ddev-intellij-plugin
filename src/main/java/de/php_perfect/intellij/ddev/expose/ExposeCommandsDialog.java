@@ -32,12 +32,12 @@ import java.util.Set;
  */
 public final class ExposeCommandsDialog extends DialogWrapper {
     private final @NotNull Project project;
-    private final @NotNull ComboBox<String> scope = new ComboBox<>(new String[]{
+    final @NotNull ComboBox<String> scope = new ComboBox<>(new String[]{
             DdevIntegrationBundle.message("expose.scope.project"),
             DdevIntegrationBundle.message("expose.scope.global")
     });
-    private final @NotNull CheckBoxList<String> commands = new CheckBoxList<>();
-    private final @NotNull JBTextField custom = new JBTextField();
+    final @NotNull CheckBoxList<String> commands = new CheckBoxList<>();
+    final @NotNull JBTextField custom = new JBTextField();
     private final @NotNull List<String> projectEntries;
     private final @NotNull List<String> globalEntries;
     private int shownScope = 0;
@@ -86,7 +86,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
         super.doOKAction();
     }
 
-    private void addCustom() {
+    void addCustom() {
         final String entry = this.custom.getText().trim();
         if (ExposedCommands.parse(entry) == null) {
             this.setErrorInfoAll(List.of(new ValidationInfo(DdevIntegrationBundle.message("expose.custom.invalid"), this.custom)));
@@ -132,8 +132,11 @@ public final class ExposeCommandsDialog extends DialogWrapper {
     /**
      * The project's Composer binaries, which are on the web container's PATH.
      */
-    private @NotNull List<String> vendorBinaries() {
-        final String root = this.project.getBasePath();
+    @NotNull List<String> vendorBinaries() {
+        return vendorBinaries(this.project.getBasePath());
+    }
+
+    static @NotNull List<String> vendorBinaries(@Nullable String root) {
         final List<String> binaries = new ArrayList<>();
         if (root == null || !Files.isDirectory(Path.of(root, "vendor", "bin"))) {
             return binaries;

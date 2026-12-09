@@ -22,6 +22,7 @@ import java.awt.*;
 import java.util.List;
 
 public final class DdevSettingsComponent {
+    private static final String INFO_FOREGROUND_KEY = "Component.infoForeground";
     private final @NotNull JPanel jPanel;
     private final @NotNull JBCheckBox checkForUpdatesCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.checkForUpdates"));
     private final @NotNull JBCheckBox watchDdevCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.watchDdev"));
@@ -36,7 +37,7 @@ public final class DdevSettingsComponent {
         checkForUpdatesPanel.add(this.checkForUpdatesCheckbox, BorderLayout.NORTH);
         JLabel checkForUpdatesComment = new JLabel(DdevIntegrationBundle.message("settings.checkForUpdates.description"));
         checkForUpdatesComment.setFont(JBUI.Fonts.smallFont());
-        checkForUpdatesComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        checkForUpdatesComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         checkForUpdatesComment.setBorder(JBUI.Borders.emptyLeft(24));
         checkForUpdatesPanel.add(checkForUpdatesComment, BorderLayout.CENTER);
 
@@ -44,7 +45,7 @@ public final class DdevSettingsComponent {
         watchDdevPanel.add(this.watchDdevCheckbox, BorderLayout.NORTH);
         JLabel watchDdevComment = new JLabel(DdevIntegrationBundle.message("settings.watchDdev.description"));
         watchDdevComment.setFont(JBUI.Fonts.smallFont());
-        watchDdevComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        watchDdevComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         watchDdevComment.setBorder(JBUI.Borders.emptyLeft(24));
         watchDdevPanel.add(watchDdevComment, BorderLayout.CENTER);
 
@@ -94,7 +95,7 @@ public final class DdevSettingsComponent {
         terminalPanel.add(configureExposedCommands);
         final JLabel exposedCommandsComment = new JLabel(DdevIntegrationBundle.message("settings.terminal.exposedCommands.description"));
         exposedCommandsComment.setFont(JBUI.Fonts.smallFont());
-        exposedCommandsComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        exposedCommandsComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         exposedCommandsComment.setBorder(JBUI.Borders.emptyTop(4));
         exposedCommandsComment.setAlignmentX(Component.LEFT_ALIGNMENT);
         terminalPanel.add(exposedCommandsComment);

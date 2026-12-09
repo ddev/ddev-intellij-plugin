@@ -75,12 +75,12 @@ public final class ExposedLaunchers {
     /**
      * Files written through the \\wsl$ share do not carry the executable bit, so it is set inside the distribution.
      */
-    private static void makeExecutableInWsl(@NotNull String projectRoot, @NotNull List<Path> launchers) {
+    static void makeExecutableInWsl(@NotNull String projectRoot, @NotNull List<Path> launchers) {
         if (launchers.isEmpty()) {
             return;
         }
 
-        final List<String> command = new ArrayList<>(List.of("chmod", "755"));
+        final List<String> command = new ArrayList<>(List.of("chmod", "700"));
         for (Path launcher : launchers) {
             final WslPath wslPath = WslPath.parseWindowsUncPath(launcher.toString());
             if (wslPath != null) {
