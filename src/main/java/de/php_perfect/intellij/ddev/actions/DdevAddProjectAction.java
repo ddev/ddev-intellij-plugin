@@ -250,7 +250,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
         });
     }
 
-    private static @Nullable CmsProjectInstaller.Credentials requestCredentials(@NotNull Project project) {
+    static @Nullable CmsProjectInstaller.Credentials requestCredentials(@NotNull Project project) {
         final String username = Messages.showInputDialog(project,
                 DdevIntegrationBundle.message("cms.install.credentials.username"),
                 DdevIntegrationBundle.message(KEY_CREDENTIALS_TITLE), null, "admin", null);

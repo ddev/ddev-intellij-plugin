@@ -4,6 +4,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.ui.TestInputDialog;
 import com.intellij.openapi.ui.popup.IPopupChooserBuilder;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
@@ -19,6 +20,7 @@ import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cms.CmsInstallationRecipe;
 import de.php_perfect.intellij.ddev.cms.CmsProjectInstaller;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +61,8 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+            TestDialogManager.setTestInputDialog(TestInputDialog.DEFAULT);
+            DdevSettingsState.getInstance(getProject()).automaticallyInstallCms = false;
         } finally {
             super.tearDown();
         }
@@ -144,6 +148,33 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
                 .thenThrow(new CommandFailedException("failed"));
         TestDialogManager.setTestDialog(TestDialog.OK);
         DdevAddProjectAction.openInstalledSite(getProject(), "demo", laravel, CmsProjectInstaller.Credentials.NONE);
+        dispatchEvents();
+
+        // Missing binary returns cleanly
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        DdevAddProjectAction.openInstalledSite(getProject(), "demo", laravel, CmsProjectInstaller.Credentials.NONE);
+
+        // Request credentials cancellation paths
+        TestDialogManager.setTestInputDialog(msg -> null);
+        ApplicationManager.getApplication().invokeAndWait(() ->
+                assertThat(DdevAddProjectAction.requestCredentials(getProject())).isNull());
+
+        // Automatically install CMS flag picks recipe for automatic project types
+        DdevSettingsState.getInstance(getProject()).automaticallyInstallCms = true;
+        final ArgumentCaptor<Consumer<Object>> callbackCaptor = mockPopupFactory();
+        DdevAddProjectAction.chooseProjectType(getProject(), this.tempDir.toString(), "auto-laravel");
+        dispatchEvents();
+        callbackCaptor.getValue().consume("laravel");
+        final ArgumentCaptor<Runnable> afterCreate = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(this.runner).createProject(Mockito.eq(getProject()), Mockito.eq(this.tempDir.toString()),
+                afterCreate.capture(), Mockito.eq("--project-name=auto-laravel"), Mockito.any(), Mockito.any());
+        // Also exercise non-CMS afterCreate callback
+        final ArgumentCaptor<Runnable> afterPhp = ArgumentCaptor.forClass(Runnable.class);
+        DdevAddProjectAction.createProject(getProject(), this.tempDir.toString(), "plain-php", "php", null);
+        Mockito.verify(this.runner).createProject(Mockito.eq(getProject()), Mockito.eq(this.tempDir.toString()),
+                afterPhp.capture(), Mockito.eq("--project-name=plain-php"), Mockito.eq("--project-type=php"));
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        afterPhp.getValue().run();
         dispatchEvents();
     }
 

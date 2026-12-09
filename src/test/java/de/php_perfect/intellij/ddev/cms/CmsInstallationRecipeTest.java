@@ -115,5 +115,46 @@ final class CmsInstallationRecipeTest {
         assertThat(CmsInstallationRecipe.byId("craftcms").firstLaunchUrl(
                 "https://craft.ddev.site/", "", ""))
                 .isEqualTo("https://craft.ddev.site/admin");
+        assertThat(CmsInstallationRecipe.byId("laravel").firstLaunchUrl(
+                "https://laravel.ddev.site", "", ""))
+                .isEqualTo("https://laravel.ddev.site");
+        assertThat(CmsInstallationRecipe.byId("wordpress").firstLaunchUrl(
+                "://not-a-uri", "admin", "token"))
+                .isEqualTo("://not-a-uri");
+    }
+
+    @Test
+    void loaderRejectsInvalidCatalogsAndMissingResource() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CmsInstallationRecipeLoader.load("/cms/does-not-exist.json"))
+                .isInstanceOf(IllegalStateException.class);
+        for (String invalidJson : java.util.List.of(
+                "{}",
+                """
+                {"recipes":[
+                  {"id":"a","displayName":"A","projectType":"php","steps":[{"title":"s","arguments":["start"]}]},
+                  {"id":"a","displayName":"A2","projectType":"php","steps":[{"title":"s","arguments":["start"]}]}
+                ]}""",
+                """
+                {"recipes":[
+                  {"id":"a","displayName":"A","projectType":"php","automaticProjectType":true,"steps":[{"title":"s","arguments":["start"]}]},
+                  {"id":"b","displayName":"B","projectType":"php","automaticProjectType":true,"steps":[{"title":"s","arguments":["start"]}]}
+                ]}""",
+                """
+                {"recipes":[{"id":"a","displayName":"A","projectType":"php","steps":[]}]}""",
+                """
+                {"recipes":[{"id":"a","displayName":"A","projectType":"php","launch":{"port":70000},"steps":[{"title":"s","arguments":["start"]}]}]}""",
+                """
+                {"recipes":[{"id":"a","displayName":"A","projectType":"php","steps":[{"title":"s","arguments":["--x=${UNKNOWN}"]}]}]}""",
+                """
+                {"recipes":[{"id":"a","displayName":"A","projectType":"php","steps":[{"title":"s","arguments":["--pw=${PASSWORD}"],"sensitive":false}]}]}""",
+                """
+                {"recipes":[{"id":"a","displayName":"A","projectType":"php","steps":[{"title":"s"}]}]}""",
+                """
+                {"recipes":[{"id":"","displayName":"A","projectType":"php","steps":[{"title":"s","arguments":["start"]}]}]}"""
+        )) {
+            final java.io.StringReader reader = new java.io.StringReader(invalidJson);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> CmsInstallationRecipeLoader.parse(reader, "test.json"))
+                    .isInstanceOf(IllegalStateException.class);
+        }
     }
 }

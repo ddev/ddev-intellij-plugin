@@ -40,24 +40,29 @@ final class CmsInstallationRecipeLoader {
     static @NotNull Map<String, CmsInstallationRecipe> load(@NotNull String catalogResource) {
         try (InputStream stream = resource(catalogResource);
              InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-            final CatalogDefinition catalog = new Gson().fromJson(reader, CATALOG_TYPE);
-            final List<RecipeDefinition> definitions = catalog == null ? List.of() : list(catalog.recipes());
-            if (definitions.isEmpty()) {
-                throw new IllegalStateException("CMS recipe catalog is empty: " + catalogResource);
-            }
-
-            final Map<String, CmsInstallationRecipe> recipes = new LinkedHashMap<>();
-            for (RecipeDefinition definition : definitions) {
-                final CmsInstallationRecipe recipe = convert(definition);
-                if (recipes.putIfAbsent(recipe.id(), recipe) != null) {
-                    throw new IllegalStateException("Duplicate CMS recipe id: " + recipe.id());
-                }
-            }
-            validateUniqueAutomaticTypes(recipes);
-            return Map.copyOf(recipes);
+            return parse(reader, catalogResource);
         } catch (IOException exception) {
             throw new UncheckedIOException("Could not read CMS recipe catalog " + catalogResource, exception);
         }
+    }
+
+    static @NotNull Map<String, CmsInstallationRecipe> parse(@NotNull java.io.Reader reader,
+                                                             @NotNull String catalogResource) {
+        final CatalogDefinition catalog = new Gson().fromJson(reader, CATALOG_TYPE);
+        final List<RecipeDefinition> definitions = catalog == null ? List.of() : list(catalog.recipes());
+        if (definitions.isEmpty()) {
+            throw new IllegalStateException("CMS recipe catalog is empty: " + catalogResource);
+        }
+
+        final Map<String, CmsInstallationRecipe> recipes = new LinkedHashMap<>();
+        for (RecipeDefinition definition : definitions) {
+            final CmsInstallationRecipe recipe = convert(definition);
+            if (recipes.putIfAbsent(recipe.id(), recipe) != null) {
+                throw new IllegalStateException("Duplicate CMS recipe id: " + recipe.id());
+            }
+        }
+        validateUniqueAutomaticTypes(recipes);
+        return Map.copyOf(recipes);
     }
 
     private static void validateUniqueAutomaticTypes(@NotNull Map<String, CmsInstallationRecipe> recipes) {

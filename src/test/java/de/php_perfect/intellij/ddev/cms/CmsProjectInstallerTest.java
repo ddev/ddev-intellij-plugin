@@ -12,6 +12,7 @@ import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Runner;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import org.mockito.Mockito;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -79,8 +81,8 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
 
     @Test
     void rejectsFileWritesOutsideProject() {
-        assertThatThrownBy(() -> CmsProjectInstaller.writeProjectFile(this.projectRoot,
-                new CmsInstallationRecipe.WriteFile("../outside", "no")))
+        final CmsInstallationRecipe.WriteFile outside = new CmsInstallationRecipe.WriteFile("../outside", "no");
+        assertThatThrownBy(() -> CmsProjectInstaller.writeProjectFile(this.projectRoot, outside))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -144,11 +146,10 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe, credentials,
                 completed::countDown);
 
-        final long deadline = System.currentTimeMillis() + 5000;
-        while (completed.getCount() > 0 && System.currentTimeMillis() < deadline) {
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-            Thread.sleep(20);
-        }
+            return completed.getCount() == 0;
+        });
 
         assertThat(completed.await(1, TimeUnit.SECONDS)).isTrue();
         assertThat(executedCommands).containsExactly("ddev start", "ddev exec bash -s");
@@ -191,11 +192,15 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
                 CmsProjectInstaller.Credentials.NONE, null);
 
-        final long deadline = System.currentTimeMillis() + 5000;
-        while (attempts.get() < 2 && System.currentTimeMillis() < deadline) {
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-            Thread.sleep(20);
-        }
+            return attempts.get() >= 2;
+        });
+
+        // Also test MoveContents action and file action error handling
+        Files.createDirectories(this.projectRoot.resolve("missing-target-test"));
+        assertThatThrownBy(() -> CmsProjectInstaller.moveProjectContents(this.projectRoot, "does-not-exist"))
+                .isInstanceOf(java.io.IOException.class);
 
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         assertThat(attempts.get()).isEqualTo(2);
