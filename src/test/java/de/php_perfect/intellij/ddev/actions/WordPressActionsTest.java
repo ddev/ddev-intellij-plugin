@@ -1,21 +1,35 @@
 package de.php_perfect.intellij.ddev.actions;
 
+import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
+import de.php_perfect.intellij.ddev.cmd.Runner;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.wordpress.WordPressConfigManager;
+import de.php_perfect.intellij.ddev.wordpress.WordPressImportReconciler;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,6 +55,7 @@ final class WordPressActionsTest extends BasePlatformTestCase {
     @AfterEach
     protected void tearDown() throws Exception {
         try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
             Files.deleteIfExists(this.wpConfig);
             Files.deleteIfExists(this.wpConfigDdev);
             Files.deleteIfExists(this.debugLog);
@@ -76,7 +91,7 @@ final class WordPressActionsTest extends BasePlatformTestCase {
         });
 
         assertThat(FileEditorManager.getInstance(getProject()).getOpenFiles())
-                .extracting(file -> file.getName())
+                .extracting(VirtualFile::getName)
                 .contains("wp-config.php", "wp-config-ddev.php", "debug.log");
     }
 
@@ -118,18 +133,54 @@ final class WordPressActionsTest extends BasePlatformTestCase {
         awaitDebugState(false, false);
     }
 
-    private void awaitDebugState(boolean expectedEnabled, boolean expectedSilent) throws Exception {
-        final long deadline = System.currentTimeMillis() + 5000;
-        while (System.currentTimeMillis() < deadline) {
+    @Test
+    void reconcilerInspectsDatabaseAndHandlesFailures() throws Exception {
+        final ProcessExecutor executor = Mockito.mock(ProcessExecutor.class);
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        final Runner runner = Mockito.mock(Runner.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), ProcessExecutor.class, executor, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+
+        Mockito.when(executor.executeCommandLine(Mockito.any(), Mockito.anyInt(), Mockito.eq(false)))
+                .thenReturn(new ProcessOutput("wp_options\nwp_posts\n", "", 0, false, false))
+                .thenReturn(new ProcessOutput("wp_\n", "", 0, false, false))
+                .thenReturn(new ProcessOutput("https://local.ddev.site\n", "", 0, false, false))
+                .thenReturn(new ProcessOutput("", "mysql failed", 1, false, false));
+        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("wp-site")))
+                .thenReturn(Description.builder().name("wp-site").primaryUrl("https://local.ddev.site").build());
+
+        final CountDownLatch flushed = new CountDownLatch(1);
+        Mockito.doAnswer(inv -> {
+            flushed.countDown();
+            return null;
+        }).when(runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+        DdevSettingsState.getInstance(getProject()).wordpressUrlImportPolicy = "Never";
+        WordPressImportReconciler.reconcile(getProject(), this.projectRoot.toString(), "wp-site");
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return flushed.getCount() == 0;
+        });
+
+        final CountDownLatch errorShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(msg -> {
+            errorShown.countDown();
+            return 0;
+        });
+        WordPressImportReconciler.reconcile(getProject(), this.projectRoot.toString(), "wp-site");
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return errorShown.getCount() == 0;
+        });
+    }
+
+    private void awaitDebugState(boolean expectedEnabled, boolean expectedSilent) {
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             final WordPressConfigManager.DebugState state = WordPressConfigManager.readDebugState(this.projectRoot);
-            if (state != null && state.enabled() == expectedEnabled && state.silent() == expectedSilent) {
-                ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-                return;
-            }
-            Thread.sleep(25);
-        }
-        final WordPressConfigManager.DebugState actual = WordPressConfigManager.readDebugState(this.projectRoot);
-        assertThat(actual).isEqualTo(new WordPressConfigManager.DebugState(expectedEnabled, expectedSilent));
+            return state != null && state.enabled() == expectedEnabled && state.silent() == expectedSilent;
+        });
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }
 
     private AnActionEvent event(DdevRunAction action) {

@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
 public final class WordPressConfigManager {
     private static final String WP_CONFIG = "wp-config.php";
     private static final String WP_CONFIG_DDEV = "wp-config-ddev.php";
+    private static final String CONST_WP_DEBUG_LOG = "WP_DEBUG_LOG";
+    private static final String CONST_WP_DEBUG_DISPLAY = "WP_DEBUG_DISPLAY";
+    private static final String GROUP_VALUE = "value";
     /**
      * DDEV may overwrite any file that still carries this signature, so wp-config.php loses it once
      * the plugin writes settings into it. wp-config-ddev.php keeps it: DDEV has to keep regenerating
@@ -112,7 +115,7 @@ public final class WordPressConfigManager {
             }
         }
         final boolean enabled = isTrue(contents, "WP_DEBUG");
-        final boolean silent = enabled && isTrue(contents, "WP_DEBUG_LOG") && isFalse(contents, "WP_DEBUG_DISPLAY");
+        final boolean silent = enabled && isTrue(contents, CONST_WP_DEBUG_LOG) && isFalse(contents, CONST_WP_DEBUG_DISPLAY);
         return new DebugState(enabled, silent);
     }
 
@@ -132,11 +135,11 @@ public final class WordPressConfigManager {
         content = setBoolean(content, "WP_DEBUG", mode != DebugMode.DISABLED);
 
         if (mode == DebugMode.SILENT) {
-            content = setBoolean(content, "WP_DEBUG_LOG", true);
-            content = setBoolean(content, "WP_DEBUG_DISPLAY", false);
+            content = setBoolean(content, CONST_WP_DEBUG_LOG, true);
+            content = setBoolean(content, CONST_WP_DEBUG_DISPLAY, false);
         } else {
-            content = removeConstant(content, "WP_DEBUG_LOG");
-            content = removeConstant(content, "WP_DEBUG_DISPLAY");
+            content = removeConstant(content, CONST_WP_DEBUG_LOG);
+            content = removeConstant(content, CONST_WP_DEBUG_DISPLAY);
         }
 
         Files.writeString(config, content);
@@ -161,7 +164,7 @@ public final class WordPressConfigManager {
         for (String content : contents) {
             final Matcher matcher = constantPattern(name).matcher(content);
             if (matcher.find()) {
-                return matcher.group("value");
+                return matcher.group(GROUP_VALUE);
             }
         }
         return null;
@@ -175,7 +178,7 @@ public final class WordPressConfigManager {
         final Matcher matcher = constantPattern(name).matcher(content);
 
         if (matcher.find()) {
-            return content.substring(0, matcher.start("value")) + value + content.substring(matcher.end("value"));
+            return content.substring(0, matcher.start(GROUP_VALUE)) + value + content.substring(matcher.end(GROUP_VALUE));
         }
 
         return insertDefinition(content, "define( '" + name + "', " + value + " );");
