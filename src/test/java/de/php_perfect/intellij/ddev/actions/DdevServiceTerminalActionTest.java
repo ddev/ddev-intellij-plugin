@@ -1,0 +1,87 @@
+package de.php_perfect.intellij.ddev.actions;
+
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
+import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.TestActionEvent;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.Service;
+import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.terminal.DdevTerminalRunner;
+import org.jetbrains.plugins.terminal.TerminalTabState;
+import org.jetbrains.plugins.terminal.TerminalToolWindowManager;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+final class DdevServiceTerminalActionTest extends BasePlatformTestCase {
+    private TerminalToolWindowManager terminalManager;
+
+    @Override
+    @BeforeEach
+    protected void setUp() throws Exception {
+        super.setUp();
+        this.terminalManager = Mockito.mock(TerminalToolWindowManager.class);
+        ServiceContainerUtil.replaceService(getProject(), TerminalToolWindowManager.class, this.terminalManager, getTestRootDisposable());
+    }
+
+    @Override
+    @AfterEach
+    protected void tearDown() throws Exception {
+        super.tearDown();
+    }
+
+    @Test
+    void activeOnlyWhenRunningWithServices() {
+        final DdevServiceTerminalAction action = new DdevServiceTerminalAction();
+
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, true, Description.Status.RUNNING);
+        assertThat(action.isActive(getProject())).isFalse();
+
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
+        assertThat(action.isActive(getProject())).isFalse();
+
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        assertThat(action.isActive(getProject())).isFalse();
+
+        stubServices(Map.of("web", new Service("ddev-site-web", null, null), "solr", new Service("ddev-site-solr", null, null)));
+        assertThat(action.isActive(getProject())).isTrue();
+        assertThat(action.getActionUpdateThread()).isEqualTo(ActionUpdateThread.BGT);
+    }
+
+    @Test
+    void openServiceTerminalCreatesNamedSessionAndIgnoresMissingServices() {
+        final DdevServiceTerminalAction action = new DdevServiceTerminalAction();
+
+        action.actionPerformed(TestActionEvent.createTestEvent(action, DataContext.EMPTY_CONTEXT));
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject())));
+        Mockito.verifyNoInteractions(this.terminalManager);
+
+        DdevServiceTerminalAction.openServiceTerminal(getProject(), "solr");
+
+        final ArgumentCaptor<DdevTerminalRunner> runnerCaptor = ArgumentCaptor.forClass(DdevTerminalRunner.class);
+        final ArgumentCaptor<TerminalTabState> tabCaptor = ArgumentCaptor.forClass(TerminalTabState.class);
+        Mockito.verify(this.terminalManager).createNewSession(runnerCaptor.capture(), tabCaptor.capture());
+        assertThat(runnerCaptor.getValue().getDefaultTabTitle()).isEqualTo("DDEV solr");
+        assertThat(tabCaptor.getValue().myTabName).isEqualTo("DDEV solr");
+    }
+
+    private void stubServices(Map<String, Service> services) {
+        final Description description = Description.builder()
+                .name("site")
+                .status(Description.Status.RUNNING)
+                .services(services)
+                .build();
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDescription()).thenReturn(description);
+    }
+}

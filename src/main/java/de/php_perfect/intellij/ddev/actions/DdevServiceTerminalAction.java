@@ -40,7 +40,7 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
                 .showCenteredInCurrentWindow(project);
     }
 
-    private static void openServiceTerminal(@NotNull Project project, @NotNull String serviceName) {
+    static void openServiceTerminal(@NotNull Project project, @NotNull String serviceName) {
         final String tabTitle = "DDEV " + serviceName;
 
         DdevTerminalRunner runner = new DdevTerminalRunner(project, List.of("ssh", "-s", serviceName), tabTitle);
