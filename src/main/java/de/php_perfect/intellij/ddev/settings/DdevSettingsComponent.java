@@ -21,9 +21,11 @@ import java.awt.*;
 import java.util.List;
 
 public final class DdevSettingsComponent {
+    private static final String INFO_FOREGROUND_KEY = "Component.infoForeground";
     private final @NotNull JPanel jPanel;
     private final @NotNull JBCheckBox checkForUpdatesCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.checkForUpdates"));
     private final @NotNull JBCheckBox watchDdevCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.watchDdev"));
+    private final @NotNull JBCheckBox automaticallyStartProject = new JBCheckBox(DdevIntegrationBundle.message("settings.projects.automaticallyStart"));
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
@@ -35,7 +37,7 @@ public final class DdevSettingsComponent {
         checkForUpdatesPanel.add(this.checkForUpdatesCheckbox, BorderLayout.NORTH);
         JLabel checkForUpdatesComment = new JLabel(DdevIntegrationBundle.message("settings.checkForUpdates.description"));
         checkForUpdatesComment.setFont(JBUI.Fonts.smallFont());
-        checkForUpdatesComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        checkForUpdatesComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         checkForUpdatesComment.setBorder(JBUI.Borders.emptyLeft(24));
         checkForUpdatesPanel.add(checkForUpdatesComment, BorderLayout.CENTER);
 
@@ -43,7 +45,7 @@ public final class DdevSettingsComponent {
         watchDdevPanel.add(this.watchDdevCheckbox, BorderLayout.NORTH);
         JLabel watchDdevComment = new JLabel(DdevIntegrationBundle.message("settings.watchDdev.description"));
         watchDdevComment.setFont(JBUI.Fonts.smallFont());
-        watchDdevComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        watchDdevComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         watchDdevComment.setBorder(JBUI.Borders.emptyLeft(24));
         watchDdevPanel.add(watchDdevComment, BorderLayout.CENTER);
 
@@ -84,10 +86,19 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
+        JPanel autoStartPanel = new JPanel(new BorderLayout());
+        autoStartPanel.add(this.automaticallyStartProject, BorderLayout.NORTH);
+        JLabel autoStartComment = new JLabel(DdevIntegrationBundle.message("settings.projects.automaticallyStart.description"));
+        autoStartComment.setFont(JBUI.Fonts.smallFont());
+        autoStartComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
+        autoStartComment.setBorder(JBUI.Borders.emptyLeft(24));
+        autoStartPanel.add(autoStartComment, BorderLayout.CENTER);
+
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
+                .addComponent(autoStartPanel, 1)
                 .addComponent(panel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
@@ -184,6 +195,14 @@ public final class DdevSettingsComponent {
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {
         this.watchDdevCheckbox.setSelected(newStatus);
+    }
+
+    public boolean getAutomaticallyStartProject() {
+        return this.automaticallyStartProject.isSelected();
+    }
+
+    public void setAutomaticallyStartProject(boolean automaticallyStartProject) {
+        this.automaticallyStartProject.setSelected(automaticallyStartProject);
     }
 
     public @NotNull String getDdevBinary() {
