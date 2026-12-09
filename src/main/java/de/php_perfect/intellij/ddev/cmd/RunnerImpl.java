@@ -79,17 +79,7 @@ public final class RunnerImpl implements Runner, Disposable {
             try {
                 final ProcessHandler processHandler = this.createProcessHandler(commandLine);
 
-                if (standardInput != null) {
-                    final OutputStream input = processHandler.getProcessInput();
-                    if (input == null) {
-                        throw new ExecutionException("Process does not accept standard input");
-                    }
-                    try (input) {
-                        input.write(standardInput);
-                    } catch (IOException exception) {
-                        throw new ExecutionException("Could not write process standard input", exception);
-                    }
-                }
+                writeStandardInput(processHandler, standardInput);
 
                 if (processHandlerConsumer != null) {
                     processHandlerConsumer.accept(processHandler);
@@ -97,16 +87,8 @@ public final class RunnerImpl implements Runner, Disposable {
 
                 // Switch back to EDT for UI operations
                 ApplicationManager.getApplication().invokeLater(() -> {
-                    final Runnable completionCallback = afterCompletion == null && afterFailedCompletion == null
-                            ? null : () -> {
-                        if (!onlyAfterSuccessfulCompletion || Integer.valueOf(0).equals(processHandler.getExitCode())) {
-                            if (afterCompletion != null) {
-                                afterCompletion.run();
-                            }
-                        } else if (afterFailedCompletion != null) {
-                            afterFailedCompletion.run();
-                        }
-                    };
+                    final Runnable completionCallback = buildCompletionCallback(
+                            processHandler, afterCompletion, onlyAfterSuccessfulCompletion, afterFailedCompletion);
                     final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                             .withTitle(title)
                             .withActivateToolWindow(true)
@@ -122,6 +104,40 @@ public final class RunnerImpl implements Runner, Disposable {
                 }
             }
         });
+    }
+
+    static void writeStandardInput(@NotNull ProcessHandler processHandler, byte @Nullable [] standardInput)
+            throws ExecutionException {
+        if (standardInput == null) {
+            return;
+        }
+        final OutputStream input = processHandler.getProcessInput();
+        if (input == null) {
+            throw new ExecutionException("Process does not accept standard input");
+        }
+        try (input) {
+            input.write(standardInput);
+        } catch (IOException exception) {
+            throw new ExecutionException("Could not write process standard input", exception);
+        }
+    }
+
+    static @Nullable Runnable buildCompletionCallback(@NotNull ProcessHandler processHandler,
+                                                      @Nullable Runnable afterCompletion,
+                                                      boolean onlyAfterSuccessfulCompletion,
+                                                      @Nullable Runnable afterFailedCompletion) {
+        if (afterCompletion == null && afterFailedCompletion == null) {
+            return null;
+        }
+        return () -> {
+            if (!onlyAfterSuccessfulCompletion || Integer.valueOf(0).equals(processHandler.getExitCode())) {
+                if (afterCompletion != null) {
+                    afterCompletion.run();
+                }
+            } else if (afterFailedCompletion != null) {
+                afterFailedCompletion.run();
+            }
+        };
     }
 
     private @NotNull ProcessHandler createProcessHandler(GeneralCommandLine commandLine) throws ExecutionException {

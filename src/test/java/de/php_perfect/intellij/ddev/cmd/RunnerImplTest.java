@@ -1,99 +1,115 @@
 package de.php_perfect.intellij.ddev.cmd;
 
+import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
-import com.intellij.execution.ui.RunContentDescriptor;
-import com.intellij.execution.ui.RunContentManager;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.util.Disposer;
-import com.intellij.testFramework.LoggedErrorProcessor;
-import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
-import java.nio.file.Path;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class RunnerImplTest extends BasePlatformTestCase {
-    private RunnerImpl runner;
-
     @Override
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
-        this.runner = new RunnerImpl(getProject());
     }
 
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        try {
-            Disposer.dispose(this.runner);
-        } finally {
-            super.tearDown();
-        }
+        super.tearDown();
     }
 
     @Test
-    void runsCommandAndCallsCompletionHandler() throws InterruptedException {
-        final GeneralCommandLine commandLine = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-version")
-                .withWorkDirectory(System.getProperty("java.io.tmpdir"));
-        final CountDownLatch completed = new CountDownLatch(1);
-        final RunContentManager contentManager = Mockito.mock(RunContentManager.class);
-        ServiceContainerUtil.replaceService(getProject(), RunContentManager.class, contentManager, getTestRootDisposable());
+    void writeStandardInputWritesAndClosesStream() throws Exception {
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        final ByteArrayOutputStream stream = new ByteArrayOutputStream();
+        Mockito.when(handler.getProcessInput()).thenReturn(stream);
 
-        this.runner.run(commandLine, "Java Version", completed::countDown);
+        RunnerImpl.writeStandardInput(handler, null);
+        assertThat(stream.size()).isZero();
 
-        Assertions.assertTrue(completed.await(60, TimeUnit.SECONDS));
-
-        final ArgumentCaptor<RunContentDescriptor> descriptor = ArgumentCaptor.forClass(RunContentDescriptor.class);
-        Mockito.verify(contentManager).showRunContent(Mockito.any(), descriptor.capture());
-        Assertions.assertEquals("Java Version", descriptor.getValue().getDisplayName());
-        ApplicationManager.getApplication().invokeAndWait(() -> Disposer.dispose(descriptor.getValue()));
+        RunnerImpl.writeStandardInput(handler, "hello".getBytes(StandardCharsets.UTF_8));
+        assertThat(stream.toString(StandardCharsets.UTF_8)).isEqualTo("hello");
     }
 
     @Test
-    void runWithoutCompletionHandlerDelegates() {
-        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start");
-        final RunnerImpl spy = Mockito.spy(this.runner);
-        Mockito.doNothing().when(spy).run(Mockito.any(), Mockito.anyString(), Mockito.isNull());
+    void writeStandardInputFailsWhenStreamMissingOrBroken() {
+        final ProcessHandler missingInput = Mockito.mock(ProcessHandler.class);
+        Mockito.when(missingInput.getProcessInput()).thenReturn(null);
+        assertThatThrownBy(() -> RunnerImpl.writeStandardInput(missingInput, new byte[]{1}))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("does not accept standard input");
 
-        spy.run(commandLine, "DDEV Start");
-
-        Mockito.verify(spy).run(commandLine, "DDEV Start", null);
-    }
-
-    @Test
-    void unstartableCommandIsLogged() throws InterruptedException {
-        final String missingBinary = Path.of(System.getProperty("java.io.tmpdir"), "missing-ddev-" + System.nanoTime()).toString();
-        final GeneralCommandLine commandLine = new GeneralCommandLine(missingBinary, "start")
-                .withWorkDirectory(System.getProperty("java.io.tmpdir"));
-        final CountDownLatch logged = new CountDownLatch(1);
-        final AtomicReference<String> message = new AtomicReference<>();
-
-        LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
+        final ProcessHandler brokenInput = Mockito.mock(ProcessHandler.class);
+        Mockito.when(brokenInput.getProcessInput()).thenReturn(new OutputStream() {
             @Override
-            public boolean processWarn(@NotNull String category, @NotNull String warning, @Nullable Throwable t) {
-                if (warning.startsWith("An error occurred running")) {
-                    message.set(warning);
-                    logged.countDown();
-                    return false;
-                }
-                return super.processWarn(category, warning, t);
+            public void write(int b) throws IOException {
+                throw new IOException("pipe closed");
             }
-        }, () -> {
-            this.runner.run(commandLine, "Missing");
-            Assertions.assertTrue(logged.await(30, TimeUnit.SECONDS));
         });
+        assertThatThrownBy(() -> RunnerImpl.writeStandardInput(brokenInput, new byte[]{1}))
+                .isInstanceOf(ExecutionException.class)
+                .hasMessageContaining("Could not write process standard input");
+    }
 
-        Assertions.assertTrue(message.get().contains(missingBinary));
+    @Test
+    void buildCompletionCallbackRoutesSuccessAndFailure() {
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        assertThat(RunnerImpl.buildCompletionCallback(handler, null, true, null)).isNull();
+
+        final AtomicBoolean succeeded = new AtomicBoolean();
+        final AtomicBoolean failed = new AtomicBoolean();
+
+        Mockito.when(handler.getExitCode()).thenReturn(0);
+        final Runnable onZero = RunnerImpl.buildCompletionCallback(handler, () -> succeeded.set(true), true, () -> failed.set(true));
+        assertThat(onZero).isNotNull();
+        onZero.run();
+        assertThat(succeeded).isTrue();
+        assertThat(failed).isFalse();
+
+        succeeded.set(false);
+        Mockito.when(handler.getExitCode()).thenReturn(1);
+        onZero.run();
+        assertThat(succeeded).isFalse();
+        assertThat(failed).isTrue();
+
+        // When onlyAfterSuccessfulCompletion is false, always runs afterCompletion even on non-zero exit.
+        failed.set(false);
+        final Runnable always = RunnerImpl.buildCompletionCallback(handler, () -> succeeded.set(true), false, () -> failed.set(true));
+        assertThat(always).isNotNull();
+        always.run();
+        assertThat(succeeded).isTrue();
+        assertThat(failed).isFalse();
+    }
+
+    @Test
+    void runWithOutcomeInvokesFailureCallbackWhenProcessCannotStart() throws Exception {
+        final CountDownLatch latch = new CountDownLatch(1);
+        final GeneralCommandLine missing = new GeneralCommandLine("/nonexistent-ddev-binary-" + System.nanoTime());
+
+        Runner.getInstance(getProject()).runWithOutcome(missing, "Failing command", () -> {}, latch::countDown);
+
+        final long deadline = System.currentTimeMillis() + 5_000;
+        while (latch.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            latch.await(50, TimeUnit.MILLISECONDS);
+        }
+        assertThat(latch.getCount()).isZero();
     }
 }

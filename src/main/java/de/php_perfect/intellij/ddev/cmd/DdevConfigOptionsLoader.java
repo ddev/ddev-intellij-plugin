@@ -11,19 +11,34 @@ import org.jetbrains.annotations.NotNull;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Loads and caches the same upstream DDEV schema used by the VS Code extension. */
 @Service(Service.Level.APP)
 public final class DdevConfigOptionsLoader {
+    @FunctionalInterface
+    interface SchemaFetcher {
+        @NotNull String fetch(@NotNull ProgressIndicator indicator) throws IOException;
+    }
+
     private static final @NotNull String SCHEMA_URL =
             "https://raw.githubusercontent.com/ddev/ddev/main/pkg/ddevapp/schema.json";
     private static final @NotNull String FALLBACK_RESOURCE = "/ddev/config-options.json";
     private static final @NotNull Logger LOG = Logger.getInstance(DdevConfigOptionsLoader.class);
 
-    private volatile DdevConfigOptions cached;
+    private final @NotNull AtomicReference<DdevConfigOptions> cached = new AtomicReference<>();
+    private final @NotNull SchemaFetcher fetcher;
+
+    public DdevConfigOptionsLoader() {
+        this(indicator -> HttpRequests.request(SCHEMA_URL).accept("application/json").readString(indicator));
+    }
+
+    DdevConfigOptionsLoader(@NotNull SchemaFetcher fetcher) {
+        this.fetcher = fetcher;
+    }
 
     public @NotNull DdevConfigOptions load(@NotNull ProgressIndicator indicator) {
-        final DdevConfigOptions existing = this.cached;
+        final DdevConfigOptions existing = this.cached.get();
 
         if (existing != null) {
             return existing;
@@ -31,19 +46,18 @@ public final class DdevConfigOptionsLoader {
 
         indicator.checkCanceled();
 
+        DdevConfigOptions loaded;
         try {
-            final String json = HttpRequests.request(SCHEMA_URL)
-                    .accept("application/json")
-                    .readString(indicator);
-            this.cached = DdevConfigOptions.parse(json);
+            loaded = DdevConfigOptions.parse(this.fetcher.fetch(indicator));
         } catch (ProcessCanceledException exception) {
             throw exception;
         } catch (IOException | RuntimeException exception) {
             LOG.warn("Unable to load the current DDEV configuration schema; using bundled choices", exception);
-            this.cached = loadBundledFallback();
+            loaded = loadBundledFallback();
         }
 
-        return this.cached;
+        this.cached.compareAndSet(null, loaded);
+        return this.cached.get();
     }
 
     public static @NotNull DdevConfigOptionsLoader getInstance() {

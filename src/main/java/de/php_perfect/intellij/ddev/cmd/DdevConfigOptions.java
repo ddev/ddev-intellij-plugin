@@ -26,8 +26,10 @@ public record DdevConfigOptions(
         databases = List.copyOf(databases);
     }
 
+    private static final String PROPERTIES_KEY = "properties";
+
     static @NotNull DdevConfigOptions parse(@NotNull String json) {
-        final JsonObject properties = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("properties");
+        final JsonObject properties = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject(PROPERTIES_KEY);
         final List<String> projectTypes = enumValues(properties.getAsJsonObject("type"));
         final List<String> phpVersions = enumValues(properties.getAsJsonObject("php_version")).reversed();
         final List<String> webserverTypes = enumValues(properties.getAsJsonObject("webserver_type"));
@@ -77,26 +79,38 @@ public record DdevConfigOptions(
         JsonObject branch = database;
 
         while (branch != null && branch.has("if") && branch.has("then")) {
-            final JsonObject conditionProperties = branch.getAsJsonObject("if").getAsJsonObject("properties");
-            final JsonObject typeCondition = conditionProperties != null ? conditionProperties.getAsJsonObject("type") : null;
-            final String type = typeCondition != null && typeCondition.has("const")
-                    ? typeCondition.get("const").getAsString()
-                    : null;
-            final JsonObject thenProperties = branch.getAsJsonObject("then").getAsJsonObject("properties");
-            final JsonObject version = thenProperties != null ? thenProperties.getAsJsonObject("version") : null;
-
-            if (type != null) {
-                for (final String value : enumValues(version).reversed()) {
-                    result.add(type + ":" + value);
-                }
-            }
-
-            branch = branch.has("else") && branch.get("else").isJsonObject()
-                    ? branch.getAsJsonObject("else")
-                    : null;
+            appendDatabaseBranch(branch, result);
+            branch = nextDatabaseBranch(branch);
         }
 
         return result;
+    }
+
+    private static void appendDatabaseBranch(@NotNull JsonObject branch, @NotNull List<String> result) {
+        final String type = extractDatabaseType(branch.getAsJsonObject("if"));
+        if (type == null) {
+            return;
+        }
+
+        final JsonObject thenProperties = branch.getAsJsonObject("then").getAsJsonObject(PROPERTIES_KEY);
+        final JsonObject version = thenProperties != null ? thenProperties.getAsJsonObject("version") : null;
+        for (final String value : enumValues(version).reversed()) {
+            result.add(type + ":" + value);
+        }
+    }
+
+    private static @Nullable String extractDatabaseType(@NotNull JsonObject condition) {
+        final JsonObject conditionProperties = condition.getAsJsonObject(PROPERTIES_KEY);
+        final JsonObject typeCondition = conditionProperties != null ? conditionProperties.getAsJsonObject("type") : null;
+        return typeCondition != null && typeCondition.has("const")
+                ? typeCondition.get("const").getAsString()
+                : null;
+    }
+
+    private static @Nullable JsonObject nextDatabaseBranch(@NotNull JsonObject branch) {
+        return branch.has("else") && branch.get("else").isJsonObject()
+                ? branch.getAsJsonObject("else")
+                : null;
     }
 
     private static @NotNull List<String> enumValues(@Nullable JsonObject property) {
