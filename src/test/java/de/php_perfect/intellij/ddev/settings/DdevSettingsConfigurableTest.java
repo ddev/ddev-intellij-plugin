@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.settings;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -86,7 +87,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     }
 
     @Test
-    void changingAnyFieldMarksSettingsModified() {
+    void changingAnyFieldMarksSettingsModified() throws Exception {
         this.configurable.reset();
 
         this.binaryField().setText("/opt/ddev");
@@ -101,6 +102,13 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
             this.configurable.reset();
             Assertions.assertFalse(this.configurable.isModified(), label);
+        }
+
+        for (ComboBox<?> comboBox : UIUtil.findComponentsOfType(this.panel, ComboBox.class)) {
+            comboBox.setSelectedItem("Always");
+            Assertions.assertTrue(this.configurable.isModified());
+            this.configurable.apply();
+            Assertions.assertFalse(this.configurable.isModified());
         }
     }
 

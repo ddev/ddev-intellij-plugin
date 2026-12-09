@@ -1,0 +1,303 @@
+package de.php_perfect.intellij.ddev.wordpress;
+
+import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.configurations.PtyCommandLine;
+import com.intellij.execution.process.ProcessOutput;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
+import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
+import de.php_perfect.intellij.ddev.cmd.Runner;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.regex.Pattern;
+
+public final class WordPressImportReconciler {
+    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("[A-Za-z0-9_]+");
+    private static final int COMMAND_TIMEOUT = 300_000;
+    private static final String REGEX_SPECIAL = ".\\+*?[^]$(){}=!<>|:-";
+    // An origin ends where the hostname or path segment ends; "example.com." at the end of a sentence still matches.
+    private static final String ORIGIN_END = "(?![\\w-]|\\.\\w)";
+    // Read evaluated configuration (including wp-config-ddev.php) before WordPress needs its tables.
+    private static final String PREFIX_COMMAND = "WP_CLI::add_command('ddev-integration-prefix', "
+            + "static function () { WP_CLI::line($GLOBALS['table_prefix']); }, "
+            + "['when' => 'after_wp_config_load']);";
+    private static final String CMD_MYSQL = "mysql";
+    private static final String TABLE_OPTIONS = "options";
+
+    private WordPressImportReconciler() {
+    }
+
+    public static void reconcile(@NotNull Project project, @NotNull String workingDirectory,
+                                 @NotNull String projectName) {
+        final String binary = Objects.requireNonNull(
+                DdevStateManager.getInstance(project).getState().getDdevBinary());
+
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try {
+                final List<String> tables = executeLines(binary, workingDirectory,
+                        List.of(CMD_MYSQL, "-Nse", "SHOW TABLES;"));
+                final String targetPrefix = configuredPrefix(project, binary, workingDirectory);
+                final String prefix = tables.contains(targetPrefix + TABLE_OPTIONS) && tables.contains(targetPrefix + "posts")
+                        ? targetPrefix : detectPrefix(tables);
+                if (prefix == null) {
+                    return;
+                }
+
+                final String siteUrl = execute(binary, workingDirectory, List.of(CMD_MYSQL, "-Nse",
+                        "SELECT option_value FROM `" + prefix + TABLE_OPTIONS + "` WHERE option_name='siteurl' LIMIT 1;"));
+                final Description description = Ddev.getInstance().describeProject(binary, project, projectName);
+                final String targetUrl = description.getPrimaryUrl();
+                if (targetUrl == null || targetUrl.isBlank()) {
+                    return;
+                }
+
+                ApplicationManager.getApplication().invokeLater(() -> reconcileOnEdt(project, binary,
+                        workingDirectory, tables, prefix, targetPrefix, siteUrl.trim(), targetUrl));
+            } catch (CommandFailedException | ExecutionException exception) {
+                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                        DdevIntegrationBundle.message("wordpress.import.inspect.failed"),
+                        DdevIntegrationBundle.message("wordpress.import.failed.title")));
+            }
+        });
+    }
+
+    static void reconcileOnEdt(@NotNull Project project, @NotNull String binary,
+                               @NotNull String workingDirectory, @NotNull List<String> tables,
+                               @NotNull String prefix, @NotNull String targetPrefix, @NotNull String siteUrl,
+                               @NotNull String targetUrl) {
+        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        final Runnable reconcileUrl = () -> reconcileUrl(project, binary, workingDirectory, siteUrl, targetUrl);
+
+        if (!targetPrefix.equals(prefix)) {
+            if (shouldApply(project, WordPressImportPolicy.fromValue(settings.wordpressTablePrefixImportPolicy),
+                    DdevIntegrationBundle.message("wordpress.import.prefix.message", prefix, targetPrefix), true)) {
+                final String sql = buildPrefixRenameSql(tables, prefix, targetPrefix);
+                if (!sql.isBlank()) {
+                    runOnSuccess(project, binary, workingDirectory, "Update WordPress table prefix",
+                            List.of(CMD_MYSQL, "-e", sql), reconcileUrl);
+                }
+            }
+
+            // WP-CLI follows wp-config.php's prefix. It cannot safely update URLs until the imported
+            // tables have been reconciled with that configured prefix.
+            return;
+        }
+
+        reconcileUrl.run();
+    }
+
+    static @NotNull String configuredPrefix(@NotNull Project project, @NotNull String binary,
+                                             @NotNull String workingDirectory)
+            throws ExecutionException, CommandFailedException {
+        final String prefix = execute(binary, workingDirectory,
+                List.of("wp", "--exec=" + PREFIX_COMMAND, "ddev-integration-prefix")).trim();
+        if (!SAFE_IDENTIFIER.matcher(prefix).matches()) {
+            throw new CommandFailedException("Cannot determine the configured WordPress table prefix");
+        }
+        return prefix;
+    }
+
+    private static void reconcileUrl(@NotNull Project project, @NotNull String binary,
+                                     @NotNull String workingDirectory, @NotNull String siteUrl,
+                                     @NotNull String targetUrl) {
+        final Runnable flushRewrites = () -> runOnSuccess(project, binary, workingDirectory,
+                "Flush WordPress rewrite rules", List.of("wp", "rewrite", "flush"), null);
+        if (siteUrl.isBlank() || normalizeUrl(siteUrl).equals(normalizeUrl(targetUrl))) {
+            flushRewrites.run();
+            return;
+        }
+
+        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        if (!shouldApply(project, WordPressImportPolicy.fromValue(settings.wordpressUrlImportPolicy),
+                DdevIntegrationBundle.message("wordpress.import.url.message", siteUrl, targetUrl), false)) {
+            flushRewrites.run();
+            return;
+        }
+
+        runSequence(project, binary, workingDirectory, "Update WordPress URLs",
+                buildSearchReplaceCommands(siteUrl, targetUrl), flushRewrites);
+    }
+
+    private static boolean shouldApply(@NotNull Project project, @NotNull WordPressImportPolicy policy,
+                                       @NotNull String message, boolean prefixPolicy) {
+        if (policy == WordPressImportPolicy.ALWAYS) {
+            return true;
+        }
+        if (policy == WordPressImportPolicy.NEVER) {
+            return false;
+        }
+
+        final String[] options = {
+                DdevIntegrationBundle.message("wordpress.import.option.no"),
+                DdevIntegrationBundle.message("wordpress.import.option.yes"),
+                DdevIntegrationBundle.message("wordpress.import.option.always"),
+                DdevIntegrationBundle.message("wordpress.import.option.never")
+        };
+        final int choice = Messages.showDialog(project, message,
+                DdevIntegrationBundle.message("wordpress.import.title"), options, 1, Messages.getQuestionIcon());
+        persistPolicyChoice(DdevSettingsState.getInstance(project), choice, prefixPolicy);
+
+        return choice == 1 || choice == 2;
+    }
+
+    static void persistPolicyChoice(@NotNull DdevSettingsState settings, int choice, boolean prefixPolicy) {
+        final String newValue;
+        if (choice == 2) {
+            newValue = WordPressImportPolicy.ALWAYS.value();
+        } else if (choice == 3) {
+            newValue = WordPressImportPolicy.NEVER.value();
+        } else {
+            return;
+        }
+
+        if (prefixPolicy) {
+            settings.wordpressTablePrefixImportPolicy = newValue;
+        } else {
+            settings.wordpressUrlImportPolicy = newValue;
+        }
+    }
+
+    static @Nullable String detectPrefix(@NotNull List<String> tables) {
+        for (String table : tables) {
+            final String trimmed = table.trim();
+            if (trimmed.endsWith(TABLE_OPTIONS)) {
+                final String prefix = trimmed.substring(0, trimmed.length() - TABLE_OPTIONS.length());
+                if (SAFE_IDENTIFIER.matcher(prefix).matches()
+                        && tables.stream().map(String::trim).anyMatch((prefix + "posts")::equals)) {
+                    return prefix;
+                }
+            }
+        }
+        return null;
+    }
+
+    static @NotNull String buildPrefixRenameSql(@NotNull List<String> tables, @NotNull String from,
+                                                 @NotNull String to) {
+        if (!SAFE_IDENTIFIER.matcher(from).matches() || !SAFE_IDENTIFIER.matcher(to).matches()) {
+            throw new IllegalArgumentException("Unsafe WordPress table prefix");
+        }
+
+        final ArrayList<String> statements = new ArrayList<>();
+        for (String table : tables.stream().map(String::trim).sorted().toList()) {
+            if (table.startsWith(from) && SAFE_IDENTIFIER.matcher(table).matches()) {
+                statements.add("RENAME TABLE `" + table + "` TO `" + to + table.substring(from.length()) + "`");
+            }
+        }
+
+        statements.add("UPDATE `" + to + TABLE_OPTIONS + "` SET option_name=CONCAT('" + to
+                + "', SUBSTRING(option_name," + (from.length() + 1) + ")) WHERE LEFT(option_name,"
+                + from.length() + ")='" + from + "'");
+        statements.add("UPDATE `" + to + "usermeta` SET meta_key=CONCAT('" + to
+                + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE LEFT(meta_key,"
+                + from.length() + ")='" + from + "'");
+        return String.join(";", statements) + ";";
+    }
+
+    private static @NotNull String normalizeUrl(@NotNull String url) {
+        return url.replaceFirst("^https?://", "").replaceFirst("/+$", "");
+    }
+
+    /**
+     * Replaces complete origins only, in plain and JSON-escaped ({@code https:\/\/host}) form. The
+     * bare hostname also occurs in e-mail addresses, other domains and prose, which must keep pointing
+     * at the original site. The first pass rewrites absolute URLs; the second rewrites scheme-relative
+     * ones and skips anything preceded by a colon or backslash, so URLs the first pass produced are
+     * never matched again even when the target host starts with the source host.
+     */
+    static @NotNull List<List<String>> buildSearchReplaceCommands(@NotNull String siteUrl,
+                                                                   @NotNull String targetUrl) {
+        final String host = quoteUrlPath(normalizeUrl(siteUrl)) + ORIGIN_END;
+        final String target = targetUrl.replaceFirst("/+$", "");
+        final int schemeEnd = target.indexOf("://");
+        final String targetScheme = schemeEnd < 0 ? "https" : target.substring(0, schemeEnd);
+        final String targetHost = normalizeUrl(target);
+        // ${1} keeps the backreference unambiguous when the target host starts with a digit.
+        return List.of(
+                regexReplace("https?:(\\\\?/)\\\\?/" + host, targetScheme + ":${1}${1}" + targetHost),
+                regexReplace("(?<![:\\\\])(\\\\?/)\\\\?/" + host, "${1}${1}" + targetHost));
+    }
+
+    private static @NotNull String quoteUrlPath(@NotNull String value) {
+        final StringBuilder quoted = new StringBuilder();
+        for (char character : value.toCharArray()) {
+            if (character == '/') {
+                quoted.append("\\\\?/");
+            } else {
+                if (REGEX_SPECIAL.indexOf(character) >= 0) {
+                    quoted.append('\\');
+                }
+                quoted.append(character);
+            }
+        }
+        return quoted.toString();
+    }
+
+    private static @NotNull List<String> regexReplace(@NotNull String pattern, @NotNull String replace) {
+        return List.of("wp", "search-replace", pattern, replace, "--regex", "--skip-columns=guid",
+                "--all-tables");
+    }
+
+    private static void runSequence(@NotNull Project project, @NotNull String binary,
+                                    @NotNull String workingDirectory, @NotNull String title,
+                                    @NotNull List<List<String>> commands, @Nullable Runnable afterCompletion) {
+        if (commands.isEmpty()) {
+            if (afterCompletion != null) {
+                afterCompletion.run();
+            }
+            return;
+        }
+        runOnSuccess(project, binary, workingDirectory, title, commands.getFirst(),
+                () -> runSequence(project, binary, workingDirectory, title,
+                        commands.subList(1, commands.size()), afterCompletion));
+    }
+
+    private static void runOnSuccess(@NotNull Project project, @NotNull String binary,
+                                     @NotNull String workingDirectory, @NotNull String title,
+                                     @NotNull List<String> arguments, @Nullable Runnable afterCompletion) {
+        final PtyCommandLine commandLine = new PtyCommandLine();
+        commandLine.setExePath(binary);
+        commandLine.addParameters(arguments);
+        commandLine.setWorkDirectory(workingDirectory);
+        commandLine.setCharset(StandardCharsets.UTF_8);
+        commandLine.withEnvironment("DDEV_NONINTERACTIVE", "true");
+        Runner.getInstance(project).runOnSuccess(commandLine, title, afterCompletion);
+    }
+
+    private static @NotNull List<String> executeLines(@NotNull String binary,
+                                                       @NotNull String workingDirectory,
+                                                       @NotNull List<String> arguments)
+            throws ExecutionException, CommandFailedException {
+        final String output = execute(binary, workingDirectory, arguments);
+        return output.lines().filter(line -> !line.isBlank()).toList();
+    }
+
+    private static @NotNull String execute(@NotNull String binary,
+                                           @NotNull String workingDirectory, @NotNull List<String> arguments)
+            throws ExecutionException, CommandFailedException {
+        final ArrayList<String> command = new ArrayList<>();
+        command.add(binary);
+        command.addAll(arguments);
+        final GeneralCommandLine commandLine = new GeneralCommandLine(command)
+                .withWorkDirectory(workingDirectory)
+                .withEnvironment("DDEV_NONINTERACTIVE", "true");
+        final ProcessOutput output = ProcessExecutor.getInstance().executeCommandLine(
+                commandLine, COMMAND_TIMEOUT, false);
+        if (output.isTimeout() || output.getExitCode() != 0) {
+            throw new CommandFailedException("Command failed: " + commandLine.getCommandLineString());
+        }
+        return output.getStdout();
+    }
+}
