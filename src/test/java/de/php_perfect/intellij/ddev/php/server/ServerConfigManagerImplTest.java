@@ -43,6 +43,21 @@ final class ServerConfigManagerImplTest extends BasePlatformTestCase {
         this.assertServerConfigMatches(serverConfig);
     }
 
+    @Test
+    void skipsWhenPrimaryUrlHasNoHostname() throws URISyntaxException {
+        final PhpServersWorkspaceStateComponent stateComponent = PhpServersWorkspaceStateComponent.getInstance(this.getProject());
+        final int initialCount = stateComponent.getServers().size();
+        final ServerConfig serverConfig = new ServerConfig(
+                Objects.requireNonNull(this.getProject().getBasePath()),
+                "/var/www/html",
+                new URI("")
+        );
+
+        ServerConfigManager.getInstance(this.getProject()).configure(serverConfig);
+
+        Assert.assertEquals(initialCount, stateComponent.getServers().size());
+    }
+
     private void assertServerConfigMatches(ServerConfig serverConfig) {
         final List<PhpServer> servers = PhpServersWorkspaceStateComponent.getInstance(this.getProject()).getServers()
                 .stream().filter(server -> "test.ddev.site".equals(server.getName())).toList();
