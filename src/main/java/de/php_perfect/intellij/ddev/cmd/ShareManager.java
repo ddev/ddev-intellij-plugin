@@ -26,7 +26,7 @@ public final class ShareManager {
     private static final @NotNull Pattern FORWARDING_URL_PATTERN = Pattern.compile(
             "Forwarding\\s+(https://[^\\s]+)\\s+->");
     private static final @NotNull Pattern PROVIDER_URL_PATTERN = Pattern.compile(
-            "https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*(?:\\.ngrok(?:-free)?\\.(?:io|app|dev)|\\.trycloudflare\\.com)");
+            "https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+){0,10}(?:\\.ngrok(?:-free)?\\.(?:io|app|dev)|\\.trycloudflare\\.com)");
     private static final @NotNull Pattern SHARE_ERROR_PATTERN = Pattern.compile(
             "ERR_NGROK_\\d+");
     // Printed by DDEV's built-in share provider scripts when their tunnel binary is missing.
