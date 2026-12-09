@@ -223,31 +223,33 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         final String basePath = this.ideProject.getBasePath();
 
         for (final DdevProject ddevProject : projects) {
-            if (this.showCurrentProjectOnly && basePath != null && !FileUtil.pathsEqual(basePath, ddevProject.getAppRoot())) {
-                continue;
+            if (!this.showCurrentProjectOnly || basePath == null || FileUtil.pathsEqual(basePath, ddevProject.getAppRoot())) {
+                this.root.add(createProjectNode(ddevProject));
             }
-
-            final DefaultMutableTreeNode projectNode = new DefaultMutableTreeNode(ddevProject);
-
-            if (ddevProject.getPrimaryUrl() != null && ddevProject.isRunning()) {
-                projectNode.add(new DefaultMutableTreeNode(new UrlItem(ddevProject.getPrimaryUrl())));
-            }
-
-            if (ddevProject.getShortRoot() != null) {
-                projectNode.add(new DefaultMutableTreeNode(new PathItem(ddevProject.getShortRoot(), ddevProject.getAppRoot())));
-            }
-
-            if (ddevProject.isRunning() && ddevProject.getName() != null) {
-                final DefaultMutableTreeNode servicesNode = new DefaultMutableTreeNode(new ServicesGroup(ddevProject.getName()));
-                servicesNode.add(new DefaultMutableTreeNode(new LoadingItem()));
-                projectNode.add(servicesNode);
-            }
-
-            this.root.add(projectNode);
         }
 
         this.treeModel.reload();
         this.restoreViewState(expandedKeys, selectedKeys);
+    }
+
+    private static @NotNull DefaultMutableTreeNode createProjectNode(@NotNull DdevProject ddevProject) {
+        final DefaultMutableTreeNode projectNode = new DefaultMutableTreeNode(ddevProject);
+
+        if (ddevProject.getPrimaryUrl() != null && ddevProject.isRunning()) {
+            projectNode.add(new DefaultMutableTreeNode(new UrlItem(ddevProject.getPrimaryUrl())));
+        }
+
+        if (ddevProject.getShortRoot() != null) {
+            projectNode.add(new DefaultMutableTreeNode(new PathItem(ddevProject.getShortRoot(), ddevProject.getAppRoot())));
+        }
+
+        if (ddevProject.isRunning() && ddevProject.getName() != null) {
+            final DefaultMutableTreeNode servicesNode = new DefaultMutableTreeNode(new ServicesGroup(ddevProject.getName()));
+            servicesNode.add(new DefaultMutableTreeNode(LoadingItem.INSTANCE));
+            projectNode.add(servicesNode);
+        }
+
+        return projectNode;
     }
 
     private void restoreViewState(@NotNull List<List<String>> expandedKeys, @Nullable List<String> selectedKeys) {

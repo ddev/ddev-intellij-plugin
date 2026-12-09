@@ -66,7 +66,8 @@ final class DdevProjectsTree {
         }
     }
 
-    static final class LoadingItem {
+    enum LoadingItem {
+        INSTANCE
     }
 
     static final class MessageItem {
@@ -80,7 +81,7 @@ final class DdevProjectsTree {
     }
 
     static final class Renderer extends ColoredTreeCellRenderer {
-        private final @NotNull Project project;
+        private final transient @NotNull Project project;
 
         Renderer(@NotNull Project project) {
             this.project = project;

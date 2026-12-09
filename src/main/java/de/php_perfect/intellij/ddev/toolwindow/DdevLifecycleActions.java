@@ -121,7 +121,7 @@ final class DdevLifecycleActions {
 
         @Override
         protected boolean isEnabledFor(@Nullable DdevProject selected) {
-            return super.isEnabledFor(selected) && !this.panel.collectOtherRunning(selected).isEmpty();
+            return super.isEnabledFor(selected) && selected != null && !this.panel.collectOtherRunning(selected).isEmpty();
         }
 
         @Override

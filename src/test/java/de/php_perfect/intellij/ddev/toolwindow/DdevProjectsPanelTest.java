@@ -176,6 +176,8 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         final DdevProjectsTree.ServicesGroup group = (DdevProjectsTree.ServicesGroup) servicesNode.getUserObject();
 
         ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.getTree().expandPath(new TreePath(refreshedNodeA.getPath()));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
             panel.loadServices(servicesNode, group);
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
         });
@@ -185,13 +187,48 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         assertThat(mailpit.name).isEqualTo("mailpit");
         assertThat(mailpit.getUrl()).isEqualTo("https://site-a.ddev.site:8026");
 
+        // Rebuild preserves expanded and selected paths
         ApplicationManager.getApplication().invokeAndWait(() -> {
             panel.getTree().setSelectionPath(new TreePath(mailpitNode.getPath()));
+            panel.rebuildTree(List.of(runningA, runningB, stoppedC));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+
+        // Re-select and test no-services & failed-services branches
+        final DefaultMutableTreeNode nodeB = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(1);
+        final DefaultMutableTreeNode servicesNodeB = (DefaultMutableTreeNode) nodeB.getChildAt(2);
+        final DdevProjectsTree.ServicesGroup groupB = (DdevProjectsTree.ServicesGroup) servicesNodeB.getUserObject();
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-b")))
+                .thenThrow(new CommandFailedException("boom"));
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.loadServices(servicesNodeB, groupB);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(groupB.loaded).isFalse();
+        });
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-b")))
+                .thenReturn(Description.builder().name("site-b").services(Map.of()).build());
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.loadServices(servicesNodeB, groupB);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(groupB.loaded).isTrue();
+        });
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final DefaultMutableTreeNode reNodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            final DefaultMutableTreeNode urlNodeA = (DefaultMutableTreeNode) reNodeA.getChildAt(0);
+            panel.getTree().setSelectionPath(new TreePath(urlNodeA.getPath()));
+            assertThat(panel.selectedUrl()).isEqualTo("https://site-a.ddev.site");
+
             final DdevProjectsPanel.OpenBrowserAction browserAction = panel.new OpenBrowserAction();
+            assertThat(browserAction.getActionUpdateThread()).isEqualTo(ActionUpdateThread.EDT);
             final AnActionEvent ev = event(browserAction);
             browserAction.update(ev);
             assertThat(ev.getPresentation().isEnabled()).isTrue();
-            assertThat(ev.getPresentation().getText()).contains("mailpit");
+
+            panel.getTree().setSelectionPath(new TreePath(reNodeA.getPath()));
+            assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(runningA)).isTrue();
+            assertThat(panel.new OpenInNewWindowAction().isEnabledFor(runningA)).isTrue();
+            assertThat(panel.new RevealDirectoryAction().isEnabledFor(runningA)).isTrue();
         });
 
         // Open config file and delete project actions
@@ -200,7 +237,8 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         Files.writeString(configPath, "name: site-a\n");
         try {
             ApplicationManager.getApplication().invokeAndWait(() -> {
-                panel.getTree().setSelectionPath(new TreePath(refreshedNodeA.getPath()));
+                final DefaultMutableTreeNode reNodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+                panel.getTree().setSelectionPath(new TreePath(reNodeA.getPath()));
                 final DdevProjectsPanel.OpenConfigFileAction openConfig = panel.new OpenConfigFileAction();
                 openConfig.actionPerformed(event(openConfig));
                 assertThat(FileEditorManager.getInstance(getProject()).getOpenFiles())
@@ -227,7 +265,7 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
                 mailpit,
                 new DdevProjectsTree.MessageItem("empty", false),
                 new DdevProjectsTree.MessageItem("error", true),
-                new DdevProjectsTree.LoadingItem()
+                DdevProjectsTree.LoadingItem.INSTANCE
         )) {
             renderer.customizeCellRenderer(panel.getTree(), new DefaultMutableTreeNode(item), false, false, true, 0, false);
         }
@@ -239,6 +277,11 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             new DdevLifecycleActions.Refresh(panel).actionPerformed(event(new DdevLifecycleActions.Refresh(panel)));
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
         });
+        assertThat(panel.getRootNode().getChildCount()).isZero();
+
+        // Simulate missing binary
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        ApplicationManager.getApplication().invokeAndWait(panel::refresh);
         assertThat(panel.getRootNode().getChildCount()).isZero();
     }
 
