@@ -1,0 +1,141 @@
+package de.php_perfect.intellij.ddev.expose;
+
+import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessOutput;
+import com.intellij.execution.wsl.WslPath;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.actions.DdevStateStub;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
+import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.version.Version;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+final class ExposedLaunchersTest extends BasePlatformTestCase {
+    @Override
+    @BeforeEach
+    protected void setUp() throws Exception {
+        super.setUp();
+        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>();
+    }
+
+    @Override
+    @AfterEach
+    protected void tearDown() throws Exception {
+        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>();
+        super.tearDown();
+    }
+
+    @Test
+    void returnsNullWhenNothingIsExposed() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, null);
+
+        assertThat(ExposedLaunchers.prepare(getProject())).isNull();
+    }
+
+    @Test
+    void returnsNullWhenProjectIsNotConfigured() {
+        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, false, null);
+
+        assertThat(ExposedLaunchers.prepare(getProject())).isNull();
+    }
+
+    @Test
+    void returnsNullWhenDdevBinaryIsMissing() {
+        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), false, true, null).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn(null);
+
+        assertThat(ExposedLaunchers.prepare(getProject())).isNull();
+    }
+
+    @Test
+    void preparesLaunchersWithQuietFlagForModernDdev() throws Exception {
+        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        final Description description = Description.builder().name("my-site").build();
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDescription()).thenReturn(description);
+        Mockito.when(state.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        Mockito.when(state.getDdevVersion()).thenReturn(new Version("1.24.7"));
+
+        final String dir = ExposedLaunchers.prepare(getProject());
+
+        assertThat(dir).isNotNull();
+        final Path launcher = Path.of(dir, "wp");
+        assertThat(launcher).exists();
+        assertThat(Files.readString(launcher))
+                .contains("project='my-site'", "exec --quiet --raw", "ddev='/usr/local/bin/ddev'");
+    }
+
+    @Test
+    void preparesLaunchersWithoutQuietFlagForOlderDdev() throws Exception {
+        DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>(List.of("drush"));
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, null).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        Mockito.when(state.getDdevVersion()).thenReturn(new Version("1.24.6"));
+
+        final String dir = ExposedLaunchers.prepare(getProject());
+
+        assertThat(dir).isNotNull();
+        final Path launcher = Path.of(dir, "drush");
+        assertThat(launcher).exists();
+        assertThat(Files.readString(launcher))
+                .doesNotContain("--quiet")
+                .contains("command='drush'");
+    }
+
+    @Test
+    void makeExecutableInWslRunsChmodAndHandlesFailures() {
+        final MockProcessExecutor executor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
+        final String wslLauncher = "\\\\wsl.localhost\\Ubuntu\\tmp\\ddev-intellij-plugin\\exposed\\abc\\wp";
+
+        ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of());
+
+        try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
+            wslPath.when(() -> WslPath.parseWindowsUncPath(wslLauncher))
+                    .thenReturn(new WslPath("\\\\wsl.localhost\\", "Ubuntu", "/tmp/ddev-intellij-plugin/exposed/abc/wp"));
+
+            executor.addProcessOutput("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
+                    new ProcessOutput("", "", 0, false, false));
+            ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)));
+
+            executor.addProcessOutput("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
+                    new ProcessOutput("", "denied", 1, false, false));
+            ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)));
+
+            executor.addProcessFailure("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
+                    new ExecutionException("chmod failed", new RuntimeException()));
+            ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)));
+        }
+    }
+
+    @Test
+    void applicationSettingsRoundTripsState() {
+        final DdevApplicationSettings settings = DdevApplicationSettings.getInstance();
+        final DdevApplicationSettings loaded = new DdevApplicationSettings();
+        loaded.exposedCommands = new ArrayList<>(List.of("wp", "drush"));
+
+        settings.loadState(loaded);
+
+        assertThat(settings.getState().exposedCommands).containsExactly("wp", "drush");
+    }
+}

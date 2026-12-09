@@ -33,6 +33,8 @@ final class LauncherWriter {
         WSL
     }
 
+    private static final String OWNER_RWX = "rwx------";
+
     /**
      * @param approot    the project root as the launchers' shell sees it
      * @param ddevBinary the DDEV binary as the launchers' shell sees it
@@ -42,12 +44,23 @@ final class LauncherWriter {
                                      @NotNull String approot, @NotNull String ddevBinary,
                                      @NotNull List<ExposedCommands.Launcher> launchers, boolean quietFlag)
             throws IOException {
-        final Map<String, String> files = new LinkedHashMap<>();
         final List<String> bashLaunchers = new ArrayList<>();
+        final Map<String, String> files = buildFiles(target, projectName, approot, ddevBinary, launchers, quietFlag, bashLaunchers);
+
+        Files.createDirectories(directory);
+        removeStaleFiles(directory, files);
+        return writeChangedFiles(directory, files, bashLaunchers);
+    }
+
+    private static @NotNull Map<String, String> buildFiles(@NotNull Target target, @NotNull String projectName,
+                                                           @NotNull String approot, @NotNull String ddevBinary,
+                                                           @NotNull List<ExposedCommands.Launcher> launchers,
+                                                           boolean quietFlag, @NotNull List<String> bashLaunchers) {
+        final Map<String, String> files = new LinkedHashMap<>();
+        final String bashApproot = target == Target.WINDOWS ? approot.replace('\\', '/') : approot;
+        final String bashBinary = target == Target.WINDOWS ? ddevBinary.replace('\\', '/') : ddevBinary;
 
         for (ExposedCommands.Launcher launcher : launchers) {
-            final String bashApproot = target == Target.WINDOWS ? approot.replace('\\', '/') : approot;
-            final String bashBinary = target == Target.WINDOWS ? ddevBinary.replace('\\', '/') : ddevBinary;
             files.put(launcher.name(), LauncherScripts.bash(projectName, bashApproot, bashBinary, launcher.command(), quietFlag));
             bashLaunchers.add(launcher.name());
             if (target == Target.WINDOWS) {
@@ -57,8 +70,10 @@ final class LauncherWriter {
         if (target == Target.WINDOWS && !launchers.isEmpty()) {
             files.put(LauncherScripts.POWERSHELL_LAUNCHER, LauncherScripts.powershell(projectName, approot, ddevBinary, quietFlag));
         }
+        return files;
+    }
 
-        Files.createDirectories(directory);
+    private static void removeStaleFiles(@NotNull Path directory, @NotNull Map<String, String> files) throws IOException {
         try (DirectoryStream<Path> existing = Files.newDirectoryStream(directory)) {
             for (Path file : existing) {
                 if (!files.containsKey(file.getFileName().toString())) {
@@ -66,19 +81,22 @@ final class LauncherWriter {
                 }
             }
         }
+    }
 
+    private static @NotNull List<Path> writeChangedFiles(@NotNull Path directory, @NotNull Map<String, String> files,
+                                                         @NotNull List<String> bashLaunchers) throws IOException {
         final List<Path> written = new ArrayList<>();
         for (Map.Entry<String, String> file : files.entrySet()) {
             final Path path = directory.resolve(file.getKey());
+            final boolean isBashLauncher = bashLaunchers.contains(file.getKey());
             if (!Files.isRegularFile(path) || !file.getValue().equals(Files.readString(path, StandardCharsets.UTF_8))) {
                 Files.writeString(path, file.getValue(), StandardCharsets.UTF_8);
-                if (bashLaunchers.contains(file.getKey())) {
+                if (isBashLauncher) {
                     written.add(path);
                 }
             }
-            if (bashLaunchers.contains(file.getKey())
-                    && Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
-                Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"));
+            if (isBashLauncher && Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
+                Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(OWNER_RWX));
             }
         }
         return written;
