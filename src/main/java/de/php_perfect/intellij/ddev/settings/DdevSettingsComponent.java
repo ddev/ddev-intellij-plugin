@@ -11,6 +11,7 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.expose.ExposeCommandsDialog;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
 import org.jetbrains.annotations.NotNull;
@@ -84,11 +85,26 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
+        final JPanel terminalPanel = new JPanel();
+        terminalPanel.setBorder(IdeBorderFactory.createTitledBorder(DdevIntegrationBundle.message("settings.terminal"), true));
+        terminalPanel.setLayout(new BoxLayout(terminalPanel, BoxLayout.Y_AXIS));
+        final JButton configureExposedCommands = new JButton(DdevIntegrationBundle.message("settings.terminal.exposedCommands"));
+        configureExposedCommands.setAlignmentX(Component.LEFT_ALIGNMENT);
+        configureExposedCommands.addActionListener(event -> new ExposeCommandsDialog(project).show());
+        terminalPanel.add(configureExposedCommands);
+        final JLabel exposedCommandsComment = new JLabel(DdevIntegrationBundle.message("settings.terminal.exposedCommands.description"));
+        exposedCommandsComment.setFont(JBUI.Fonts.smallFont());
+        exposedCommandsComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        exposedCommandsComment.setBorder(JBUI.Borders.emptyTop(4));
+        exposedCommandsComment.setAlignmentX(Component.LEFT_ALIGNMENT);
+        terminalPanel.add(exposedCommandsComment);
+
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
+                .addComponent(terminalPanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
     }
