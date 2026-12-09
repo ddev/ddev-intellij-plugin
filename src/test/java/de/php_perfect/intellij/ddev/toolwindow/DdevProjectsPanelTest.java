@@ -1,0 +1,248 @@
+package de.php_perfect.intellij.ddev.toolwindow;
+
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.TestActionEvent;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.content.Content;
+import com.intellij.ui.content.ContentManager;
+import de.php_perfect.intellij.ddev.actions.DdevStateStub;
+import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
+import de.php_perfect.intellij.ddev.cmd.DdevProject;
+import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.Service;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.TreePath;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+final class DdevProjectsPanelTest extends BasePlatformTestCase {
+    private Ddev ddev;
+    private DdevRunner runner;
+    private boolean originalShowCurrentOnly;
+    private boolean originalExpandServices;
+    private String originalNameFormat;
+
+    @Override
+    @BeforeEach
+    protected void setUp() throws Exception {
+        super.setUp();
+        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
+        this.originalShowCurrentOnly = settings.showCurrentProjectOnly;
+        this.originalExpandServices = settings.expandServicesInProjectsToolWindow;
+        this.originalNameFormat = settings.projectNameFormat;
+        settings.showCurrentProjectOnly = false;
+        settings.expandServicesInProjectsToolWindow = true;
+        settings.projectNameFormat = DdevProjectNameFormatter.DEFAULT;
+
+        this.ddev = Mockito.mock(Ddev.class);
+        this.runner = Mockito.mock(DdevRunner.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, this.ddev, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevRunner.class, this.runner, getTestRootDisposable());
+    }
+
+    @Override
+    @AfterEach
+    protected void tearDown() throws Exception {
+        try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+            final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
+            settings.showCurrentProjectOnly = this.originalShowCurrentOnly;
+            settings.expandServicesInProjectsToolWindow = this.originalExpandServices;
+            settings.projectNameFormat = this.originalNameFormat;
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    @Test
+    void toolWindowFactoryRegistersPanelContent() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        final ToolWindow toolWindow = Mockito.mock(ToolWindow.class);
+        final ContentManager contentManager = Mockito.mock(ContentManager.class);
+        Mockito.when(toolWindow.getDisposable()).thenReturn(getTestRootDisposable());
+        Mockito.when(toolWindow.getContentManager()).thenReturn(contentManager);
+
+        ApplicationManager.getApplication().invokeAndWait(() ->
+                new DdevProjectsToolWindowFactory().createToolWindowContent(getProject(), toolWindow));
+
+        Mockito.verify(contentManager).addContent(Mockito.any(Content.class));
+    }
+
+    @Test
+    void panelLoadsProjectsHandlesServicesFilteringAndLifecycleActions() throws Exception {
+        final String basePath = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+
+        final DdevProject runningA = new DdevProject("site-a", basePath, "~/site-a",
+                Description.Status.RUNNING, "running", "php", "https://site-a.ddev.site", "");
+        final DdevProject runningB = new DdevProject("site-b", "/tmp/site-b", "~/site-b",
+                Description.Status.RUNNING, "running", "drupal", "https://site-b.ddev.site", "");
+        final DdevProject stoppedC = new DdevProject("site-c", "/tmp/site-c", "~/site-c",
+                Description.Status.STOPPED, "stopped", "wordpress", null, "");
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(List.of(runningA, runningB, stoppedC));
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a")))
+                .thenReturn(Description.builder()
+                        .name("site-a")
+                        .services(Map.of(
+                                "web", new Service("web", "https://site-a.ddev.site", null),
+                                "mailpit", new Service("mailpit", "https://site-a.ddev.site:8026", "http://site-a.ddev.site:8025")
+                        ))
+                        .build());
+
+        final DdevProjectsPanel[] panelHolder = new DdevProjectsPanel[1];
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panelHolder[0] = new DdevProjectsPanel(getProject(), getTestRootDisposable());
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        final DdevProjectsPanel panel = panelHolder[0];
+
+        assertThat(panel.getRootNode().getChildCount()).isEqualTo(3);
+
+        // Select running project A and check lifecycle actions
+        final DefaultMutableTreeNode nodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+        final DefaultMutableTreeNode nodeC = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(2);
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.getTree().setSelectionPath(new TreePath(nodeA.getPath()));
+            assertThat(panel.getSelectedProject()).isEqualTo(runningA);
+            assertThat(panel.selectedUrl()).isEqualTo("https://site-a.ddev.site");
+            assertThat(panel.collectOtherRunning(runningA)).containsExactly("site-b");
+
+            final DdevLifecycleActions.Start start = new DdevLifecycleActions.Start(panel);
+            final DdevLifecycleActions.Stop stop = new DdevLifecycleActions.Stop(panel);
+            final DdevLifecycleActions.Restart restart = new DdevLifecycleActions.Restart(panel);
+            final DdevLifecycleActions.StopOthers stopOthers = new DdevLifecycleActions.StopOthers(panel);
+
+            final AnActionEvent startEv = event(start);
+            start.update(startEv);
+            assertThat(startEv.getPresentation().isEnabled()).isFalse();
+
+            final AnActionEvent stopEv = event(stop);
+            stop.update(stopEv);
+            assertThat(stopEv.getPresentation().isEnabled()).isTrue();
+            stop.actionPerformed(stopEv);
+
+            restart.actionPerformed(event(restart));
+            stopOthers.actionPerformed(event(stopOthers));
+
+            // Select stopped project C -> Start enabled, Stop disabled
+            panel.getTree().setSelectionPath(new TreePath(nodeC.getPath()));
+            final AnActionEvent startCEv = event(start);
+            start.update(startCEv);
+            assertThat(startCEv.getPresentation().isEnabled()).isTrue();
+            start.actionPerformed(startCEv);
+
+            // Toggle current project only
+            final DdevLifecycleActions.ToggleCurrentProjectOnly toggle = new DdevLifecycleActions.ToggleCurrentProjectOnly(panel);
+            assertThat(toggle.getActionUpdateThread()).isEqualTo(ActionUpdateThread.EDT);
+            assertThat(toggle.isSelected(event(toggle))).isFalse();
+            toggle.setSelected(event(toggle), true);
+            assertThat(panel.getRootNode().getChildCount()).isEqualTo(1);
+            toggle.setSelected(event(toggle), false);
+            assertThat(panel.getRootNode().getChildCount()).isEqualTo(3);
+        });
+
+        Mockito.verify(this.runner).stopProject(Mockito.eq(getProject()), Mockito.eq("site-a"), Mockito.any());
+        Mockito.verify(this.runner).restartProject(Mockito.eq(getProject()), Mockito.eq("site-a"), Mockito.any());
+        Mockito.verify(this.runner).stopProjects(Mockito.eq(getProject()), Mockito.eq(List.of("site-b")), Mockito.any());
+        Mockito.verify(this.runner).startProject(Mockito.eq(getProject()), Mockito.eq("site-c"), Mockito.any());
+
+        // Load services for site-a and verify Mailpit node + OpenBrowserAction update
+        final DefaultMutableTreeNode refreshedNodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+        final DefaultMutableTreeNode servicesNode = (DefaultMutableTreeNode) refreshedNodeA.getChildAt(2);
+        final DdevProjectsTree.ServicesGroup group = (DdevProjectsTree.ServicesGroup) servicesNode.getUserObject();
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.loadServices(servicesNode, group);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        assertThat(servicesNode.getChildCount()).isEqualTo(1);
+        final DefaultMutableTreeNode mailpitNode = (DefaultMutableTreeNode) servicesNode.getChildAt(0);
+        final DdevProjectsTree.ServiceItem mailpit = (DdevProjectsTree.ServiceItem) mailpitNode.getUserObject();
+        assertThat(mailpit.name).isEqualTo("mailpit");
+        assertThat(mailpit.getUrl()).isEqualTo("https://site-a.ddev.site:8026");
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.getTree().setSelectionPath(new TreePath(mailpitNode.getPath()));
+            final DdevProjectsPanel.OpenBrowserAction browserAction = panel.new OpenBrowserAction();
+            final AnActionEvent ev = event(browserAction);
+            browserAction.update(ev);
+            assertThat(ev.getPresentation().isEnabled()).isTrue();
+            assertThat(ev.getPresentation().getText()).contains("mailpit");
+        });
+
+        // Open config file and delete project actions
+        final Path configPath = Path.of(basePath, ".ddev", "config.yaml");
+        Files.createDirectories(configPath.getParent());
+        Files.writeString(configPath, "name: site-a\n");
+        try {
+            ApplicationManager.getApplication().invokeAndWait(() -> {
+                panel.getTree().setSelectionPath(new TreePath(refreshedNodeA.getPath()));
+                final DdevProjectsPanel.OpenConfigFileAction openConfig = panel.new OpenConfigFileAction();
+                openConfig.actionPerformed(event(openConfig));
+                assertThat(FileEditorManager.getInstance(getProject()).getOpenFiles())
+                        .anyMatch(file -> file.getName().equals("config.yaml"));
+
+                TestDialogManager.setTestDialog(TestDialog.YES);
+                final DdevProjectsPanel.DeleteProjectAction deleteAction = panel.new DeleteProjectAction();
+                deleteAction.actionPerformed(event(deleteAction));
+            });
+            Mockito.verify(this.runner).deleteProject(Mockito.eq(getProject()), Mockito.eq("site-a"),
+                    Mockito.eq(basePath), Mockito.any());
+        } finally {
+            Files.deleteIfExists(configPath);
+        }
+
+        // Render all node types cleanly
+        final DdevProjectsTree.Renderer renderer = new DdevProjectsTree.Renderer(getProject());
+        for (Object item : List.of(
+                runningA,
+                stoppedC,
+                new DdevProjectsTree.UrlItem("https://site-a.ddev.site"),
+                new DdevProjectsTree.PathItem("~/site-a", basePath),
+                new DdevProjectsTree.ServicesGroup("site-a"),
+                mailpit,
+                new DdevProjectsTree.MessageItem("empty", false),
+                new DdevProjectsTree.MessageItem("error", true),
+                new DdevProjectsTree.LoadingItem()
+        )) {
+            renderer.customizeCellRenderer(panel.getTree(), new DefaultMutableTreeNode(item), false, false, true, 0, false);
+        }
+
+        // Simulate list failure
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenThrow(new CommandFailedException("failed"));
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            new DdevLifecycleActions.Refresh(panel).actionPerformed(event(new DdevLifecycleActions.Refresh(panel)));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        assertThat(panel.getRootNode().getChildCount()).isZero();
+    }
+
+    private AnActionEvent event(AnAction action) {
+        return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
+    }
+}

@@ -143,6 +143,41 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertInstanceOf(DdevRunnerImpl.class, DdevRunner.getInstance());
     }
 
+    @Test
+    void projectLifecycleCommandsBuildExpectedCommandLines() {
+        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
+
+        ddevRunner.startProject(getProject(), "site-a", null);
+        final ArgumentCaptor<GeneralCommandLine> startCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(startCaptor.capture(), Mockito.eq("DDEV Start site-a"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev start site-a", startCaptor.getValue().getCommandLineString());
+
+        ddevRunner.stopProject(getProject(), "site-a", null);
+        final ArgumentCaptor<GeneralCommandLine> stopCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(stopCaptor.capture(), Mockito.eq("DDEV Stop site-a"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev stop site-a", stopCaptor.getValue().getCommandLineString());
+
+        ddevRunner.restartProject(getProject(), "site-a", null);
+        final ArgumentCaptor<GeneralCommandLine> restartCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(restartCaptor.capture(), Mockito.eq("DDEV Restart site-a"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev restart site-a", restartCaptor.getValue().getCommandLineString());
+
+        ddevRunner.stopProjects(getProject(), List.of(), null);
+        ddevRunner.stopProjects(getProject(), List.of("site-a", "site-b"), null);
+        final ArgumentCaptor<GeneralCommandLine> stopManyCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(stopManyCaptor.capture(), Mockito.eq("DDEV Stop site-a, site-b"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev stop site-a site-b", stopManyCaptor.getValue().getCommandLineString());
+
+        final CountDownLatch deleted = new CountDownLatch(1);
+        ddevRunner.deleteProject(getProject(), "site-a", "/tmp/site-a", deleted::countDown);
+        final ArgumentCaptor<GeneralCommandLine> deleteCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> afterDelete = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(this.runner).runOnSuccess(deleteCaptor.capture(), Mockito.eq("DDEV Delete site-a"), afterDelete.capture());
+        Assertions.assertEquals("ddev delete site-a --yes", deleteCaptor.getValue().getCommandLineString());
+        afterDelete.getValue().run();
+        Assertions.assertEquals(0, deleted.getCount());
+    }
+
     private Runnable runConfig(String expectedCommandLine) {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterCompletion = ArgumentCaptor.forClass(Runnable.class);

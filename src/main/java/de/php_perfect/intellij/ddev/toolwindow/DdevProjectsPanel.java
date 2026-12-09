@@ -1,0 +1,584 @@
+package de.php_perfect.intellij.ddev.toolwindow;
+
+import com.intellij.icons.AllIcons;
+import com.intellij.ide.BrowserUtil;
+import com.intellij.ide.actions.RevealFileAction;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionToolbar;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.Separator;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.options.ShowSettingsUtil;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.MessageDialogBuilder;
+import com.intellij.openapi.ui.SimpleToolWindowPanel;
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.PopupHandler;
+import com.intellij.ui.ScrollPaneFactory;
+import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.ui.treeStructure.Tree;
+import com.intellij.util.messages.MessageBusConnection;
+import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.StateChangedListener;
+import de.php_perfect.intellij.ddev.StateInitializedListener;
+import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
+import de.php_perfect.intellij.ddev.cmd.DdevProject;
+import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectOpener;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.Icon;
+import javax.swing.event.TreeExpansionEvent;
+import javax.swing.event.TreeWillExpandListener;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
+import javax.swing.tree.TreeSelectionModel;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.File;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static de.php_perfect.intellij.ddev.toolwindow.DdevProjectsTree.*;
+
+public final class DdevProjectsPanel extends SimpleToolWindowPanel {
+    private final transient @NotNull Project ideProject;
+    private final @NotNull DefaultMutableTreeNode root = new DefaultMutableTreeNode();
+    private final @NotNull DefaultTreeModel treeModel = new DefaultTreeModel(this.root);
+    private final @NotNull Tree tree;
+    private boolean showCurrentProjectOnly;
+    private transient @NotNull List<DdevProject> lastLoadedProjects = List.of();
+
+    public DdevProjectsPanel(@NotNull Project ideProject, @NotNull Disposable parentDisposable) {
+        super(true, true);
+        this.ideProject = ideProject;
+        this.showCurrentProjectOnly = DdevSettingsState.getInstance(ideProject).showCurrentProjectOnly;
+
+        this.tree = new Tree(this.treeModel);
+        this.tree.setRootVisible(false);
+        this.tree.setShowsRootHandles(true);
+        this.tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
+        this.tree.setCellRenderer(new DdevProjectsTree.Renderer(ideProject));
+        this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.empty"));
+
+        this.tree.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent event) {
+                if (event.getClickCount() == 2) {
+                    DdevProjectsPanel.this.openSelectedUrl();
+                }
+            }
+        });
+
+        this.tree.addTreeWillExpandListener(new TreeWillExpandListener() {
+            @Override
+            public void treeWillExpand(TreeExpansionEvent event) {
+                DdevProjectsPanel.this.onTreeNodeExpanding(event.getPath().getLastPathComponent());
+            }
+
+            @Override
+            public void treeWillCollapse(TreeExpansionEvent event) {
+                // Nothing to do on collapse.
+            }
+        });
+
+        final DefaultActionGroup toolbarGroup = new DefaultActionGroup(
+                new DdevLifecycleActions.Refresh(this),
+                new DdevLifecycleActions.ToggleCurrentProjectOnly(this),
+                Separator.getInstance(),
+                new DdevLifecycleActions.Start(this),
+                new DdevLifecycleActions.Stop(this),
+                new DdevLifecycleActions.Restart(this),
+                Separator.getInstance(),
+                new OpenBrowserAction(),
+                Objects.requireNonNull(ActionManager.getInstance().getAction("DdevIntegration.Run.PowerOff"))
+        );
+
+        final ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DdevProjectsToolWindow", toolbarGroup, true);
+        toolbar.setTargetComponent(this.tree);
+        this.setToolbar(toolbar.getComponent());
+        this.setContent(ScrollPaneFactory.createScrollPane(this.tree));
+
+        final DefaultActionGroup contextMenu = new DefaultActionGroup(
+                new DdevLifecycleActions.Start(this),
+                new DdevLifecycleActions.Stop(this),
+                new DdevLifecycleActions.Restart(this),
+                new DdevLifecycleActions.StopOthers(this),
+                Separator.getInstance(),
+                new OpenBrowserAction(),
+                new OpenInCurrentWindowAction(),
+                new OpenInNewWindowAction(),
+                new RevealDirectoryAction(),
+                Separator.getInstance(),
+                new OpenConfigFileAction(),
+                Separator.getInstance(),
+                new DeleteProjectAction()
+        );
+        PopupHandler.installPopupMenu(this.tree, contextMenu, "DdevProjectsPopup");
+
+        // The DDEV binary and project state resolve asynchronously, possibly after this panel exists.
+        final MessageBusConnection connection = ideProject.getMessageBus().connect(parentDisposable);
+        connection.subscribe(StateInitializedListener.STATE_INITIALIZED, state -> this.refreshLater());
+        connection.subscribe(StateChangedListener.DDEV_CHANGED, state -> this.refreshLater());
+
+        this.refresh();
+    }
+
+    private void onTreeNodeExpanding(@Nullable Object node) {
+        if (node instanceof DefaultMutableTreeNode treeNode && treeNode.getUserObject() instanceof ServicesGroup servicesGroup) {
+            this.loadServices(treeNode, servicesGroup);
+        } else if (node instanceof DefaultMutableTreeNode treeNode
+                && treeNode.getUserObject() instanceof DdevProject
+                && DdevSettingsState.getInstance(this.ideProject).expandServicesInProjectsToolWindow) {
+            this.expandServicesChild(treeNode);
+        }
+    }
+
+    private void expandServicesChild(@NotNull DefaultMutableTreeNode projectNode) {
+        for (int i = 0; i < projectNode.getChildCount(); i++) {
+            final DefaultMutableTreeNode child = (DefaultMutableTreeNode) projectNode.getChildAt(i);
+            if (child.getUserObject() instanceof ServicesGroup) {
+                ApplicationManager.getApplication().invokeLater(() ->
+                        this.tree.expandPath(new TreePath(child.getPath())));
+                break;
+            }
+        }
+    }
+
+    public void refresh() {
+        final State state = DdevStateManager.getInstance(this.ideProject).getState();
+        final String binary = state.getDdevBinary();
+
+        if (binary == null) {
+            this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.notAvailable"));
+            this.tree.getEmptyText().appendLine(DdevIntegrationBundle.message("toolWindow.projects.configurePath"),
+                    SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, event -> ShowSettingsUtil.getInstance()
+                            .showSettingsDialog(this.ideProject, DdevSettingsConfigurable.class));
+            this.root.removeAllChildren();
+            this.treeModel.reload();
+            return;
+        }
+
+        new Task.Backgroundable(this.ideProject, DdevIntegrationBundle.message("toolWindow.projects.loading"), true) {
+            private @Nullable List<DdevProject> projects;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                try {
+                    this.projects = Ddev.getInstance().listProjects(binary, DdevProjectsPanel.this.ideProject);
+                } catch (CommandFailedException exception) {
+                    this.projects = null;
+                }
+            }
+
+            @Override
+            public void onSuccess() {
+                if (this.projects != null) {
+                    DdevProjectsPanel.this.rebuildTree(this.projects);
+                } else {
+                    DdevProjectsPanel.this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.loadFailed"));
+                    DdevProjectsPanel.this.root.removeAllChildren();
+                    DdevProjectsPanel.this.treeModel.reload();
+                }
+            }
+        }.queue();
+    }
+
+    void rebuildTree(@NotNull List<DdevProject> projects) {
+        final List<List<String>> expandedKeys = new ArrayList<>();
+        final Enumeration<TreePath> expandedPaths = this.tree.getExpandedDescendants(new TreePath(this.root));
+        if (expandedPaths != null) {
+            while (expandedPaths.hasMoreElements()) {
+                expandedKeys.add(nodeKeys(expandedPaths.nextElement()));
+            }
+        }
+        final TreePath selectionPath = this.tree.getSelectionPath();
+        final List<String> selectedKeys = selectionPath == null ? null : nodeKeys(selectionPath);
+
+        this.lastLoadedProjects = projects;
+        this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.empty"));
+        this.root.removeAllChildren();
+
+        final String basePath = this.ideProject.getBasePath();
+
+        for (final DdevProject ddevProject : projects) {
+            if (this.showCurrentProjectOnly && basePath != null && !FileUtil.pathsEqual(basePath, ddevProject.getAppRoot())) {
+                continue;
+            }
+
+            final DefaultMutableTreeNode projectNode = new DefaultMutableTreeNode(ddevProject);
+
+            if (ddevProject.getPrimaryUrl() != null && ddevProject.isRunning()) {
+                projectNode.add(new DefaultMutableTreeNode(new UrlItem(ddevProject.getPrimaryUrl())));
+            }
+
+            if (ddevProject.getShortRoot() != null) {
+                projectNode.add(new DefaultMutableTreeNode(new PathItem(ddevProject.getShortRoot(), ddevProject.getAppRoot())));
+            }
+
+            if (ddevProject.isRunning() && ddevProject.getName() != null) {
+                final DefaultMutableTreeNode servicesNode = new DefaultMutableTreeNode(new ServicesGroup(ddevProject.getName()));
+                servicesNode.add(new DefaultMutableTreeNode(new LoadingItem()));
+                projectNode.add(servicesNode);
+            }
+
+            this.root.add(projectNode);
+        }
+
+        this.treeModel.reload();
+        this.restoreViewState(expandedKeys, selectedKeys);
+    }
+
+    private void restoreViewState(@NotNull List<List<String>> expandedKeys, @Nullable List<String> selectedKeys) {
+        for (List<String> keys : expandedKeys) {
+            final TreePath path = this.findPath(keys);
+            if (path.getPathCount() == keys.size() + 1) {
+                this.tree.expandPath(path);
+            }
+        }
+        if (selectedKeys != null && !selectedKeys.isEmpty()) {
+            final TreePath path = this.findPath(selectedKeys);
+            if (path.getPathCount() > 1) {
+                this.tree.setSelectionPath(path);
+            }
+        }
+    }
+
+    private @NotNull TreePath findPath(@NotNull List<String> keys) {
+        DefaultMutableTreeNode node = this.root;
+        TreePath path = new TreePath(this.root);
+        for (String key : keys) {
+            final DefaultMutableTreeNode match = key == null ? null : findChildByKey(node, key);
+            if (match == null) {
+                break;
+            }
+            node = match;
+            path = path.pathByAddingChild(match);
+        }
+        return path;
+    }
+
+    private static @Nullable DefaultMutableTreeNode findChildByKey(@NotNull DefaultMutableTreeNode parent, @NotNull String key) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            final DefaultMutableTreeNode child = (DefaultMutableTreeNode) parent.getChildAt(i);
+            if (key.equals(nodeKey(child.getUserObject()))) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private static @NotNull List<String> nodeKeys(@NotNull TreePath path) {
+        final List<String> keys = new ArrayList<>();
+        for (int i = 1; i < path.getPathCount(); i++) {
+            keys.add(nodeKey(((DefaultMutableTreeNode) path.getPathComponent(i)).getUserObject()));
+        }
+        return keys;
+    }
+
+    private static @Nullable String nodeKey(@Nullable Object userObject) {
+        if (userObject instanceof DdevProject ddevProject) {
+            return "project:" + ddevProject.getAppRoot() + ":" + ddevProject.getName();
+        } else if (userObject instanceof UrlItem) {
+            return "url";
+        } else if (userObject instanceof PathItem) {
+            return "path";
+        } else if (userObject instanceof ServicesGroup) {
+            return "services";
+        } else if (userObject instanceof ServiceItem serviceItem) {
+            return "service:" + serviceItem.name;
+        }
+        return null;
+    }
+
+    void loadServices(@NotNull DefaultMutableTreeNode servicesNode, @NotNull ServicesGroup servicesGroup) {
+        if (servicesGroup.loaded) {
+            return;
+        }
+
+        servicesGroup.loaded = true;
+
+        final State state = DdevStateManager.getInstance(this.ideProject).getState();
+        final String binary = state.getDdevBinary();
+
+        if (binary == null) {
+            return;
+        }
+
+        new Task.Backgroundable(this.ideProject, DdevIntegrationBundle.message("toolWindow.projects.loadingServices", servicesGroup.projectName), true) {
+            private @Nullable Description description;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                try {
+                    this.description = Ddev.getInstance().describeProject(binary, DdevProjectsPanel.this.ideProject, servicesGroup.projectName);
+                } catch (CommandFailedException exception) {
+                    this.description = null;
+                }
+            }
+
+            @Override
+            public void onSuccess() {
+                servicesNode.removeAllChildren();
+
+                if (this.description != null) {
+                    this.description.getServices().entrySet().stream()
+                            .filter(entry -> !"web".equals(entry.getKey()) && !"db".equals(entry.getKey()))
+                            .sorted(Map.Entry.comparingByKey())
+                            .forEach(entry -> servicesNode.add(
+                                    new DefaultMutableTreeNode(new ServiceItem(entry.getKey(), entry.getValue()))));
+                }
+
+                if (this.description == null) {
+                    // Left unloaded so the next expansion retries.
+                    servicesGroup.loaded = false;
+                    servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
+                            DdevIntegrationBundle.message("toolWindow.projects.node.servicesFailed"), true)));
+                } else if (servicesNode.getChildCount() == 0) {
+                    servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
+                            DdevIntegrationBundle.message("toolWindow.projects.node.noServices"), false)));
+                }
+
+                DdevProjectsPanel.this.treeModel.reload(servicesNode);
+                DdevProjectsPanel.this.tree.expandPath(new TreePath(servicesNode.getPath()));
+            }
+        }.queue();
+    }
+
+    void refreshLater() {
+        ApplicationManager.getApplication().invokeLater(this::refresh);
+    }
+
+    @NotNull Tree getTree() {
+        return this.tree;
+    }
+
+    @NotNull DefaultMutableTreeNode getRootNode() {
+        return this.root;
+    }
+
+    @Nullable DefaultMutableTreeNode getSelectedNode() {
+        final TreePath selectionPath = this.tree.getSelectionPath();
+        return selectionPath == null ? null : (DefaultMutableTreeNode) selectionPath.getLastPathComponent();
+    }
+
+    @Nullable DdevProject getSelectedProject() {
+        final DefaultMutableTreeNode node = this.getSelectedNode();
+        return node != null && node.getUserObject() instanceof DdevProject ddevProject ? ddevProject : null;
+    }
+
+    @Nullable String selectedUrl() {
+        final DefaultMutableTreeNode node = this.getSelectedNode();
+        if (node == null) {
+            return null;
+        }
+        return urlForUserObject(node.getUserObject());
+    }
+
+    private void openSelectedUrl() {
+        final String url = this.selectedUrl();
+        if (url != null) {
+            BrowserUtil.browse(url);
+        }
+    }
+
+    private static @Nullable String urlForUserObject(@Nullable Object userObject) {
+        if (userObject instanceof UrlItem urlItem) {
+            return urlItem.url;
+        }
+        if (userObject instanceof ServiceItem serviceItem) {
+            return serviceItem.getUrl();
+        }
+        if (userObject instanceof DdevProject ddevProject && ddevProject.isRunning()) {
+            return ddevProject.getPrimaryUrl();
+        }
+        return null;
+    }
+
+    @NotNull Project project() {
+        return this.ideProject;
+    }
+
+    boolean isShowingCurrentProjectOnly() {
+        return this.showCurrentProjectOnly;
+    }
+
+    void setShowingCurrentProjectOnly(boolean state) {
+        this.showCurrentProjectOnly = state;
+        DdevSettingsState.getInstance(this.ideProject).showCurrentProjectOnly = state;
+        this.rebuildTree(this.lastLoadedProjects);
+    }
+
+    @NotNull List<String> collectOtherRunning(@NotNull DdevProject selected) {
+        final List<String> result = new ArrayList<>();
+
+        for (int i = 0; i < this.root.getChildCount(); i++) {
+            final Object userObject = ((DefaultMutableTreeNode) this.root.getChildAt(i)).getUserObject();
+
+            if (userObject instanceof DdevProject other && other.isRunning() && other.getName() != null
+                    && !Objects.equals(other.getName(), selected.getName())) {
+                result.add(other.getName());
+            }
+        }
+
+        return result;
+    }
+
+    private abstract class SelectionAwareAction extends DdevProjectAction {
+        SelectionAwareAction(@NotNull String text, @Nullable Icon icon) {
+            super(DdevProjectsPanel.this, text, icon);
+        }
+    }
+
+    final class OpenBrowserAction extends DumbAwareAction {
+        OpenBrowserAction() {
+            super(DdevIntegrationBundle.message("toolWindow.projects.action.openBrowser"), null, AllIcons.General.Web);
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            final DefaultMutableTreeNode node = DdevProjectsPanel.this.getSelectedNode();
+            final Object selected = node != null ? node.getUserObject() : null;
+            final String url = urlForUserObject(selected);
+            e.getPresentation().setEnabledAndVisible(url != null);
+
+            if (selected instanceof ServiceItem serviceItem) {
+                e.getPresentation().setText(DdevIntegrationBundle.message(
+                        "toolWindow.projects.action.openService", serviceItem.name));
+            } else {
+                e.getPresentation().setText(DdevIntegrationBundle.message("toolWindow.projects.action.openBrowser"));
+            }
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            DdevProjectsPanel.this.openSelectedUrl();
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+    }
+
+    final class OpenInCurrentWindowAction extends SelectionAwareAction {
+        OpenInCurrentWindowAction() {
+            super(DdevIntegrationBundle.message("toolWindow.projects.action.openInCurrentWindow"), AllIcons.Actions.MenuOpen);
+        }
+
+        @Override
+        protected boolean isEnabledFor(@Nullable DdevProject selected) {
+            return selected != null && selected.getAppRoot() != null;
+        }
+
+        @Override
+        protected void perform(@NotNull DdevProject selected) {
+            if (selected.getAppRoot() != null) {
+                DdevProjectOpener.openInCurrentWindow(selected.getAppRoot());
+            }
+        }
+    }
+
+    final class OpenInNewWindowAction extends SelectionAwareAction {
+        OpenInNewWindowAction() {
+            super(DdevIntegrationBundle.message("toolWindow.projects.action.openInNewWindow"), AllIcons.Actions.MenuOpen);
+        }
+
+        @Override
+        protected boolean isEnabledFor(@Nullable DdevProject selected) {
+            return selected != null && selected.getAppRoot() != null;
+        }
+
+        @Override
+        protected void perform(@NotNull DdevProject selected) {
+            if (selected.getAppRoot() != null) {
+                DdevProjectOpener.openInNewWindow(selected.getAppRoot());
+            }
+        }
+    }
+
+    final class RevealDirectoryAction extends SelectionAwareAction {
+        RevealDirectoryAction() {
+            super(DdevIntegrationBundle.message("toolWindow.projects.action.revealDirectory"), AllIcons.Nodes.Folder);
+        }
+
+        @Override
+        protected boolean isEnabledFor(@Nullable DdevProject selected) {
+            return selected != null && selected.getAppRoot() != null;
+        }
+
+        @Override
+        protected void perform(@NotNull DdevProject selected) {
+            if (selected.getAppRoot() != null) {
+                RevealFileAction.openDirectory(new File(selected.getAppRoot()));
+            }
+        }
+    }
+
+    final class OpenConfigFileAction extends SelectionAwareAction {
+        OpenConfigFileAction() {
+            super(DdevIntegrationBundle.message("toolWindow.projects.action.openConfig"), AllIcons.Actions.EditSource);
+        }
+
+        @Override
+        protected boolean isEnabledFor(@Nullable DdevProject selected) {
+            return selected != null && selected.getAppRoot() != null;
+        }
+
+        @Override
+        protected void perform(@NotNull DdevProject selected) {
+            final String appRoot = selected.getAppRoot();
+
+            if (appRoot == null) {
+                return;
+            }
+
+            final Path configPath = Path.of(appRoot, ".ddev", "config.yaml");
+            final VirtualFile configFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(configPath);
+
+            if (configFile != null) {
+                FileEditorManager.getInstance(DdevProjectsPanel.this.ideProject).openFile(configFile, true);
+            }
+        }
+    }
+
+    final class DeleteProjectAction extends SelectionAwareAction {
+        DeleteProjectAction() {
+            super(DdevIntegrationBundle.message("toolWindow.projects.action.delete"), AllIcons.General.Delete);
+        }
+
+        @Override
+        protected void perform(@NotNull DdevProject selected) {
+            final boolean confirmed = MessageDialogBuilder.yesNo(
+                    DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
+                    DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", selected.getName())
+            ).ask(DdevProjectsPanel.this.ideProject);
+
+            if (confirmed) {
+                DdevRunner.getInstance().deleteProject(DdevProjectsPanel.this.ideProject,
+                        Objects.requireNonNull(selected.getName()), selected.getAppRoot(), DdevProjectsPanel.this::refreshLater);
+            }
+        }
+    }
+}
