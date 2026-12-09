@@ -180,6 +180,33 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertTrue(notifications[0].getContent().contains("cc83481fd7b74744afdd7f36ba827f7b"));
     }
 
+    @Test
+    void notifySnapshotListFailed() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifySnapshotListFailed();
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+    }
+
+    @Test
+    void notifySnapshotDeleteFailed() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifySnapshotDeleteFailed("snap1", "not found");
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("snap1"));
+    }
+
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }

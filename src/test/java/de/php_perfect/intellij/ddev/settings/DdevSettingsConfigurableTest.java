@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.settings;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -10,6 +11,7 @@ import com.intellij.ui.components.JBCheckBox;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
+import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.StateWatcher;
 import org.junit.jupiter.api.AfterEach;
@@ -86,7 +88,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     }
 
     @Test
-    void changingAnyFieldMarksSettingsModified() {
+    void changingAnyFieldMarksSettingsModified() throws Exception {
         this.configurable.reset();
 
         this.binaryField().setText("/opt/ddev");
@@ -94,7 +96,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.configurable.reset();
         Assertions.assertFalse(this.configurable.isModified());
 
-        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter"}) {
+        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter", "Create a database snapshot", "Skip the automatic database snapshot", "Delete the project's .ddev"}) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
             Assertions.assertTrue(this.configurable.isModified(), label);
@@ -102,6 +104,14 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
             this.configurable.reset();
             Assertions.assertFalse(this.configurable.isModified(), label);
         }
+
+        final ComboBox<?> dbManager = UIUtil.findComponentOfType(this.panel, ComboBox.class);
+        Assertions.assertNotNull(dbManager);
+        dbManager.setSelectedItem(DatabaseManager.DBEAVER.label());
+        Assertions.assertTrue(this.configurable.isModified());
+        this.configurable.apply();
+        Assertions.assertEquals(DatabaseManager.DBEAVER.label(), this.settings.databaseManager);
+        Assertions.assertFalse(this.configurable.isModified());
     }
 
     @Test

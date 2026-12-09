@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.settings;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.JBCheckBox;
@@ -11,6 +12,7 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
 import org.jetbrains.annotations.NotNull;
@@ -18,6 +20,7 @@ import org.jetbrains.annotations.NotNull;
 import javax.swing.*;
 import javax.swing.BoxLayout;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 public final class DdevSettingsComponent {
@@ -27,7 +30,11 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
+    private final @NotNull JBCheckBox createSnapshotOnStop = new JBCheckBox(DdevIntegrationBundle.message("settings.createSnapshotOnStop"));
+    private final @NotNull JBCheckBox omitSnapshotOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.omitSnapshotOnDelete"));
+    private final @NotNull JBCheckBox deleteDdevFolderOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.deleteDdevFolderOnDelete"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
+    private final @NotNull ComboBox<String> databaseManager = new ComboBox<>(databaseManagerOptions());
 
     public DdevSettingsComponent(Project project) {
         // Create panels with checkboxes and comments manually instead of using deprecated UI.PanelFactory
@@ -84,13 +91,40 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
+        final JPanel snapshotPanel = titledPanel(DdevIntegrationBundle.message("settings.snapshots"));
+        snapshotPanel.add(this.createSnapshotOnStop);
+        snapshotPanel.add(Box.createVerticalStrut(5));
+        snapshotPanel.add(this.omitSnapshotOnDelete);
+        snapshotPanel.add(Box.createVerticalStrut(5));
+        snapshotPanel.add(this.deleteDdevFolderOnDelete);
+
+        final JPanel databasePanel = titledPanel(DdevIntegrationBundle.message("settings.database"));
+        databasePanel.add(new JBLabel(DdevIntegrationBundle.message("settings.database.manager")));
+        databasePanel.add(this.databaseManager);
+
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
+                .addComponent(snapshotPanel, 1)
+                .addComponent(databasePanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
+    }
+
+    private static @NotNull String[] databaseManagerOptions() {
+        final List<String> options = new ArrayList<>();
+        options.add(DdevIntegrationBundle.message("settings.database.manager.ask"));
+        DatabaseManager.available().forEach(manager -> options.add(manager.label()));
+        return options.toArray(new String[0]);
+    }
+
+    private static @NotNull JPanel titledPanel(@NotNull String title) {
+        final JPanel panel = new JPanel();
+        panel.setBorder(IdeBorderFactory.createTitledBorder(title, true));
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        return panel;
     }
 
     /**
@@ -184,6 +218,44 @@ public final class DdevSettingsComponent {
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {
         this.watchDdevCheckbox.setSelected(newStatus);
+    }
+
+    public boolean getCreateSnapshotOnStop() {
+        return this.createSnapshotOnStop.isSelected();
+    }
+
+    public void setCreateSnapshotOnStop(boolean newStatus) {
+        this.createSnapshotOnStop.setSelected(newStatus);
+    }
+
+    public boolean getOmitSnapshotOnDelete() {
+        return this.omitSnapshotOnDelete.isSelected();
+    }
+
+    public void setOmitSnapshotOnDelete(boolean newStatus) {
+        this.omitSnapshotOnDelete.setSelected(newStatus);
+    }
+
+    public boolean getDeleteDdevFolderOnDelete() {
+        return this.deleteDdevFolderOnDelete.isSelected();
+    }
+
+    public void setDeleteDdevFolderOnDelete(boolean newStatus) {
+        this.deleteDdevFolderOnDelete.setSelected(newStatus);
+    }
+
+    /**
+     * Returns the configured manager's label, or an empty string when the user is asked each time.
+     */
+    public @NotNull String getDatabaseManager() {
+        final DatabaseManager manager = DatabaseManager.fromValue((String) this.databaseManager.getSelectedItem());
+        return manager == null ? "" : manager.label();
+    }
+
+    public void setDatabaseManager(@NotNull String manager) {
+        final DatabaseManager selected = DatabaseManager.fromValue(manager);
+        this.databaseManager.setSelectedItem(selected == null
+                ? DdevIntegrationBundle.message("settings.database.manager.ask") : selected.label());
     }
 
     public @NotNull String getDdevBinary() {
