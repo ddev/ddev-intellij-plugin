@@ -107,7 +107,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         assertThat(launched).hasSize(1);
         assertThat(launched.getFirst().getExePath()).isEqualTo("/usr/local/bin/ddev");
         assertThat(launched.getFirst().getParametersList().getList()).containsExactly("stop", "my-site");
-        assertThat(launched.getFirst().getWorkDirectory().getPath()).isEqualTo(basePath);
+        assertThat(launched.getFirst().getWorkDirectory().toPath()).isEqualTo(Path.of(basePath));
     }
 
     @Test
