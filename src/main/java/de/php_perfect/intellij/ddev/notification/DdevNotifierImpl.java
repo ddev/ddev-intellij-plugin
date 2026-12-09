@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.notification;
 
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
@@ -9,6 +10,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
+import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNotifierImpl implements DdevNotifier {
@@ -147,6 +149,33 @@ public final class DdevNotifierImpl implements DdevNotifier {
                 )
                 .addAction(new ReloadPluginAction())
                 .addAction(new ChangeSettingsAction())
+                .notify(this.project), ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyAddOnListFailed() {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(NON_STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.AddOnListFailed.title"),
+                        DdevIntegrationBundle.message("notification.AddOnListFailed.text"),
+                        NotificationType.WARNING
+                )
+                .notify(this.project), ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyDdevUpgraded(@NotNull String previousVersion, @NotNull String currentVersion) {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.DdevUpgraded.title", currentVersion),
+                        DdevIntegrationBundle.message("notification.DdevUpgraded.text", previousVersion),
+                        NotificationType.INFORMATION
+                )
+                .addAction(NotificationAction.createSimpleExpiring(
+                        DdevIntegrationBundle.message("notification.DdevUpgraded.freeUp"),
+                        () -> DdevRunner.getInstance().freeUpDiskSpace(this.project)))
                 .notify(this.project), ModalityState.nonModal());
     }
 }

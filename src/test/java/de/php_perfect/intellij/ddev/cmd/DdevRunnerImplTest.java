@@ -5,8 +5,11 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -30,6 +34,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
 
     private Runner runner;
+    private Ddev ddev;
     private DdevStateManager stateManager;
     private DdevConfigLoader configLoader;
 
@@ -39,6 +44,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         super.setUp();
 
         this.runner = Mockito.mock(Runner.class);
+        this.ddev = Mockito.mock(Ddev.class);
         this.stateManager = Mockito.mock(DdevStateManager.class);
         this.configLoader = Mockito.mock(DdevConfigLoader.class);
 
@@ -47,6 +53,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.when(this.stateManager.getState()).thenReturn(state);
 
         final Project project = getProject();
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, this.ddev, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, Runner.class, this.runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevStateManager.class, this.stateManager, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevConfigLoader.class, this.configLoader, getTestRootDisposable());
@@ -55,7 +62,11 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        super.tearDown();
+        try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+        } finally {
+            super.tearDown();
+        }
     }
 
     @Test
@@ -141,6 +152,139 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void lookupReturnsRegisteredService() {
         Assertions.assertInstanceOf(DdevRunnerImpl.class, DdevRunner.getInstance());
+    }
+
+    @Test
+    void quickActionsAndAddOnCommandsBuildExpectedCommandLines() {
+        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
+
+        ddevRunner.enableXdebug(getProject());
+        final ArgumentCaptor<GeneralCommandLine> enableCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(enableCaptor.capture(), Mockito.eq("DDEV Enable Xdebug"), Mockito.isNull());
+        Assertions.assertEquals("ddev xdebug on", enableCaptor.getValue().getCommandLineString());
+
+        ddevRunner.disableXdebug(getProject());
+        final ArgumentCaptor<GeneralCommandLine> disableCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(disableCaptor.capture(), Mockito.eq("DDEV Disable Xdebug"), Mockito.isNull());
+        Assertions.assertEquals("ddev xdebug off", disableCaptor.getValue().getCommandLineString());
+
+        ddevRunner.mutagenReset(getProject());
+        final ArgumentCaptor<GeneralCommandLine> mutagenCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> mutagenCallback = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(this.runner).run(mutagenCaptor.capture(), Mockito.eq("DDEV Mutagen Reset"), mutagenCallback.capture());
+        Assertions.assertEquals("ddev mutagen reset", mutagenCaptor.getValue().getCommandLineString());
+        mutagenCallback.getValue().run();
+
+        ddevRunner.deleteImages(getProject());
+        final ArgumentCaptor<GeneralCommandLine> deleteImagesCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(deleteImagesCaptor.capture(), Mockito.eq("DDEV Delete Images"));
+        Assertions.assertEquals("ddev delete images --all --yes", deleteImagesCaptor.getValue().getCommandLineString());
+
+        ddevRunner.installAddOn(getProject(), "ddev/ddev-redis");
+        final ArgumentCaptor<GeneralCommandLine> installCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(installCaptor.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-redis"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev add-on get ddev/ddev-redis", installCaptor.getValue().getCommandLineString());
+
+        ddevRunner.removeAddOn(getProject(), "redis");
+        final ArgumentCaptor<GeneralCommandLine> removeCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(removeCaptor.capture(), Mockito.eq("DDEV Remove Add-On redis"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev add-on remove redis", removeCaptor.getValue().getCommandLineString());
+    }
+
+    @Test
+    void updateConfigUpdatesConfigurationAndRestarts() throws Exception {
+        final CountDownLatch configUpdated = new CountDownLatch(1);
+        final CountDownLatch descUpdated = new CountDownLatch(1);
+        Mockito.doAnswer(inv -> {
+            configUpdated.countDown();
+            return null;
+        }).when(this.stateManager).updateConfiguration();
+        Mockito.doAnswer(inv -> {
+            descUpdated.countDown();
+            return null;
+        }).when(this.stateManager).updateDescription();
+
+        final ArgumentCaptor<GeneralCommandLine> configCmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> afterConfig = ArgumentCaptor.forClass(Runnable.class);
+        new DdevRunnerImpl().updateConfig(getProject(), "--php-version=8.3");
+
+        Mockito.verify(this.runner).runOnSuccess(configCmd.capture(), Mockito.eq("DDEV Config"), afterConfig.capture());
+        Assertions.assertEquals("ddev config --php-version=8.3", configCmd.getValue().getCommandLineString());
+
+        final ArgumentCaptor<GeneralCommandLine> restartCmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> afterRestart = ArgumentCaptor.forClass(Runnable.class);
+        afterConfig.getValue().run();
+        Mockito.verify(this.runner).runOnSuccess(restartCmd.capture(), Mockito.eq("DDEV Restart"), afterRestart.capture());
+        Assertions.assertEquals("ddev restart", restartCmd.getValue().getCommandLineString());
+
+        afterRestart.getValue().run();
+        Assertions.assertTrue(configUpdated.await(10, TimeUnit.SECONDS));
+        Assertions.assertTrue(descUpdated.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void freeUpDiskSpacePowersOffDeletesImagesAndRestartsRunningProjects() throws Exception {
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(
+                new DdevProject("site-a", "/tmp/a", "~/a", Description.Status.RUNNING, "running", "php", "https://a.ddev.site", ""),
+                new DdevProject("site-b", "/tmp/b", "~/b", Description.Status.STOPPED, "stopped", "php", "https://b.ddev.site", "")
+        ));
+        final CountDownLatch started = new CountDownLatch(1);
+        final List<String> commands = new java.util.ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+            inv.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(inv -> {
+            final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+            commands.add(cmd);
+            if (cmd.startsWith("ddev start")) {
+                started.countDown();
+            }
+            inv.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(this.runner).run(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+        new DdevRunnerImpl().freeUpDiskSpace(getProject());
+
+        Assertions.assertTrue(started.await(10, TimeUnit.SECONDS));
+        Assertions.assertEquals(List.of("ddev poweroff", "ddev delete images --yes", "ddev start site-a"), commands);
+    }
+
+    @Test
+    void renameProjectSnapshotsStopsConfiguresStartsAndRestoresDatabase() throws Exception {
+        final Path tempRoot = Files.createTempDirectory("ddev-rename-test");
+        Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
+        try {
+            final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", "db", 3306);
+            Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                    .thenReturn(Description.builder().name("old-site").databaseInfo(dbInfo).build());
+            final List<String> commands = new java.util.ArrayList<>();
+            final CountDownLatch done = new CountDownLatch(1);
+            Mockito.doAnswer(inv -> {
+                commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+                inv.getArgument(2, Runnable.class).run();
+                return null;
+            }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+            new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", done::countDown);
+            final long deadline = System.currentTimeMillis() + 5000;
+            while (done.getCount() > 0 && System.currentTimeMillis() < deadline) {
+                ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+                Thread.sleep(20);
+            }
+
+            Assertions.assertEquals(0, done.getCount());
+            Assertions.assertEquals(5, commands.size());
+            Assertions.assertTrue(commands.get(0).startsWith("ddev snapshot --name rename__"));
+            Assertions.assertEquals("ddev stop --unlist old-site", commands.get(1));
+            Assertions.assertEquals("ddev config --project-name=new-site", commands.get(2));
+            Assertions.assertEquals("ddev start", commands.get(3));
+            Assertions.assertTrue(commands.get(4).startsWith("ddev snapshot restore rename__"));
+        } finally {
+            DdevProjectFiles.deleteDdevConfig(tempRoot);
+            Files.deleteIfExists(tempRoot);
+        }
     }
 
     private Runnable runConfig(String expectedCommandLine) {

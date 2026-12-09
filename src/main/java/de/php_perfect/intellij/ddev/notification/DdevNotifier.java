@@ -24,6 +24,10 @@ public interface DdevNotifier {
 
     void notifyDdevCommandFailed(@NotNull String command, @NotNull String reason);
 
+    void notifyAddOnListFailed();
+
+    void notifyDdevUpgraded(@NotNull String previousVersion, @NotNull String currentVersion);
+
     static DdevNotifier getInstance(@NotNull Project project) {
         return project.getService(DdevNotifier.class);
     }
