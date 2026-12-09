@@ -24,6 +24,7 @@ import de.php_perfect.intellij.ddev.php.remote.DdevPhpSdkHelpersManager;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -89,7 +90,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     }
 
     private void updateRemoteMapping(@NotNull PhpInterpreter interpreter) {
-        final var pathMapping = new PathMappingSettings.PathMapping(project.getBasePath(), DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
+        final var pathMapping = new PathMappingSettings.PathMapping(DdevProjectRoot.of(this.project), DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
         final var mappings = new RemoteMappingsManager.Mappings();
         mappings.setServerId("php", interpreter.getId());
         mappings.setSettings(List.of(pathMapping));

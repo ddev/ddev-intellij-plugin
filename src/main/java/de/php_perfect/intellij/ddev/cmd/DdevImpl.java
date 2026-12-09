@@ -6,6 +6,7 @@ import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.project.Project;
 import de.php_perfect.intellij.ddev.cmd.parser.JsonParser;
 import de.php_perfect.intellij.ddev.cmd.parser.JsonParserException;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.apache.commons.compress.utils.Lists;
 import org.jetbrains.annotations.NotNull;
@@ -117,7 +118,7 @@ public final class DdevImpl implements Ddev {
         }
 
         return new GeneralCommandLine(arguments)
-                .withWorkDirectory(project.getBasePath())
+                .withWorkDirectory(DdevProjectRoot.of(project))
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
     }
 }

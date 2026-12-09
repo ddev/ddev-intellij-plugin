@@ -18,6 +18,7 @@ import de.php_perfect.intellij.ddev.remote.DdevContainerExecutor;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -150,7 +151,7 @@ public final class NodeInterpreterProviderImpl implements NodeInterpreterProvide
 
     private @NotNull PathMappingSettings loadPathMappings(@NotNull NodeJSRemoteSdkAdditionalData sdkData) {
         final PathMappingSettings mappings = new PathMappingSettings();
-        final String basePath = this.project.getBasePath();
+        final String basePath = DdevProjectRoot.of(this.project);
         if (basePath != null && !basePath.isBlank()) {
             mappings.addMapping(basePath, DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
         }

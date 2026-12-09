@@ -7,6 +7,7 @@ import com.intellij.remote.ext.PathMappingProviderEx;
 import com.intellij.remote.ext.PathMappingType;
 import com.intellij.util.PathMappingSettings;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,7 +37,7 @@ public final class DdevPathMappingsProvider extends PathMappingProviderEx {
     @Override
     public @NotNull PathMappingSettings getPathMappingSettings(@NotNull Project project, @NotNull RemoteSdkAdditionalData data) {
         final PathMappingSettings settings = new PathMappingSettings();
-        final String basePath = project.getBasePath();
+        final String basePath = DdevProjectRoot.of(project);
         if (basePath != null && !basePath.isEmpty()) {
             settings.addMapping(basePath, CONTAINER_PROJECT_ROOT);
         }
