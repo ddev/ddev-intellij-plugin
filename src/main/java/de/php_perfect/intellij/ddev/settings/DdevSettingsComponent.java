@@ -27,6 +27,7 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
+    private final @NotNull JBCheckBox automaticallyInstallCms = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticallyInstallCms"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
@@ -84,11 +85,17 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
+        final JPanel projectsPanel = new JPanel();
+        projectsPanel.setBorder(IdeBorderFactory.createTitledBorder(DdevIntegrationBundle.message("settings.projects"), true));
+        projectsPanel.setLayout(new BoxLayout(projectsPanel, BoxLayout.Y_AXIS));
+        projectsPanel.add(this.automaticallyInstallCms);
+
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
+                .addComponent(projectsPanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
     }
@@ -184,6 +191,14 @@ public final class DdevSettingsComponent {
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {
         this.watchDdevCheckbox.setSelected(newStatus);
+    }
+
+    public boolean getAutomaticallyInstallCms() {
+        return this.automaticallyInstallCms.isSelected();
+    }
+
+    public void setAutomaticallyInstallCms(boolean automaticallyInstallCms) {
+        this.automaticallyInstallCms.setSelected(automaticallyInstallCms);
     }
 
     public @NotNull String getDdevBinary() {

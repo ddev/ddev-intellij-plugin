@@ -13,6 +13,7 @@ import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -73,6 +74,16 @@ public final class DdevRunnerImpl implements DdevRunner {
         });
     }
 
+    @Override
+    public void createProject(@NotNull Project project, @NotNull String workingDirectory, @Nullable Runnable afterCompletion,
+                              @NotNull String... configArguments) {
+        final String title = DdevIntegrationBundle.message("ddev.run.config");
+        final Runner runner = Runner.getInstance(project);
+        final GeneralCommandLine commandLine = this.createCommandLine("config", project, workingDirectory)
+                .withParameters(configArguments);
+        runner.runOnSuccess(commandLine, title, afterCompletion);
+    }
+
     private void openConfig(@NotNull Project project) {
         VirtualFile ddevConfig = DdevConfigLoader.getInstance(project).load();
 
@@ -101,12 +112,17 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     private @NotNull GeneralCommandLine createCommandLine(@NotNull String ddevAction, @NotNull Project project) {
+        return this.createCommandLine(ddevAction, project, null);
+    }
+
+    private @NotNull GeneralCommandLine createCommandLine(@NotNull String ddevAction, @NotNull Project project,
+                                                          @Nullable String workingDirectory) {
         State state = DdevStateManager.getInstance(project).getState();
 
         return new PtyCommandLine(List.of(Objects.requireNonNull(state.getDdevBinary()), ddevAction))
                 .withInitialRows(30)
                 .withInitialColumns(120)
-                .withWorkDirectory(project.getBasePath())
+                .withWorkDirectory(workingDirectory != null ? workingDirectory : project.getBasePath())
                 .withCharset(StandardCharsets.UTF_8)
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
     }

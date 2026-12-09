@@ -94,7 +94,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.configurable.reset();
         Assertions.assertFalse(this.configurable.isModified());
 
-        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter"}) {
+        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter", "Automatically install supported CMS"}) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
             Assertions.assertTrue(this.configurable.isModified(), label);

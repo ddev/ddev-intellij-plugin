@@ -143,6 +143,19 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertInstanceOf(DdevRunnerImpl.class, DdevRunner.getInstance());
     }
 
+    @Test
+    void createProjectRunsConfigInTargetDirectory() {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final Runnable afterCompletion = () -> {
+        };
+
+        new DdevRunnerImpl().createProject(getProject(), "/tmp/new-site", afterCompletion, "--project-name=demo", "--project-type=php");
+
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Config"), Mockito.eq(afterCompletion));
+        Assertions.assertEquals("ddev config --project-name=demo --project-type=php", commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals(Path.of("/tmp/new-site"), commandLine.getValue().getWorkDirectory().toPath());
+    }
+
     private Runnable runConfig(String expectedCommandLine) {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterCompletion = ArgumentCaptor.forClass(Runnable.class);

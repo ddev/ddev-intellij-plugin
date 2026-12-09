@@ -1,0 +1,203 @@
+package de.php_perfect.intellij.ddev.cms;
+
+import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.actions.DdevStateStub;
+import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
+import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.Runner;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+final class CmsProjectInstallerTest extends BasePlatformTestCase {
+    @TempDir
+    Path projectRoot;
+
+    @Override
+    @BeforeEach
+    protected void setUp() throws Exception {
+        super.setUp();
+    }
+
+    @Override
+    @AfterEach
+    protected void tearDown() throws Exception {
+        try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    @Test
+    void movesGeneratedProjectContentsWithoutReplacingDdevConfiguration() throws Exception {
+        Files.createDirectories(this.projectRoot.resolve(".ddev"));
+        Files.createDirectories(this.projectRoot.resolve("generated/src"));
+        Files.writeString(this.projectRoot.resolve("generated/package.json"), "{}");
+        Files.writeString(this.projectRoot.resolve("generated/src/index.js"), "export {};");
+
+        CmsProjectInstaller.moveProjectContents(this.projectRoot, "generated");
+
+        assertThat(this.projectRoot.resolve("package.json")).hasContent("{}");
+        assertThat(this.projectRoot.resolve("src/index.js")).hasContent("export {};");
+        assertThat(this.projectRoot.resolve(".ddev")).isDirectory();
+        assertThat(this.projectRoot.resolve("generated")).doesNotExist();
+    }
+
+    @Test
+    void rejectsGeneratedProjectConflicts() throws Exception {
+        Files.createDirectories(this.projectRoot.resolve("generated"));
+        Files.writeString(this.projectRoot.resolve("generated/package.json"), "new");
+        Files.writeString(this.projectRoot.resolve("package.json"), "existing");
+
+        assertThatThrownBy(() -> CmsProjectInstaller.moveProjectContents(this.projectRoot, "generated"))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("conflicts");
+        assertThat(this.projectRoot.resolve("package.json")).hasContent("existing");
+    }
+
+    @Test
+    void rejectsFileWritesOutsideProject() {
+        assertThatThrownBy(() -> CmsProjectInstaller.writeProjectFile(this.projectRoot,
+                new CmsInstallationRecipe.WriteFile("../outside", "no")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void generatesIndependentHighEntropyLoginTokens() {
+        final CmsProjectInstaller.Credentials first = CmsProjectInstaller.Credentials.create(
+                "admin", "password", "admin@example.com");
+        final CmsProjectInstaller.Credentials second = CmsProjectInstaller.Credentials.create(
+                "admin", "password", "admin@example.com");
+
+        assertThat(first.loginToken()).hasSize(64).matches("[0-9a-f]{64}");
+        assertThat(second.loginToken()).hasSize(64).isNotEqualTo(first.loginToken());
+    }
+
+    @Test
+    void quotesSecretsForProtectedContainerStandardInput() {
+        assertThat(CmsProjectInstaller.shellQuote("p$ ss'word"))
+                .isEqualTo("'p$ ss'\\''word'");
+    }
+
+    @Test
+    void installExecutesStepsSensitiveStdinFileActionsAndCompletion() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Runner runner = Mockito.mock(Runner.class);
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+
+        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
+                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").build());
+
+        final List<String> executedCommands = new ArrayList<>();
+        final List<String> sensitiveInputs = new ArrayList<>();
+        Mockito.doAnswer(invocation -> {
+            final GeneralCommandLine cmd = invocation.getArgument(0);
+            final byte[] stdin = invocation.getArgument(2);
+            final Runnable onSuccess = invocation.getArgument(3);
+            executedCommands.add(cmd.getCommandLineString());
+            if (stdin != null) {
+                sensitiveInputs.add(new String(stdin, StandardCharsets.UTF_8));
+            }
+            onSuccess.run();
+            return null;
+        }).when(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        final CmsInstallationRecipe recipe = new CmsInstallationRecipe(
+                "custom", "Custom CMS", "php", List.of("--project-type=php"),
+                List.of(
+                        new CmsInstallationRecipe.Step("Start DDEV", List.of("start"), List.of(), null, false),
+                        new CmsInstallationRecipe.Step("Configure", List.of("exec", "setup", "--pass=${PASSWORD}"),
+                                List.of(new CmsInstallationRecipe.WriteFile("site.txt", "url=${PRIMARY_URL}")), null, true),
+                        new CmsInstallationRecipe.Step("Write Only", List.of(),
+                                List.of(new CmsInstallationRecipe.WriteFile("done.txt", "ok")), null, false)
+                ),
+                true, false, CmsInstallationRecipe.Launch.DEFAULT
+        );
+        final CmsProjectInstaller.Credentials credentials = CmsProjectInstaller.Credentials.create(
+                "admin", "s3cr3t'pw", "admin@example.com");
+
+        final CountDownLatch completed = new CountDownLatch(1);
+        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe, credentials,
+                completed::countDown);
+
+        final long deadline = System.currentTimeMillis() + 5000;
+        while (completed.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            Thread.sleep(20);
+        }
+
+        assertThat(completed.await(1, TimeUnit.SECONDS)).isTrue();
+        assertThat(executedCommands).containsExactly("ddev start", "ddev exec bash -s");
+        assertThat(sensitiveInputs).singleElement().asString().contains("--pass=s3cr3t'\\''pw");
+        assertThat(this.projectRoot.resolve("site.txt")).hasContent("url=https://my-cms.ddev.site");
+        assertThat(this.projectRoot.resolve("done.txt")).hasContent("ok");
+    }
+
+    @Test
+    void installRetriesFailedStepWhenConfirmedAndHandlesPrimaryUrlError() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Runner runner = Mockito.mock(Runner.class);
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+
+        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
+                .thenThrow(new CommandFailedException("no url"));
+
+        final AtomicInteger attempts = new AtomicInteger();
+        Mockito.doAnswer(invocation -> {
+            final Runnable onSuccess = invocation.getArgument(3);
+            final Runnable onFailure = invocation.getArgument(4);
+            if (attempts.getAndIncrement() == 0) {
+                onFailure.run();
+            } else {
+                onSuccess.run();
+            }
+            return null;
+        }).when(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        TestDialogManager.setTestDialog(message -> 0); // 0 = Retry Step / OK
+
+        final CmsInstallationRecipe recipe = new CmsInstallationRecipe(
+                "custom", "Custom CMS", "php", List.of(),
+                List.of(new CmsInstallationRecipe.Step("Start DDEV", List.of("start"), List.of(), "Check Docker", false)),
+                false, false, CmsInstallationRecipe.Launch.DEFAULT
+        );
+
+        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
+                CmsProjectInstaller.Credentials.NONE, null);
+
+        final long deadline = System.currentTimeMillis() + 5000;
+        while (attempts.get() < 2 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            Thread.sleep(20);
+        }
+
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        assertThat(attempts.get()).isEqualTo(2);
+    }
+}
