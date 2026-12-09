@@ -51,6 +51,27 @@ final class DdevTerminalRunnerTest extends BasePlatformTestCase {
     }
 
     @Test
+    void customArgumentsTitleAndWorkingDirectory() throws ExecutionException {
+        stubDdevBinary("/usr/local/bin/ddev");
+        final DdevTerminalRunner runner = new DdevTerminalRunner(
+                getProject(), List.of("ssh", "-s", "solr"), "DDEV solr", "/custom/project");
+
+        Assertions.assertEquals(List.of("/usr/local/bin/ddev", "ssh", "-s", "solr"), runner.createSessionCommand());
+        Assertions.assertEquals("DDEV solr", runner.getDefaultTabTitle());
+        Assertions.assertEquals("/custom/project", runner.getWorkingDirectory());
+    }
+
+    @Test
+    void forCommandRunsPlainCommandWithoutRequiringDdev() throws ExecutionException {
+        final DdevTerminalRunner runner = DdevTerminalRunner.forCommand(
+                getProject(), List.of("brew", "upgrade", "ddev/ddev/ddev"), "Update DDEV", "/tmp");
+
+        Assertions.assertEquals(List.of("brew", "upgrade", "ddev/ddev/ddev"), runner.createSessionCommand());
+        Assertions.assertEquals("Update DDEV", runner.getDefaultTabTitle());
+        Assertions.assertEquals("/tmp", runner.getWorkingDirectory());
+    }
+
+    @Test
     void terminalIsNotPersistent() {
         Project project = getProject();
         DdevTerminalRunner ddevTerminalRunner = new DdevTerminalRunner(project);

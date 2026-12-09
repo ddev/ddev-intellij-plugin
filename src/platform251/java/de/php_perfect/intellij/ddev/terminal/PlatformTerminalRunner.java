@@ -14,6 +14,7 @@ import com.pty4j.WinSize;
 import com.pty4j.unix.UnixPtyProcess;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.plugins.terminal.AbstractTerminalRunner;
 import org.jetbrains.plugins.terminal.ShellStartupOptions;
 
@@ -36,6 +37,10 @@ abstract class PlatformTerminalRunner extends AbstractTerminalRunner<Process> {
 
     protected abstract @NotNull List<String> createSessionCommand() throws ExecutionException;
 
+    protected @Nullable String getWorkingDirectory() {
+        return this.myProject.getBasePath();
+    }
+
     @Override
     public @NotNull Process createProcess(@NotNull ShellStartupOptions startupOptions) throws ExecutionException {
         return this.createSessionProcess();
@@ -50,7 +55,7 @@ abstract class PlatformTerminalRunner extends AbstractTerminalRunner<Process> {
         final PtyCommandLine commandLine = new PtyCommandLine(this.createSessionCommand())
                 .withConsoleMode(false);
 
-        commandLine.setWorkDirectory(this.myProject.getBasePath());
+        commandLine.setWorkDirectory(this.getWorkingDirectory());
 
         // Wrap WSL patching in progress indicator context to avoid "no ProgressIndicator" errors
         final AtomicReference<PtyCommandLine> patchedCommandLineRef = new AtomicReference<>();
