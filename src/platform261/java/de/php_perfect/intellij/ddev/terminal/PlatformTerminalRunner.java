@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.terminal;
 
 import com.intellij.openapi.project.Project;
 import com.jediterm.terminal.TtyConnector;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.plugins.terminal.AbstractTerminalRunner;
 import org.jetbrains.plugins.terminal.LocalTerminalDirectRunner;
@@ -22,7 +23,7 @@ abstract class PlatformTerminalRunner extends AbstractTerminalRunner<Process> {
     public @NotNull TtyConnector createTtyConnector(@NotNull ShellStartupOptions startupOptions) throws ExecutionException {
         final ShellStartupOptions sessionOptions = startupOptions.builder()
                 .shellCommand(this.createSessionCommand())
-                .workingDirectory(this.myProject.getBasePath())
+                .workingDirectory(DdevProjectRoot.of(this.myProject))
                 .build();
         final LocalTerminalDirectRunner localRunner = LocalTerminalDirectRunner.createTerminalRunner(this.myProject);
 

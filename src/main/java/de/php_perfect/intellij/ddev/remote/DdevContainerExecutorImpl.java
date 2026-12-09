@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.jetbrains.annotations.NotNull;
@@ -100,7 +101,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         }
 
         final String normalizedLocal = normalizePath(localPath);
-        final String basePath = this.project.getBasePath();
+        final String basePath = DdevProjectRoot.of(this.project);
         if (basePath != null && !basePath.isBlank()) {
             final String normalizedBase = normalizePath(basePath);
             if (normalizedLocal.equals(normalizedBase)) {
@@ -122,7 +123,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             return null;
         }
 
-        final String basePath = this.project.getBasePath();
+        final String basePath = DdevProjectRoot.of(this.project);
         if (basePath == null || basePath.isBlank()) {
             return null;
         }
@@ -149,7 +150,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull List<String> arguments
     ) throws ExecutionException {
         final String ddevBinary = this.requireRunningDdevBinary();
-        return buildExecCommandLine(ddevBinary, this.project.getBasePath(), service, remoteWorkDir, environment, executable, arguments);
+        return buildExecCommandLine(ddevBinary, DdevProjectRoot.of(this.project), service, remoteWorkDir, environment, executable, arguments);
     }
 
     private @NotNull GeneralCommandLine createInternalExecCommandLine(
@@ -160,7 +161,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
         final String ddevBinary = this.requireRunningDdevBinary();
         return buildExecCommandLine(
                 ddevBinary,
-                this.project.getBasePath(),
+                DdevProjectRoot.of(this.project),
                 service,
                 null,
                 buildPosixCommand(Map.of(), executable, arguments),
