@@ -7,6 +7,7 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -21,6 +22,7 @@ import java.awt.*;
 import java.util.List;
 
 public final class DdevSettingsComponent {
+    private static final String INFO_FOREGROUND_KEY = "Component.infoForeground";
     private final @NotNull JPanel jPanel;
     private final @NotNull JBCheckBox checkForUpdatesCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.checkForUpdates"));
     private final @NotNull JBCheckBox watchDdevCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.watchDdev"));
@@ -28,6 +30,7 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
+    private final @NotNull JBTextField defaultShareProvider = new JBTextField();
 
     public DdevSettingsComponent(Project project) {
         // Create panels with checkboxes and comments manually instead of using deprecated UI.PanelFactory
@@ -35,7 +38,7 @@ public final class DdevSettingsComponent {
         checkForUpdatesPanel.add(this.checkForUpdatesCheckbox, BorderLayout.NORTH);
         JLabel checkForUpdatesComment = new JLabel(DdevIntegrationBundle.message("settings.checkForUpdates.description"));
         checkForUpdatesComment.setFont(JBUI.Fonts.smallFont());
-        checkForUpdatesComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        checkForUpdatesComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         checkForUpdatesComment.setBorder(JBUI.Borders.emptyLeft(24));
         checkForUpdatesPanel.add(checkForUpdatesComment, BorderLayout.CENTER);
 
@@ -43,7 +46,7 @@ public final class DdevSettingsComponent {
         watchDdevPanel.add(this.watchDdevCheckbox, BorderLayout.NORTH);
         JLabel watchDdevComment = new JLabel(DdevIntegrationBundle.message("settings.watchDdev.description"));
         watchDdevComment.setFont(JBUI.Fonts.smallFont());
-        watchDdevComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        watchDdevComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         watchDdevComment.setBorder(JBUI.Borders.emptyLeft(24));
         watchDdevPanel.add(watchDdevComment, BorderLayout.CENTER);
 
@@ -84,11 +87,27 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
+        this.defaultShareProvider.getEmptyText().setText(DdevIntegrationBundle.message("settings.share.defaultProvider.empty"));
+        final JPanel sharePanel = new JPanel();
+        sharePanel.setBorder(IdeBorderFactory.createTitledBorder(DdevIntegrationBundle.message("settings.share"), true));
+        sharePanel.setLayout(new BoxLayout(sharePanel, BoxLayout.Y_AXIS));
+        final JPanel providerRow = FormBuilder.createFormBuilder()
+                .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.share.defaultProvider")), this.defaultShareProvider, 1, false)
+                .getPanel();
+        providerRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        sharePanel.add(providerRow);
+        final JLabel shareComment = new JLabel(DdevIntegrationBundle.message("settings.share.defaultProvider.description"));
+        shareComment.setFont(JBUI.Fonts.smallFont());
+        shareComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
+        shareComment.setAlignmentX(Component.LEFT_ALIGNMENT);
+        sharePanel.add(shareComment);
+
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
+                .addComponent(sharePanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
     }
@@ -192,5 +211,13 @@ public final class DdevSettingsComponent {
 
     public void setDdevBinary(@NotNull String ddevBinary) {
         this.ddevBinary.setText(ddevBinary);
+    }
+
+    public @NotNull String getDefaultShareProvider() {
+        return this.defaultShareProvider.getText().trim();
+    }
+
+    public void setDefaultShareProvider(@NotNull String defaultShareProvider) {
+        this.defaultShareProvider.setText(defaultShareProvider);
     }
 }

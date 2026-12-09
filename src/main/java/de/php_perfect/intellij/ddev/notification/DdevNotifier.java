@@ -24,6 +24,12 @@ public interface DdevNotifier {
 
     void notifyDdevCommandFailed(@NotNull String command, @NotNull String reason);
 
+    void notifyShareUrl(@NotNull String url);
+
+    void notifyShareFailed(@NotNull String errorCode);
+
+    void notifyShareToolMissing(@NotNull String tool);
+
     static DdevNotifier getInstance(@NotNull Project project) {
         return project.getService(DdevNotifier.class);
     }

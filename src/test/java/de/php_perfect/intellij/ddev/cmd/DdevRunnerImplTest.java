@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -10,6 +11,7 @@ import com.intellij.testFramework.ExtensionTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
@@ -86,12 +88,46 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void share() {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> afterCompletion = ArgumentCaptor.forClass(Runnable.class);
+        @SuppressWarnings("unchecked")
+        final ArgumentCaptor<Consumer<ProcessHandler>> consumer = ArgumentCaptor.forClass(Consumer.class);
 
         new DdevRunnerImpl().share(getProject());
 
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"));
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), afterCompletion.capture(), consumer.capture());
         Assertions.assertEquals("ddev share", commandLine.getValue().getCommandLineString());
         Assertions.assertEquals("true", commandLine.getValue().getEnvironment().get("DDEV_NONINTERACTIVE"));
+
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        consumer.getValue().accept(handler);
+        Assertions.assertTrue(ShareManager.getInstance(getProject()).isSharing());
+
+        afterCompletion.getValue().run();
+        Assertions.assertFalse(ShareManager.getInstance(getProject()).isSharing());
+    }
+
+    @Test
+    void shareUsesConfiguredOrExplicitProviderAndStopsShare() {
+        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
+        settings.defaultShareProvider = "cloudflared";
+        try {
+            final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+            new DdevRunnerImpl().share(getProject());
+            Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.any(), Mockito.any());
+            Assertions.assertEquals("ddev share --provider=cloudflared", commandLine.getValue().getCommandLineString());
+
+            Mockito.reset(this.runner);
+            new DdevRunnerImpl().share(getProject(), "/other/project", "ngrok");
+            Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.any(), Mockito.any());
+            Assertions.assertEquals("ddev share --provider=ngrok", commandLine.getValue().getCommandLineString());
+
+            final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+            ShareManager.getInstance(getProject()).setShareProcessHandler(handler);
+            new DdevRunnerImpl().stopShare(getProject());
+            Mockito.verify(handler).destroyProcess();
+        } finally {
+            settings.defaultShareProvider = "";
+        }
     }
 
     @Test

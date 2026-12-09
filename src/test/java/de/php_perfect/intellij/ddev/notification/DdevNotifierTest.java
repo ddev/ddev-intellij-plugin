@@ -180,6 +180,22 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertTrue(notifications[0].getContent().contains("cc83481fd7b74744afdd7f36ba827f7b"));
     }
 
+    @Test
+    void notifyShareUrlFailedAndMissingTool() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        DdevNotifierImpl notifier = new DdevNotifierImpl(project);
+
+        notifier.notifyShareUrl("https://demo.ddev.site");
+        notifier.notifyShareFailed("ERR_NGROK_4018");
+        notifier.notifyShareToolMissing("cloudflared");
+        notifier.notifyShareToolMissing("custom-provider");
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(4, notifications);
+    }
+
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }

@@ -1,15 +1,21 @@
 package de.php_perfect.intellij.ddev.notification;
 
+import com.intellij.ide.BrowserUtil;
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
+import de.php_perfect.intellij.ddev.cmd.ShareProviders;
 import org.jetbrains.annotations.NotNull;
+
+import java.awt.datatransfer.StringSelection;
 
 public final class DdevNotifierImpl implements DdevNotifier {
     public static final String STICKY = "DdevIntegration.Sticky";
@@ -148,5 +154,65 @@ public final class DdevNotifierImpl implements DdevNotifier {
                 .addAction(new ReloadPluginAction())
                 .addAction(new ChangeSettingsAction())
                 .notify(this.project), ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyShareUrl(final @NotNull String url) {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.ShareUrl.title"),
+                        DdevIntegrationBundle.message("notification.ShareUrl.text", url),
+                        NotificationType.INFORMATION
+                )
+                .addAction(NotificationAction.createSimple(
+                        DdevIntegrationBundle.message("notification.ShareUrl.open"),
+                        () -> BrowserUtil.browse(url)))
+                .addAction(NotificationAction.createSimple(
+                        DdevIntegrationBundle.message("notification.ShareUrl.copy"),
+                        () -> CopyPasteManager.getInstance().setContents(new StringSelection(url))))
+                .notify(this.project), ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyShareFailed(final @NotNull String errorCode) {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.ShareFailed.title"),
+                        DdevIntegrationBundle.message("notification.ShareFailed.text", errorCode),
+                        NotificationType.WARNING
+                )
+                .addAction(NotificationAction.createSimple(
+                        DdevIntegrationBundle.message("notification.ShareFailed.getToken"),
+                        () -> BrowserUtil.browse("https://dashboard.ngrok.com/get-started/your-authtoken")))
+                .addAction(NotificationAction.createSimple(
+                        DdevIntegrationBundle.message("notification.ShareFailed.docs"),
+                        () -> BrowserUtil.browse("https://ddev.readthedocs.io/en/stable/users/topics/sharing/")))
+                .notify(this.project), ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyShareToolMissing(final @NotNull String tool) {
+        final String installUrl = ShareProviders.installUrl(tool);
+
+        ApplicationManager.getApplication().invokeLater(() -> {
+            final var notification = NotificationGroupManager.getInstance()
+                    .getNotificationGroup(STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ShareToolMissing.title", tool),
+                            DdevIntegrationBundle.message("notification.ShareToolMissing.text", tool),
+                            NotificationType.WARNING
+                    );
+            if (installUrl != null) {
+                notification.addAction(NotificationAction.createSimple(
+                        DdevIntegrationBundle.message("notification.ShareToolMissing.instructions"),
+                        () -> BrowserUtil.browse(installUrl)));
+            }
+            notification.addAction(NotificationAction.createSimpleExpiring(
+                    DdevIntegrationBundle.message("action.DdevIntegration.Run.ShareWith.MainMenu.text"),
+                    () -> ShareProviderChooser.share(this.project, null)));
+            notification.notify(this.project);
+        }, ModalityState.nonModal());
     }
 }

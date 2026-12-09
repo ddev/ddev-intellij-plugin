@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public interface DdevRunner {
 
@@ -17,6 +18,10 @@ public interface DdevRunner {
     void delete(@NotNull Project project);
 
     void share(@NotNull Project project);
+
+    void share(@NotNull Project project, @Nullable String workingDirectory, @Nullable String provider);
+
+    void stopShare(@NotNull Project project);
 
     void config(@NotNull Project project);
 
