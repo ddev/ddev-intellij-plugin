@@ -16,6 +16,7 @@ import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +26,7 @@ import org.mockito.Mockito;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -268,11 +270,10 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
 
             new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", done::countDown);
-            final long deadline = System.currentTimeMillis() + 5000;
-            while (done.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
                 ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-                Thread.sleep(20);
-            }
+                return done.getCount() == 0;
+            });
 
             Assertions.assertEquals(0, done.getCount());
             Assertions.assertEquals(5, commands.size());
@@ -285,6 +286,61 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             DdevProjectFiles.deleteDdevConfig(tempRoot);
             Files.deleteIfExists(tempRoot);
         }
+    }
+
+    @Test
+    void renameProjectWithoutDatabaseSkipsSnapshotsAndHandlesInspectFailure() throws Exception {
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "no-db"))
+                .thenReturn(Description.builder().name("no-db").build());
+        final List<String> commands = new java.util.ArrayList<>();
+        final CountDownLatch done = new CountDownLatch(1);
+        Mockito.doAnswer(inv -> {
+            commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+            inv.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+        new DdevRunnerImpl().renameProject(getProject(), null, "no-db", "renamed", done::countDown);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return done.getCount() == 0;
+        });
+        Assertions.assertEquals(List.of("ddev stop --unlist no-db", "ddev config --project-name=renamed", "ddev start"), commands);
+
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "broken"))
+                .thenThrow(new CommandFailedException("boom"));
+        final CountDownLatch errorShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(msg -> {
+            errorShown.countDown();
+            return 0;
+        });
+        new DdevRunnerImpl().renameProject(getProject(), null, "broken", "renamed", null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return errorShown.getCount() == 0;
+        });
+    }
+
+    @Test
+    void freeUpDiskSpaceHandlesEmptyRunningListAndFailure() throws Exception {
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenThrow(new CommandFailedException("boom"));
+        final CountDownLatch refreshed = new CountDownLatch(1);
+        Mockito.doAnswer(inv -> {
+            refreshed.countDown();
+            return null;
+        }).when(this.stateManager).updateDescription();
+        Mockito.doAnswer(inv -> {
+            inv.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(inv -> {
+            inv.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(this.runner).run(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+        new DdevRunnerImpl().freeUpDiskSpace(getProject());
+
+        Assertions.assertTrue(refreshed.await(10, TimeUnit.SECONDS));
     }
 
     private Runnable runConfig(String expectedCommandLine) {

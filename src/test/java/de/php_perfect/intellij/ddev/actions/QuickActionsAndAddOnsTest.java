@@ -28,6 +28,7 @@ import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.InstalledAddOn;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import org.mockito.Mockito;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 
@@ -190,10 +192,7 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
         assertThat(phpAction.isActive(getProject())).isTrue();
         phpAction.actionPerformed(event(phpAction));
         final Path phpIni = basePath.resolve(".ddev/php/custom-php.ini");
-        final long deadline = System.currentTimeMillis() + 5000;
-        while (!Files.exists(phpIni) && System.currentTimeMillis() < deadline) {
-            Thread.sleep(25);
-        }
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> Files.exists(phpIni));
         assertThat(phpIni).exists();
         dispatchEvents();
         Files.deleteIfExists(phpIni);
@@ -213,6 +212,20 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
         assertThat(AddOnChooser.loadAvailableAddOns(getProject(), "ddev", null)).containsExactly(solrAddOn);
         assertThat(AddOnChooser.loadInstalledAddOns(getProject(), "ddev", null)).containsExactly(installed);
 
+        final DdevInstallAddOnAction installAction = new DdevInstallAddOnAction();
+        assertThat(installAction.isActive(getProject())).isTrue();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            installAction.actionPerformed(event(installAction));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+
+        // Empty available list returns early cleanly
+        Mockito.when(this.ddev.listAddOns("ddev", getProject())).thenReturn(List.of(redisAddOn));
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            installAction.actionPerformed(event(installAction));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+
         final ArgumentCaptor<Consumer<InstalledAddOn>> callbackCaptor = mockPopupFactory();
         final DdevRemoveAddOnAction removeAction = new DdevRemoveAddOnAction();
         assertThat(removeAction.isActive(getProject())).isTrue();
@@ -220,9 +233,6 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
         dispatchEvents();
         callbackCaptor.getValue().consume(installed);
         Mockito.verify(this.runner).removeAddOn(getProject(), null, "redis", null);
-
-        final DdevInstallAddOnAction installAction = new DdevInstallAddOnAction();
-        assertThat(installAction.isActive(getProject())).isTrue();
 
         Mockito.when(this.ddev.listInstalledAddOns("ddev", getProject(), "/broken"))
                 .thenThrow(new CommandFailedException("boom"));
@@ -254,6 +264,12 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
 
         current.actionPerformed(event(current));
         inNew.actionPerformed(event(inNew));
+        dispatchEvents();
+
+        // Handles listProjects failure cleanly
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenThrow(new CommandFailedException("failed"));
+        current.actionPerformed(event(current));
         dispatchEvents();
     }
 

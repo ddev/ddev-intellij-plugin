@@ -8,7 +8,6 @@ import de.php_perfect.intellij.ddev.state.State;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -17,6 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 final class DdevUpgradeListenerTest extends BasePlatformTestCase {
@@ -61,20 +62,20 @@ final class DdevUpgradeListenerTest extends BasePlatformTestCase {
 
     @Test
     void onStateInitializedNotifiesWhenVersionIncreased() {
-        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
+        final DdevNotifier notifier = mock(DdevNotifier.class);
         ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, notifier, getTestRootDisposable());
         PropertiesComponent.getInstance().setValue(DdevUpgradeListener.LAST_SEEN_VERSION, "v1.24.0");
 
         final DdevUpgradeListener listener = new DdevUpgradeListener(getProject());
-        final State emptyState = Mockito.mock(State.class);
+        final State emptyState = mock(State.class);
         listener.onStateInitialized(emptyState);
-        Mockito.verifyNoInteractions(notifier);
+        verifyNoInteractions(notifier);
 
-        final State upgradedState = Mockito.mock(State.class);
-        Mockito.when(upgradedState.getDdevVersion()).thenReturn(new Version("v1.25.0"));
+        final State upgradedState = mock(State.class);
+        when(upgradedState.getDdevVersion()).thenReturn(new Version("v1.25.0"));
         listener.onStateInitialized(upgradedState);
 
-        Mockito.verify(notifier).notifyDdevUpgraded("v1.24.0", "v1.25.0");
+        verify(notifier).notifyDdevUpgraded("v1.24.0", "v1.25.0");
     }
 
     private static PropertiesComponent properties() {
