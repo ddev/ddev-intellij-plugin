@@ -55,7 +55,7 @@ final class DdevLifecycleActions {
 
         @Override
         public void actionPerformed(@NotNull AnActionEvent event) {
-            this.panel.refresh();
+            this.panel.forceRefresh();
         }
     }
 
@@ -108,8 +108,9 @@ final class DdevLifecycleActions {
 
         @Override
         protected void perform(@NotNull DdevProject selected) {
+            final String projectName = Objects.requireNonNull(selected.getName());
             DdevRunner.getInstance().restartProject(this.panel.project(),
-                    Objects.requireNonNull(selected.getName()), this.panel::refreshLater);
+                    projectName, () -> this.panel.refreshProjectServices(projectName));
         }
     }
 

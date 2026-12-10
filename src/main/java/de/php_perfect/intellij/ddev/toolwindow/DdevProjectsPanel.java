@@ -56,9 +56,13 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static de.php_perfect.intellij.ddev.toolwindow.DdevProjectsTree.*;
 
@@ -69,6 +73,9 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     private final @NotNull Tree tree;
     private boolean showCurrentProjectOnly;
     private transient @NotNull List<DdevProject> lastLoadedProjects = List.of();
+    private final transient @NotNull AtomicBoolean refreshInProgress = new AtomicBoolean(false);
+    private final transient @NotNull AtomicBoolean refreshPending = new AtomicBoolean(false);
+    private final transient @NotNull Map<String, List<ServiceItem>> cachedServices = new HashMap<>();
 
     public DdevProjectsPanel(@NotNull Project ideProject, @NotNull Disposable parentDisposable) {
         super(true, true);
@@ -166,11 +173,28 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         }
     }
 
+    public void forceRefresh() {
+        this.cachedServices.clear();
+        this.refresh();
+    }
+
+    void refreshProjectServices(@NotNull String projectName) {
+        this.cachedServices.remove(projectName);
+        this.refreshLater();
+    }
+
     public void refresh() {
+        if (!this.refreshInProgress.compareAndSet(false, true)) {
+            this.refreshPending.set(true);
+            return;
+        }
+
         final State state = DdevStateManager.getInstance(this.ideProject).getState();
         final String binary = state.getDdevBinary();
 
         if (binary == null) {
+            this.refreshPending.set(false);
+            this.refreshInProgress.set(false);
             this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.notAvailable"));
             this.tree.getEmptyText().appendLine(DdevIntegrationBundle.message("toolWindow.projects.configurePath"),
                     SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, event -> ShowSettingsUtil.getInstance()
@@ -202,6 +226,14 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                     DdevProjectsPanel.this.treeModel.reload();
                 }
             }
+
+            @Override
+            public void onFinished() {
+                DdevProjectsPanel.this.refreshInProgress.set(false);
+                if (DdevProjectsPanel.this.refreshPending.getAndSet(false)) {
+                    DdevProjectsPanel.this.refreshLater();
+                }
+            }
         }.queue();
     }
 
@@ -216,6 +248,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         final TreePath selectionPath = this.tree.getSelectionPath();
         final List<String> selectedKeys = selectionPath == null ? null : nodeKeys(selectionPath);
 
+        this.pruneStoppedServicesCache(projects);
         this.lastLoadedProjects = projects;
         this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.empty"));
         this.root.removeAllChildren();
@@ -224,7 +257,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         for (final DdevProject ddevProject : projects) {
             if (!this.showCurrentProjectOnly || basePath == null || FileUtil.pathsEqual(basePath, ddevProject.getAppRoot())) {
-                this.root.add(createProjectNode(ddevProject));
+                this.root.add(this.createProjectNode(ddevProject));
             }
         }
 
@@ -232,7 +265,17 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         this.restoreViewState(expandedKeys, selectedKeys);
     }
 
-    private static @NotNull DefaultMutableTreeNode createProjectNode(@NotNull DdevProject ddevProject) {
+    private void pruneStoppedServicesCache(@NotNull List<DdevProject> projects) {
+        final Set<String> runningNames = new HashSet<>();
+        for (final DdevProject ddevProject : projects) {
+            if (ddevProject.isRunning() && ddevProject.getName() != null) {
+                runningNames.add(ddevProject.getName());
+            }
+        }
+        this.cachedServices.keySet().retainAll(runningNames);
+    }
+
+    private @NotNull DefaultMutableTreeNode createProjectNode(@NotNull DdevProject ddevProject) {
         final DefaultMutableTreeNode projectNode = new DefaultMutableTreeNode(ddevProject);
 
         if (ddevProject.getPrimaryUrl() != null && ddevProject.isRunning()) {
@@ -244,12 +287,30 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         }
 
         if (ddevProject.isRunning() && ddevProject.getName() != null) {
-            final DefaultMutableTreeNode servicesNode = new DefaultMutableTreeNode(new ServicesGroup(ddevProject.getName()));
-            servicesNode.add(new DefaultMutableTreeNode(LoadingItem.INSTANCE));
+            final ServicesGroup servicesGroup = new ServicesGroup(ddevProject.getName());
+            final DefaultMutableTreeNode servicesNode = new DefaultMutableTreeNode(servicesGroup);
+            final List<ServiceItem> cached = this.cachedServices.get(ddevProject.getName());
+            if (cached != null) {
+                servicesGroup.loaded = true;
+                populateServicesNode(servicesNode, cached);
+            } else {
+                servicesNode.add(new DefaultMutableTreeNode(LoadingItem.INSTANCE));
+            }
             projectNode.add(servicesNode);
         }
 
         return projectNode;
+    }
+
+    private static void populateServicesNode(@NotNull DefaultMutableTreeNode servicesNode, @NotNull List<ServiceItem> items) {
+        if (items.isEmpty()) {
+            servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
+                    DdevIntegrationBundle.message("toolWindow.projects.node.noServices"), false)));
+            return;
+        }
+        for (final ServiceItem item : items) {
+            servicesNode.add(new DefaultMutableTreeNode(item));
+        }
     }
 
     private void restoreViewState(@NotNull List<List<String>> expandedKeys, @Nullable List<String> selectedKeys) {
@@ -345,21 +406,18 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                 servicesNode.removeAllChildren();
 
                 if (this.description != null) {
-                    this.description.getServices().entrySet().stream()
+                    final List<ServiceItem> items = this.description.getServices().entrySet().stream()
                             .filter(entry -> !"web".equals(entry.getKey()) && !"db".equals(entry.getKey()))
                             .sorted(Map.Entry.comparingByKey())
-                            .forEach(entry -> servicesNode.add(
-                                    new DefaultMutableTreeNode(new ServiceItem(entry.getKey(), entry.getValue()))));
-                }
-
-                if (this.description == null) {
+                            .map(entry -> new ServiceItem(entry.getKey(), entry.getValue()))
+                            .toList();
+                    DdevProjectsPanel.this.cachedServices.put(servicesGroup.projectName, items);
+                    populateServicesNode(servicesNode, items);
+                } else {
                     // Left unloaded so the next expansion retries.
                     servicesGroup.loaded = false;
                     servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
                             DdevIntegrationBundle.message("toolWindow.projects.node.servicesFailed"), true)));
-                } else if (servicesNode.getChildCount() == 0) {
-                    servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
-                            DdevIntegrationBundle.message("toolWindow.projects.node.noServices"), false)));
                 }
 
                 DdevProjectsPanel.this.treeModel.reload(servicesNode);
@@ -369,7 +427,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     }
 
     void refreshLater() {
-        ApplicationManager.getApplication().invokeLater(this::refresh);
+        ApplicationManager.getApplication().invokeLater(this::refresh, this.ideProject.getDisposed());
     }
 
     @NotNull Tree getTree() {
@@ -497,7 +555,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         @Override
         protected void perform(@NotNull DdevProject selected) {
             if (selected.getAppRoot() != null) {
-                DdevProjectOpener.openInCurrentWindow(selected.getAppRoot());
+                DdevProjectOpener.openInCurrentWindow(selected.getAppRoot(), DdevProjectsPanel.this.ideProject);
             }
         }
     }

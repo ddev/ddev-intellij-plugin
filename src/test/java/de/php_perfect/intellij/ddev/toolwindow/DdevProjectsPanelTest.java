@@ -15,6 +15,7 @@ import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentManager;
+import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
@@ -35,6 +36,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -381,6 +383,102 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         final DdevSettingsState target = new DdevSettingsState();
         target.loadState(blankState);
         assertThat(target.projectNameFormat).isEqualTo(DdevProjectNameFormatter.DEFAULT);
+    }
+
+    @Test
+    void servicesAreCachedAcrossRefreshesAndClearedOnForceRefreshOrStop() throws Exception {
+        final String basePath = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+
+        final DdevProject runningA = project("site-a", basePath, "~/site-a",
+                Description.Status.RUNNING, "running", "php", "https://site-a.ddev.site");
+        final DdevProject stoppedA = project("site-a", basePath, "~/site-a",
+                Description.Status.STOPPED, "stopped", "php", null);
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(List.of(runningA));
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a")))
+                .thenReturn(Description.builder()
+                        .name("site-a")
+                        .services(Map.of("mailpit", new Service("mailpit", "https://site-a.ddev.site:8026", null)))
+                        .build());
+
+        final DdevProjectsPanel panel = createPanel();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final DefaultMutableTreeNode nodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            panel.getTree().expandPath(new TreePath(nodeA.getPath()));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(1))
+                .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
+
+        // Automatic refresh reuses cached services without re-running describeProject.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.refresh();
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(1))
+                .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
+
+        // Explicit forceRefresh clears cache and reloads expanded services.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.forceRefresh();
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(2))
+                .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
+
+        // Restart invalidates services cache for that project.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.refreshProjectServices("site-a");
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(3))
+                .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
+
+        // Stopping a project evicts its cached services.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.rebuildTree(List.of(stoppedA));
+            panel.rebuildTree(List.of(runningA));
+            final DefaultMutableTreeNode nodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            final DefaultMutableTreeNode servicesNode = (DefaultMutableTreeNode) nodeA.getChildAt(2);
+            final DdevProjectsTree.ServicesGroup group = (DdevProjectsTree.ServicesGroup) servicesNode.getUserObject();
+            assertThat(group.loaded).isFalse();
+        });
+    }
+
+    @Test
+    void overlappingRefreshCallsCoalesceIntoSingleFollowUp() throws Exception {
+        final String basePath = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+
+        final DdevProject runningA = project("site-a", basePath, "~/site-a",
+                Description.Status.RUNNING, "running", "php", "https://site-a.ddev.site");
+        final AtomicInteger listCalls = new AtomicInteger();
+        final DdevProjectsPanel[] panelRef = new DdevProjectsPanel[1];
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenAnswer(inv -> {
+                    if (listCalls.incrementAndGet() == 2 && panelRef[0] != null) {
+                        // Two overlapping refreshes while the second refresh is in flight coalesce into one.
+                        panelRef[0].refresh();
+                        panelRef[0].refresh();
+                    }
+                    return List.of(runningA);
+                });
+
+        final DdevProjectsPanel panel = createPanel();
+        panelRef[0] = panel;
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.refresh();
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        // 1 (initial) + 1 (triggered) + 1 (coalesced follow-up) = 3
+        assertThat(listCalls.get()).isEqualTo(3);
+    }
+
+    @Test
+    void deleteConfirmationWarnsAboutDatabaseRemoval() {
+        final String message = DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", "my-site");
+        assertThat(message).contains("my-site").contains("database").contains("snapshot");
     }
 
     private DdevProjectsPanel createPanel() {
