@@ -183,6 +183,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
 
         Mockito.verify(popup).showCenteredInCurrentWindow(getProject());
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        callbackCaptor.getValue().consume(snap);
+        Mockito.verifyNoInteractions(this.runner);
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(snap);
         Mockito.verify(this.runner).restoreSnapshot(getProject(), null, "snap-restore");
 
@@ -237,6 +242,41 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         action.actionPerformed(event(action));
 
         Mockito.verify(this.runner).exportDatabase(getProject(), target.getAbsolutePath());
+    }
+
+    @Test
+    void importDatabaseRequiresConfirmationBeforeRunning() {
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        DdevImportDatabaseAction.confirmAndImport(getProject(), "dump.sql.gz", "/tmp/dump.sql.gz");
+        Mockito.verifyNoInteractions(this.runner);
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        DdevImportDatabaseAction.confirmAndImport(getProject(), "dump.sql.gz", "/tmp/dump.sql.gz");
+        Mockito.verify(this.runner).importDatabase(getProject(), "/tmp/dump.sql.gz");
+    }
+
+    @Test
+    void deleteConfirmMessageReflectsDatabaseOmitSnapshotAndDdevFolderSettings() {
+        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
+        final boolean origOmit = settings.omitSnapshotOnDelete;
+        final boolean origDelete = settings.deleteDdevFolderOnDelete;
+        try {
+            settings.omitSnapshotOnDelete = false;
+            settings.deleteDdevFolderOnDelete = false;
+            assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
+                    .contains("database", "snapshot is saved first");
+
+            settings.omitSnapshotOnDelete = true;
+            assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
+                    .contains("database", "without creating a database snapshot");
+
+            settings.deleteDdevFolderOnDelete = true;
+            assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
+                    .contains("database", ".ddev folder", "all snapshots");
+        } finally {
+            settings.omitSnapshotOnDelete = origOmit;
+            settings.deleteDdevFolderOnDelete = origDelete;
+        }
     }
 
     private AnActionEvent event(DdevRunAction action) {

@@ -177,7 +177,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         ddevRunner.installAddOn(getProject(), null, "ddev/ddev-phpmyadmin", addOnDone::countDown);
         final ArgumentCaptor<GeneralCommandLine> addOnCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> addOnCallback = ArgumentCaptor.forClass(Runnable.class);
-        Mockito.verify(this.runner).run(addOnCaptor.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-phpmyadmin"), addOnCallback.capture());
+        Mockito.verify(this.runner).runOnSuccess(addOnCaptor.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-phpmyadmin"), addOnCallback.capture());
         Assertions.assertEquals("ddev add-on get ddev/ddev-phpmyadmin", addOnCaptor.getValue().getCommandLineString());
         addOnCallback.getValue().run();
         Assertions.assertEquals(0, addOnDone.getCount());
@@ -186,7 +186,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         ddevRunner.restartProject(getProject(), "my-site", restartDone::countDown);
         final ArgumentCaptor<GeneralCommandLine> restartCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> restartCallback = ArgumentCaptor.forClass(Runnable.class);
-        Mockito.verify(this.runner).run(restartCaptor.capture(), Mockito.eq("DDEV Restart my-site"), restartCallback.capture());
+        Mockito.verify(this.runner).runOnSuccess(restartCaptor.capture(), Mockito.eq("DDEV Restart my-site"), restartCallback.capture());
         Assertions.assertEquals("ddev restart my-site", restartCaptor.getValue().getCommandLineString());
         restartCallback.getValue().run();
         Assertions.assertEquals(0, restartDone.getCount());

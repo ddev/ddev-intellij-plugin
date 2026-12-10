@@ -35,11 +35,20 @@ public final class SnapshotChooser {
     }
 
     public static void restore(@NotNull Project project, @NotNull String binary, @Nullable String workingDirectory) {
-        choose(project, binary, workingDirectory, DdevIntegrationBundle.message("snapshot.restore.popupTitle"), snapshot -> {
-            if (snapshot.getName() != null) {
-                DdevRunner.getInstance().restoreSnapshot(project, workingDirectory, snapshot.getName());
-            }
-        });
+        choose(project, binary, workingDirectory, DdevIntegrationBundle.message("snapshot.restore.popupTitle"),
+                snapshot -> confirmAndRestore(project, workingDirectory, snapshot));
+    }
+
+    private static void confirmAndRestore(@NotNull Project project, @Nullable String workingDirectory,
+                                          @NotNull Snapshot snapshot) {
+        final String name = snapshot.getName();
+        if (name == null || !MessageDialogBuilder.yesNo(
+                DdevIntegrationBundle.message("snapshot.restore.confirm.title"),
+                DdevIntegrationBundle.message("snapshot.restore.confirm.message", name)
+        ).ask(project)) {
+            return;
+        }
+        DdevRunner.getInstance().restoreSnapshot(project, workingDirectory, name);
     }
 
     /**

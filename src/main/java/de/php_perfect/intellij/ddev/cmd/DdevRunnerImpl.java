@@ -188,7 +188,7 @@ public final class DdevRunnerImpl implements DdevRunner {
                              @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.installAddOn", addOnName);
         final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine("add-on", project, workingDirectory).withParameters("get", addOnName), title,
+        runner.runOnSuccess(this.createCommandLine("add-on", project, workingDirectory).withParameters("get", addOnName), title,
                 () -> this.runAfterTargetCommand(project, workingDirectory, afterCompletion));
     }
 
@@ -196,7 +196,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void restartProject(@NotNull Project project, @NotNull String projectName, @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.restartProject", projectName);
         final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_RESTART, project).withParameters(projectName), title,
+        runner.runOnSuccess(this.createCommandLine(CMD_RESTART, project).withParameters(projectName), title,
                 () -> this.runAfterProjectCommand(project, afterCompletion));
     }
 

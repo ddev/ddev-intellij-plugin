@@ -5,6 +5,7 @@ import com.intellij.openapi.ui.MessageDialogBuilder;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import org.jetbrains.annotations.NotNull;
@@ -18,12 +19,23 @@ public final class DdevDeleteAction extends DdevRunAction {
                 : project.getName();
         final boolean confirmed = MessageDialogBuilder.yesNo(
                 DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
-                DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", projectName)
+                confirmMessage(project, projectName)
         ).ask(project);
 
         if (confirmed) {
             DdevRunner.getInstance().delete(project);
         }
+    }
+
+    public static @NotNull String confirmMessage(@NotNull Project project, @NotNull String projectName) {
+        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        if (settings.deleteDdevFolderOnDelete) {
+            return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message.deleteDdev", projectName);
+        }
+        if (settings.omitSnapshotOnDelete) {
+            return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message.omitSnapshot", projectName);
+        }
+        return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", projectName);
     }
 
     @Override
