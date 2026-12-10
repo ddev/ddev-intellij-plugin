@@ -29,30 +29,35 @@ public final class CommandLineRedactor {
             if (redactNext) {
                 parts.add(REDACTED);
                 redactNext = false;
-                continue;
-            }
-            final int equals = parameter.indexOf('=');
-            if (equals > 0) {
-                final String key = parameter.substring(0, equals);
-                if (isSensitiveKey(key)) {
-                    parts.add(key + "=" + REDACTED);
-                    continue;
+            } else {
+                final String redactedAssignment = redactSensitiveAssignment(parameter);
+                if (redactedAssignment != null) {
+                    parts.add(redactedAssignment);
+                } else if (isSensitiveOption(parameter)) {
+                    parts.add(parameter);
+                    redactNext = true;
+                } else {
+                    parts.add(redactUrlCredentials(parameter));
                 }
-            } else if (isSensitiveOption(parameter)) {
-                parts.add(parameter);
-                redactNext = true;
-                continue;
             }
-            parts.add(redactUrlCredentials(parameter));
         }
         return ParametersListUtil.join(parts);
+    }
+
+    private static String redactSensitiveAssignment(@NotNull String parameter) {
+        final int equals = parameter.indexOf('=');
+        if (equals <= 0) {
+            return null;
+        }
+        final String key = parameter.substring(0, equals);
+        return isSensitiveKey(key) ? key + "=" + REDACTED : null;
     }
 
     private static boolean isSensitiveOption(@NotNull String parameter) {
         if (SENSITIVE_SHORT_OPTIONS.contains(parameter)) {
             return true;
         }
-        return parameter.startsWith("--") && isSensitiveKey(parameter);
+        return parameter.indexOf('=') < 0 && parameter.startsWith("--") && isSensitiveKey(parameter);
     }
 
     private static boolean isSensitiveKey(@NotNull String rawKey) {
