@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.google.gson.annotations.SerializedName;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -27,17 +28,19 @@ public final class DdevProject {
 
     private final @Nullable String docroot;
 
-    public DdevProject(@Nullable String name, @Nullable String appRoot, @Nullable String shortRoot,
-                       @Nullable Description.Status status, @Nullable String statusDesc,
-                       @Nullable String type, @Nullable String primaryUrl, @Nullable String docroot) {
-        this.name = name;
-        this.appRoot = appRoot;
-        this.shortRoot = shortRoot;
-        this.status = status;
-        this.statusDesc = statusDesc;
-        this.type = type;
-        this.primaryUrl = primaryUrl;
-        this.docroot = docroot;
+    private DdevProject(@NotNull Builder builder) {
+        this.name = builder.name;
+        this.appRoot = builder.appRoot;
+        this.shortRoot = builder.shortRoot;
+        this.status = builder.status;
+        this.statusDesc = builder.statusDesc;
+        this.type = builder.type;
+        this.primaryUrl = builder.primaryUrl;
+        this.docroot = builder.docroot;
+    }
+
+    public static @NotNull Builder builder() {
+        return new Builder();
     }
 
     public @Nullable String getName() {
@@ -48,9 +51,17 @@ public final class DdevProject {
         return this.appRoot;
     }
 
-    public DdevProject withAppRoot(@Nullable String appRoot) {
-        return new DdevProject(this.name, appRoot, this.shortRoot, this.status, this.statusDesc,
-                this.type, this.primaryUrl, this.docroot);
+    public @NotNull DdevProject withAppRoot(@Nullable String appRoot) {
+        return builder()
+                .name(this.name)
+                .appRoot(appRoot)
+                .shortRoot(this.shortRoot)
+                .status(this.status)
+                .statusDesc(this.statusDesc)
+                .type(this.type)
+                .primaryUrl(this.primaryUrl)
+                .docroot(this.docroot)
+                .build();
     }
 
     public @Nullable String getDocroot() {
@@ -109,5 +120,63 @@ public final class DdevProject {
                 ", type='" + this.type + '\'' +
                 ", primaryUrl='" + this.primaryUrl + '\'' +
                 '}';
+    }
+
+    public static final class Builder {
+        private @Nullable String name;
+        private @Nullable String appRoot;
+        private @Nullable String shortRoot;
+        private @Nullable Description.Status status;
+        private @Nullable String statusDesc;
+        private @Nullable String type;
+        private @Nullable String primaryUrl;
+        private @Nullable String docroot;
+
+        private Builder() {
+        }
+
+        public @NotNull Builder name(@Nullable String name) {
+            this.name = name;
+            return this;
+        }
+
+        public @NotNull Builder appRoot(@Nullable String appRoot) {
+            this.appRoot = appRoot;
+            return this;
+        }
+
+        public @NotNull Builder shortRoot(@Nullable String shortRoot) {
+            this.shortRoot = shortRoot;
+            return this;
+        }
+
+        public @NotNull Builder status(@Nullable Description.Status status) {
+            this.status = status;
+            return this;
+        }
+
+        public @NotNull Builder statusDesc(@Nullable String statusDesc) {
+            this.statusDesc = statusDesc;
+            return this;
+        }
+
+        public @NotNull Builder type(@Nullable String type) {
+            this.type = type;
+            return this;
+        }
+
+        public @NotNull Builder primaryUrl(@Nullable String primaryUrl) {
+            this.primaryUrl = primaryUrl;
+            return this;
+        }
+
+        public @NotNull Builder docroot(@Nullable String docroot) {
+            this.docroot = docroot;
+            return this;
+        }
+
+        public @NotNull DdevProject build() {
+            return new DdevProject(this);
+        }
     }
 }

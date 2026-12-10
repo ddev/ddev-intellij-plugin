@@ -102,8 +102,12 @@ final class DdevImplTest extends BasePlatformTestCase {
     @Test
     void listProjects() throws CommandFailedException, IOException {
         final List<DdevProject> expected = List.of(
-                new DdevProject("alpha", "/home/user/Projects/alpha", "~/Projects/alpha", Description.Status.RUNNING, "running", "laravel", "https://alpha.ddev.site", "public"),
-                new DdevProject("beta", "/home/user/Projects/beta", "~/Projects/beta", Description.Status.STOPPED, "stopped", "drupal11", "https://beta.ddev.site", "web")
+                DdevProject.builder().name("alpha").appRoot("/home/user/Projects/alpha").shortRoot("~/Projects/alpha")
+                        .status(Description.Status.RUNNING).statusDesc("running").type("laravel")
+                        .primaryUrl("https://alpha.ddev.site").docroot("public").build(),
+                DdevProject.builder().name("beta").appRoot("/home/user/Projects/beta").shortRoot("~/Projects/beta")
+                        .status(Description.Status.STOPPED).statusDesc("stopped").type("drupal11")
+                        .primaryUrl("https://beta.ddev.site").docroot("web").build()
         );
 
         ProcessOutput processOutput = new ProcessOutput(Files.readString(Path.of("src/test/resources/ddev_list.json")), "", 0, false, false);

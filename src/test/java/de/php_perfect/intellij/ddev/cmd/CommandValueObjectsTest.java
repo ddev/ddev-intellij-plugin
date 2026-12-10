@@ -15,8 +15,8 @@ final class CommandValueObjectsTest {
         assertThat(a.getDescription()).isEqualTo("Redis");
         assertThat(a.getType()).isEqualTo("official");
         assertThat(a.getTagName()).isEqualTo("v1.0.0");
-        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(c).isNotEqualTo(null).isNotEqualTo("other");
-        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(c).isNotEqualTo(null).isNotEqualTo("other")
+                .hasSameHashCodeAs(b);
         assertThat(a.toString()).contains("ddev/ddev-redis", "official");
     }
 
@@ -29,8 +29,8 @@ final class CommandValueObjectsTest {
         assertThat(a.getName()).isEqualTo("redis");
         assertThat(a.getRepository()).isEqualTo("ddev/ddev-redis");
         assertThat(a.getVersion()).isEqualTo("v1.0.0");
-        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(c).isNotEqualTo(null).isNotEqualTo("other");
-        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(c).isNotEqualTo(null).isNotEqualTo("other")
+                .hasSameHashCodeAs(b);
         assertThat(a.toString()).contains("redis", "ddev/ddev-redis");
     }
 
@@ -42,17 +42,23 @@ final class CommandValueObjectsTest {
 
         assertThat(a.getName()).isEqualTo("snap-1");
         assertThat(a.getCreated()).isEqualTo("2026-07-06");
-        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(c).isNotEqualTo(null).isNotEqualTo("other");
-        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(c).isNotEqualTo(null).isNotEqualTo("other")
+                .hasSameHashCodeAs(b);
         assertThat(a.toString()).contains("snap-1", "2026-07-06");
     }
 
     @Test
     void ddevProjectEqualityWithAppRootAndToString() {
-        final DdevProject a = new DdevProject("site", "/home/user/site", "~/site",
-                Description.Status.RUNNING, "running", "laravel", "https://site.ddev.site", "public");
-        final DdevProject b = new DdevProject("site", "/home/user/site", "~/site",
-                Description.Status.RUNNING, "running", "laravel", "https://site.ddev.site", "public");
+        final DdevProject a = DdevProject.builder()
+                .name("site").appRoot("/home/user/site").shortRoot("~/site")
+                .status(Description.Status.RUNNING).statusDesc("running")
+                .type("laravel").primaryUrl("https://site.ddev.site").docroot("public")
+                .build();
+        final DdevProject b = DdevProject.builder()
+                .name("site").appRoot("/home/user/site").shortRoot("~/site")
+                .status(Description.Status.RUNNING).statusDesc("running")
+                .type("laravel").primaryUrl("https://site.ddev.site").docroot("public")
+                .build();
         final DdevProject moved = a.withAppRoot("\\\\wsl.localhost\\Ubuntu\\home\\user\\site");
 
         assertThat(a.getName()).isEqualTo("site");
@@ -63,8 +69,8 @@ final class CommandValueObjectsTest {
         assertThat(a.getType()).isEqualTo("laravel");
         assertThat(a.getPrimaryUrl()).isEqualTo("https://site.ddev.site");
         assertThat(a.getDocroot()).isEqualTo("public");
-        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(moved).isNotEqualTo(null).isNotEqualTo("other");
-        assertThat(a.hashCode()).isEqualTo(b.hashCode());
+        assertThat(a).isEqualTo(a).isEqualTo(b).isNotEqualTo(moved).isNotEqualTo(null).isNotEqualTo("other")
+                .hasSameHashCodeAs(b);
         assertThat(moved.getAppRoot()).isEqualTo("\\\\wsl.localhost\\Ubuntu\\home\\user\\site");
         assertThat(a.toString()).contains("site", "laravel");
     }
