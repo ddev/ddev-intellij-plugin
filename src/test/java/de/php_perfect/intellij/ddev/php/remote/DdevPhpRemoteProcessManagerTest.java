@@ -243,6 +243,25 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
 
         transfer.createFile(this.getProject(), "probe.php", "z", "phpstan", 5);
         Assertions.assertThrows(ExecutionException.class, () -> transfer.delete(this.getProject(), 5, true));
+
+        // Failed upload cleans up its temp directory and suppresses secondary cleanup failures
+        Mockito.reset(executor);
+        Mockito.doThrow(new IOException("write failed")).when(executor).uploadFile(Mockito.anyString(), Mockito.any(), Mockito.anyString());
+        final IOException uploadError = Assertions.assertThrows(
+                IOException.class,
+                () -> transfer.createFile(this.getProject(), "src/Fail.php", "<?php", "phpstan", 5)
+        );
+        Assertions.assertEquals(0, uploadError.getSuppressed().length);
+        Mockito.verify(executor).deleteRemotePath(Mockito.eq("web"), Mockito.startsWith("/tmp/.phpstorm_ddev_tmp/phpstan-"));
+        transfer.delete(this.getProject(), 5, true);
+        Mockito.verify(executor, Mockito.times(1)).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+
+        Mockito.doThrow(new ExecutionException("cleanup failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+        final IOException uploadWithCleanupError = Assertions.assertThrows(
+                IOException.class,
+                () -> transfer.createFile(this.getProject(), "src/Fail.php", "<?php", "phpstan", 5)
+        );
+        Assertions.assertEquals(1, uploadWithCleanupError.getSuppressed().length);
     }
 
     @Test

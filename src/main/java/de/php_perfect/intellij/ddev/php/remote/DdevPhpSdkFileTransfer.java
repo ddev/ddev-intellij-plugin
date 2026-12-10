@@ -47,8 +47,19 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
                 .append(normalizedPath)
                 .toString();
 
+        final DdevContainerExecutor executor = DdevContainerExecutor.getInstance(project);
+        try {
+            executor.uploadFile(service, content.getBytes(StandardCharsets.UTF_8), filePath);
+        } catch (ExecutionException | IOException e) {
+            this.remoteTempDir = null;
+            try {
+                executor.deleteRemotePath(service, tempDir);
+            } catch (ExecutionException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
+            throw e;
+        }
         this.remoteTempDir = tempDir;
-        DdevContainerExecutor.getInstance(project).uploadFile(service, content.getBytes(StandardCharsets.UTF_8), filePath);
         return filePath;
     }
 
