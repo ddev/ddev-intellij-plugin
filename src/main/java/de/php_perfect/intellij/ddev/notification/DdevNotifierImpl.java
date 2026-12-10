@@ -1,14 +1,18 @@
 package de.php_perfect.intellij.ddev.notification;
 
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
+import de.php_perfect.intellij.ddev.install.Installers;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNotifierImpl implements DdevNotifier {
@@ -29,22 +33,39 @@ public final class DdevNotifierImpl implements DdevNotifier {
                         DdevIntegrationBundle.message("notification.InstallDdev.text"),
                         NotificationType.INFORMATION
                 )
+                .addAction(NotificationAction.createSimpleExpiring(
+                        DdevIntegrationBundle.message("notification.InstallDdev.install"),
+                        () -> Installers.installDdev(this.project)))
+                .addAction(NotificationAction.createSimpleExpiring(
+                        DdevIntegrationBundle.message("notification.InstallDdev.configurePath"),
+                        () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
                 .addAction(new InstallationInstructionsAction())
                 .notify(this.project), ModalityState.nonModal());
     }
 
     @Override
     public void notifyNewVersionAvailable(final @NotNull String currentVersion, final @NotNull String latestVersion) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.NewVersionAvailable.title"),
-                        DdevIntegrationBundle.message("notification.NewVersionAvailable.text", currentVersion, latestVersion),
-                        NotificationType.INFORMATION
-                )
-                .addAction(new InstallationInstructionsAction())
-                .addAction(new DisableCheckForUpdatesAction())
-                .notify(this.project), ModalityState.nonModal());
+        // Check outside the EDT whether DDEV can be updated directly.
+        final boolean updatable = UpdateDdevAction.isAvailable(this.project);
+
+        ApplicationManager.getApplication().invokeLater(() -> {
+            final var notification = NotificationGroupManager.getInstance()
+                    .getNotificationGroup(NON_STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.NewVersionAvailable.title"),
+                            DdevIntegrationBundle.message("notification.NewVersionAvailable.text", currentVersion, latestVersion),
+                            NotificationType.INFORMATION
+                    );
+
+            if (updatable) {
+                notification.addAction(new UpdateDdevAction());
+            }
+
+            notification
+                    .addAction(new InstallationInstructionsAction())
+                    .addAction(new DisableCheckForUpdatesAction())
+                    .notify(this.project);
+        }, ModalityState.nonModal());
     }
 
     @Override
