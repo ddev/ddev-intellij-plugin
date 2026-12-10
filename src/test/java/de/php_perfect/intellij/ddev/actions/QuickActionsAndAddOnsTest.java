@@ -245,8 +245,12 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
     @SuppressWarnings("unchecked")
     void openProjectActionsUpdateAndPopulatePopup() throws Exception {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
-        final DdevProject projA = new DdevProject("alpha", "/tmp/alpha", "~/alpha", Description.Status.RUNNING, "running", "php", "https://alpha.ddev.site", "");
-        final DdevProject projB = new DdevProject("beta", "/tmp/beta", "~/beta", Description.Status.STOPPED, "stopped", "php", "https://beta.ddev.site", "");
+        final DdevProject projA = DdevProject.builder().name("alpha").appRoot("/tmp/alpha").shortRoot("~/alpha")
+                .status(Description.Status.RUNNING).statusDesc("running").type("php")
+                .primaryUrl("https://alpha.ddev.site").docroot("").build();
+        final DdevProject projB = DdevProject.builder().name("beta").appRoot("/tmp/beta").shortRoot("~/beta")
+                .status(Description.Status.STOPPED).statusDesc("stopped").type("php")
+                .primaryUrl("https://beta.ddev.site").docroot("").build();
         Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
                 .thenReturn(List.of(projB, projA));
 

@@ -227,8 +227,12 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void freeUpDiskSpacePowersOffDeletesImagesAndRestartsRunningProjects() throws Exception {
         Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(
-                new DdevProject("site-a", "/tmp/a", "~/a", Description.Status.RUNNING, "running", "php", "https://a.ddev.site", ""),
-                new DdevProject("site-b", "/tmp/b", "~/b", Description.Status.STOPPED, "stopped", "php", "https://b.ddev.site", "")
+                DdevProject.builder().name("site-a").appRoot("/tmp/a").shortRoot("~/a")
+                        .status(Description.Status.RUNNING).statusDesc("running").type("php")
+                        .primaryUrl("https://a.ddev.site").docroot("").build(),
+                DdevProject.builder().name("site-b").appRoot("/tmp/b").shortRoot("~/b")
+                        .status(Description.Status.STOPPED).statusDesc("stopped").type("php")
+                        .primaryUrl("https://b.ddev.site").docroot("").build()
         ));
         final CountDownLatch started = new CountDownLatch(1);
         final List<String> commands = new java.util.ArrayList<>();
