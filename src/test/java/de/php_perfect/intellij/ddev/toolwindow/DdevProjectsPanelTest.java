@@ -285,6 +285,99 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         assertThat(panel.getRootNode().getChildCount()).isZero();
     }
 
+    @Test
+    void lifecycleAndProjectActionsHandleDisabledAndNullStates() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+
+        final DdevProjectsPanel[] panelHolder = new DdevProjectsPanel[1];
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panelHolder[0] = new DdevProjectsPanel(getProject(), getTestRootDisposable());
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        final DdevProjectsPanel panel = panelHolder[0];
+
+        final DdevProject nameless = new DdevProject(null, null, null,
+                Description.Status.STOPPED, "stopped", "php", null, "");
+        final DdevProject runningOnly = new DdevProject("solo", "/tmp/solo", "~/solo",
+                Description.Status.RUNNING, "running", "php", null, "");
+        final DdevProject stopped = new DdevProject("stopped", null, null,
+                Description.Status.STOPPED, "stopped", "php", null, "");
+        final DdevProject missingConfig = new DdevProject("missing-cfg", "/tmp/does-not-exist-ddev-test", "~/missing",
+                Description.Status.STOPPED, "stopped", "php", null, "");
+
+        final DdevLifecycleActions.Start start = new DdevLifecycleActions.Start(panel);
+        final DdevLifecycleActions.Stop stop = new DdevLifecycleActions.Stop(panel);
+        final DdevLifecycleActions.Restart restart = new DdevLifecycleActions.Restart(panel);
+        final DdevLifecycleActions.StopOthers stopOthers = new DdevLifecycleActions.StopOthers(panel);
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.getTree().clearSelection();
+            assertThat(start.getActionUpdateThread()).isEqualTo(ActionUpdateThread.EDT);
+
+            for (DdevProjectAction action : List.of(start, stop, restart, stopOthers)) {
+                final AnActionEvent ev = event(action);
+                action.update(ev);
+                assertThat(ev.getPresentation().isEnabled()).isFalse();
+                action.actionPerformed(ev);
+            }
+
+            assertThat(start.isEnabledFor(null)).isFalse();
+            assertThat(start.isEnabledFor(nameless)).isFalse();
+            assertThat(stop.isEnabledFor(null)).isFalse();
+            assertThat(stop.isEnabledFor(stopped)).isFalse();
+            assertThat(restart.isEnabledFor(null)).isFalse();
+            assertThat(restart.isEnabledFor(stopped)).isFalse();
+            assertThat(stopOthers.isEnabledFor(null)).isFalse();
+            assertThat(stopOthers.isEnabledFor(runningOnly)).isFalse();
+
+            assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(null)).isFalse();
+            assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(nameless)).isFalse();
+            assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(stopped)).isFalse();
+            assertThat(panel.new OpenInNewWindowAction().isEnabledFor(null)).isFalse();
+            assertThat(panel.new OpenInNewWindowAction().isEnabledFor(stopped)).isFalse();
+            assertThat(panel.new RevealDirectoryAction().isEnabledFor(null)).isFalse();
+            assertThat(panel.new RevealDirectoryAction().isEnabledFor(stopped)).isFalse();
+            final DdevProjectsPanel.OpenConfigFileAction openConfig = panel.new OpenConfigFileAction();
+            assertThat(openConfig.isEnabledFor(null)).isFalse();
+            assertThat(openConfig.isEnabledFor(stopped)).isFalse();
+            openConfig.perform(stopped);
+            openConfig.perform(missingConfig);
+
+            final DdevProjectsPanel.OpenBrowserAction openBrowser = panel.new OpenBrowserAction();
+            final AnActionEvent browserEv = event(openBrowser);
+            openBrowser.update(browserEv);
+            assertThat(browserEv.getPresentation().isEnabled()).isFalse();
+            openBrowser.actionPerformed(browserEv);
+
+            panel.rebuildTree(List.of(runningOnly, stopped));
+            final DefaultMutableTreeNode stoppedNode = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(1);
+            panel.getTree().setSelectionPath(new TreePath(stoppedNode.getPath()));
+            assertThat(panel.selectedUrl()).isNull();
+
+            final DefaultMutableTreeNode serviceNode = new DefaultMutableTreeNode(
+                    new DdevProjectsTree.ServiceItem("mailpit", new Service("mailpit", "https://solo.ddev.site:8026", null)));
+            stoppedNode.add(serviceNode);
+            panel.getTree().setSelectionPath(new TreePath(serviceNode.getPath()));
+            final AnActionEvent serviceBrowserEv = event(openBrowser);
+            openBrowser.update(serviceBrowserEv);
+            assertThat(serviceBrowserEv.getPresentation().isEnabled()).isTrue();
+            assertThat(serviceBrowserEv.getPresentation().getText()).contains("mailpit");
+
+            panel.getTree().setSelectionPath(new TreePath(stoppedNode.getPath()));
+            TestDialogManager.setTestDialog(TestDialog.NO);
+            final DdevProjectsPanel.DeleteProjectAction deleteAction = panel.new DeleteProjectAction();
+            deleteAction.actionPerformed(event(deleteAction));
+        });
+
+        Mockito.verifyNoInteractions(this.runner);
+
+        final DdevSettingsState blankState = new DdevSettingsState();
+        blankState.projectNameFormat = "";
+        final DdevSettingsState target = new DdevSettingsState();
+        target.loadState(blankState);
+        assertThat(target.projectNameFormat).isEqualTo(DdevProjectNameFormatter.DEFAULT);
+    }
+
     private AnActionEvent event(AnAction action) {
         return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
     }

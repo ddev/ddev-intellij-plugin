@@ -21,4 +21,12 @@ final class DdevProjectNameFormatterTest {
     void unknownPersistedStyleFallsBackToTheOriginalName() {
         assertThat(DdevProjectNameFormatter.format("my-project", "Removed style")).isEqualTo("my-project");
     }
+
+    @Test
+    void handlesEmptyNamesAndConsecutiveDashes() {
+        assertThat(DdevProjectNameFormatter.format("", DdevProjectNameFormatter.SENTENCE_CASE)).isEmpty();
+        assertThat(DdevProjectNameFormatter.format("", DdevProjectNameFormatter.TITLE_CASE)).isEmpty();
+        assertThat(DdevProjectNameFormatter.format("my--project", DdevProjectNameFormatter.TITLE_CASE))
+                .isEqualTo("My  Project");
+    }
 }
