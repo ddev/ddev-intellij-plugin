@@ -163,29 +163,115 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
         final DdevPhpSdkFileTransfer transfer = new DdevPhpSdkFileTransfer(sdkData);
 
-        // Deleting before creating is a no-op
+        // Deleting before creating is a no-op for both deleteDir = true and deleteDir = false
         transfer.delete(this.getProject(), 5, true);
+        transfer.delete(this.getProject(), 5, false);
         Mockito.verify(executor, Mockito.never()).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
 
-        final String pathWithExt = transfer.createFile(this.getProject(), "probe", "php", "<?php echo 1;", 5);
-        Assertions.assertTrue(pathWithExt.startsWith("/tmp/.phpstorm_ddev_tmp/"));
-        Assertions.assertTrue(pathWithExt.endsWith("/probe.php"));
-        Mockito.verify(executor).uploadFile("web", "<?php echo 1;".getBytes(StandardCharsets.UTF_8), pathWithExt);
+        // Real PhpSdkFileTransfer contract: (project, path, content, tmpDirName, timeout)
+        final String phpSource = "<?php\n// comment with / slashes\nclass LeadTableAbstractController {}\n";
+        final String remoteFile = transfer.createFile(
+                this.getProject(),
+                "src/LeadTableAbstractController.php",
+                phpSource,
+                "phpstan",
+                5
+        );
+        Assertions.assertTrue(remoteFile.startsWith("/tmp/.phpstorm_ddev_tmp/phpstan-"));
+        Assertions.assertTrue(remoteFile.endsWith("/src/LeadTableAbstractController.php"));
+        Assertions.assertFalse(remoteFile.contains("<?php"));
+        Mockito.verify(executor).uploadFile("web", phpSource.getBytes(StandardCharsets.UTF_8), remoteFile);
 
+        // Both deleteDir = false (used by QualityToolAnnotator) and deleteDir = true remove the per-file UUID temp dir
+        final String expectedTempDir = remoteFile.substring(0, remoteFile.indexOf("/src/LeadTableAbstractController.php"));
         transfer.delete(this.getProject(), 5, false);
-        Mockito.verify(executor).deleteRemotePath(Mockito.eq("web"), Mockito.startsWith("/tmp/.phpstorm_ddev_tmp/"));
+        Mockito.verify(executor).deleteRemotePath("web", expectedTempDir);
 
-        final String pathDotExt = transfer.createFile(this.getProject(), "probe", ".inc", "x", 5);
-        Assertions.assertTrue(pathDotExt.endsWith("/probe.inc"));
-        final String pathEmptyExt = transfer.createFile(this.getProject(), "probe", "", "y", 5);
-        Assertions.assertTrue(pathEmptyExt.endsWith("/probe"));
+        // Second delete after temp dir removal is a no-op
+        transfer.delete(this.getProject(), 5, true);
+        Mockito.verifyNoMoreInteractions(executor);
 
-        // Failure handling for throwIfFailed = false vs true
+        // Windows separators, dot segments, and tmpDirName sanitization
+        final String normalizedFile = transfer.createFile(
+                this.getProject(),
+                "src\\./Controller\\Foo.php",
+                "<?php echo 1;",
+                "phpcs_temp.tmp",
+                5
+        );
+        Assertions.assertTrue(normalizedFile.startsWith("/tmp/.phpstorm_ddev_tmp/phpcs_temp.tmp-"));
+        Assertions.assertTrue(normalizedFile.endsWith("/src/Controller/Foo.php"));
+        Mockito.verify(executor).uploadFile("web", "<?php echo 1;".getBytes(StandardCharsets.UTF_8), normalizedFile);
+
+        final String normalizedTempDir = normalizedFile.substring(0, normalizedFile.indexOf("/src/Controller/Foo.php"));
+        transfer.delete(this.getProject(), 5, true);
+        Mockito.verify(executor).deleteRemotePath("web", normalizedTempDir);
+
+        final String fallbackPrefixFile = transfer.createFile(
+                this.getProject(),
+                "probe.php",
+                "x",
+                "...///",
+                5
+        );
+        Assertions.assertTrue(fallbackPrefixFile.startsWith("/tmp/.phpstorm_ddev_tmp/tmp-"));
+        Assertions.assertTrue(fallbackPrefixFile.endsWith("/probe.php"));
+
+        final String sanitizedPrefixFile = transfer.createFile(
+                this.getProject(),
+                "a:b.php",
+                "y",
+                "../PHP-CS_1.0/bad",
+                5
+        );
+        Assertions.assertTrue(sanitizedPrefixFile.startsWith("/tmp/.phpstorm_ddev_tmp/PHP-CS_1.0bad-"));
+        Assertions.assertTrue(sanitizedPrefixFile.endsWith("/a:b.php"));
+    }
+
+    @Test
+    void sdkFileTransferRejectsInvalidPathsAndCleansUpFailures() throws Exception {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+
+        final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
+        final DdevPhpSdkFileTransfer transfer = new DdevPhpSdkFileTransfer(sdkData);
+
+        // Absolute, empty, and traversal paths are rejected before any remote call
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "/etc/passwd", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "\\src\\Foo.php", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "C:\\src\\Foo.php", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "d:/src/Foo.php", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "../secret.php", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "src/../../etc/passwd", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), ".", "x", "phpstan", 5));
+
+        // ExecutionException is propagated regardless of deleteDir
+        transfer.createFile(this.getProject(), "probe.php", "y", "phpstan", 5);
         Mockito.doThrow(new ExecutionException("rm failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
-        Assertions.assertDoesNotThrow(() -> transfer.delete(this.getProject(), 5, false));
+        Assertions.assertThrows(ExecutionException.class, () -> transfer.delete(this.getProject(), 5, false));
 
-        transfer.createFile(this.getProject(), "probe", "php", "z", 5);
+        transfer.createFile(this.getProject(), "probe.php", "z", "phpstan", 5);
         Assertions.assertThrows(ExecutionException.class, () -> transfer.delete(this.getProject(), 5, true));
+
+        // Failed upload cleans up its temp directory and suppresses secondary cleanup failures
+        Mockito.reset(executor);
+        Mockito.doThrow(new IOException("write failed")).when(executor).uploadFile(Mockito.anyString(), Mockito.any(), Mockito.anyString());
+        final IOException uploadError = Assertions.assertThrows(
+                IOException.class,
+                () -> transfer.createFile(this.getProject(), "src/Fail.php", "<?php", "phpstan", 5)
+        );
+        Assertions.assertEquals(0, uploadError.getSuppressed().length);
+        Mockito.verify(executor).deleteRemotePath(Mockito.eq("web"), Mockito.startsWith("/tmp/.phpstorm_ddev_tmp/phpstan-"));
+        transfer.delete(this.getProject(), 5, true);
+        Mockito.verify(executor, Mockito.times(1)).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+
+        Mockito.doThrow(new ExecutionException("cleanup failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
+        final IOException uploadWithCleanupError = Assertions.assertThrows(
+                IOException.class,
+                () -> transfer.createFile(this.getProject(), "src/Fail.php", "<?php", "phpstan", 5)
+        );
+        Assertions.assertEquals(1, uploadWithCleanupError.getSuppressed().length);
     }
 
     @Test
