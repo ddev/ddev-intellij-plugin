@@ -10,6 +10,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.util.io.Decompressor;
+import de.php_perfect.intellij.ddev.cmd.CommandLineRedactor;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
@@ -297,7 +298,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
 
     private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Starting DDEV exec process: " + commandLine.getCommandLineString());
+            LOG.debug("Starting DDEV exec process: " + CommandLineRedactor.describe(commandLine));
         }
         try {
             return commandLine.createProcess();
@@ -327,7 +328,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
 
     private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Executing DDEV exec command: " + commandLine.getCommandLineString());
+            LOG.debug("Executing DDEV exec command: " + CommandLineRedactor.describe(commandLine));
         }
         final ProcessOutput output;
         try {

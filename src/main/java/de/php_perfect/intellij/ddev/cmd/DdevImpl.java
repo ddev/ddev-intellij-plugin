@@ -64,7 +64,7 @@ public final class DdevImpl implements Ddev {
             }
 
             if (processOutput.getExitCode() != 0) {
-                throw new CommandFailedException("Command '" + CommandLineRedactor.describe(commandLine) + "' returned non zero exit code " + processOutput,
+                throw new CommandFailedException("Command '" + CommandLineRedactor.describe(commandLine) + "' returned non zero exit code " + processOutput.getExitCode(),
                         DdevErrorOutput.extractMessage(processOutput.getStderr()));
             }
 
@@ -77,16 +77,15 @@ public final class DdevImpl implements Ddev {
     private @NotNull <T> T execute(final @NotNull String binary, final @NotNull String action, final @NotNull Type type, final @NotNull Project project, int timeout) throws CommandFailedException {
         final GeneralCommandLine commandLine = createDdevCommandLine(binary, action, project);
 
-        ProcessOutput processOutput = null;
         try {
-            processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, timeout, false);
+            final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, timeout, false);
 
             if (processOutput.isTimeout()) {
                 throw new CommandFailedException("Command timed out after " + (timeout / 1000) + " seconds: " + CommandLineRedactor.describe(commandLine) + " in " + commandLine.getWorkDirectory().getPath());
             }
 
             if (processOutput.getExitCode() != 0) {
-                throw new CommandFailedException("Command '" + CommandLineRedactor.describe(commandLine) + "' returned non zero exit code " + processOutput,
+                throw new CommandFailedException("Command '" + CommandLineRedactor.describe(commandLine) + "' returned non zero exit code " + processOutput.getExitCode(),
                         DdevErrorOutput.extractMessage(processOutput.getStderr()));
             }
 
@@ -99,7 +98,7 @@ public final class DdevImpl implements Ddev {
         } catch (ExecutionException exception) {
             throw new CommandFailedException("Failed to execute " + CommandLineRedactor.describe(commandLine), exception);
         } catch (JsonParserException exception) {
-            throw new CommandFailedException("Failed to parse output of command '" + CommandLineRedactor.describe(commandLine) + "': " + processOutput.getStdout(), exception);
+            throw new CommandFailedException("Failed to parse output of command '" + CommandLineRedactor.describe(commandLine) + "'", exception);
         }
     }
 
