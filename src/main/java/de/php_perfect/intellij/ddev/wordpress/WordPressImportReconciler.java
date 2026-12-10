@@ -20,9 +20,12 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public final class WordPressImportReconciler {
     private static final Pattern SAFE_IDENTIFIER = Pattern.compile("\\w+");
@@ -36,6 +39,11 @@ public final class WordPressImportReconciler {
             + "['when' => 'after_wp_config_load']);";
     private static final String CMD_MYSQL = "mysql";
     private static final String TABLE_OPTIONS = "options";
+    private static final List<String> PREFIXED_USERMETA_KEYS = List.of(
+            "capabilities", "user_level", "user-settings", "user-settings-time",
+            "dashboard_quick_press_last_post_id", "autosave_draft_ids",
+            "media_library_mode", "persisted_preferences"
+    );
 
     private WordPressImportReconciler() {
     }
@@ -176,17 +184,16 @@ public final class WordPressImportReconciler {
     }
 
     static @Nullable String detectPrefix(@NotNull List<String> tables) {
-        for (String table : tables) {
-            final String trimmed = table.trim();
-            if (trimmed.endsWith(TABLE_OPTIONS)) {
-                final String prefix = trimmed.substring(0, trimmed.length() - TABLE_OPTIONS.length());
-                if (SAFE_IDENTIFIER.matcher(prefix).matches()
-                        && tables.stream().map(String::trim).anyMatch((prefix + "posts")::equals)) {
-                    return prefix;
-                }
-            }
-        }
-        return null;
+        final Set<String> normalized = tables.stream().map(String::trim).collect(Collectors.toSet());
+        // Pick the shortest valid prefix so WordPress multisite tables (e.g. wp_2_options)
+        // never shadow the root prefix (wp_options).
+        return normalized.stream()
+                .filter(table -> table.endsWith(TABLE_OPTIONS))
+                .map(table -> table.substring(0, table.length() - TABLE_OPTIONS.length()))
+                .filter(prefix -> SAFE_IDENTIFIER.matcher(prefix).matches()
+                        && normalized.contains(prefix + "posts"))
+                .min(Comparator.comparingInt(String::length).thenComparing(Comparator.naturalOrder()))
+                .orElse(null);
     }
 
     static @NotNull String buildPrefixRenameSql(@NotNull List<String> tables, @NotNull String from,
@@ -195,19 +202,32 @@ public final class WordPressImportReconciler {
             throw new IllegalArgumentException("Unsafe WordPress table prefix");
         }
 
-        final ArrayList<String> statements = new ArrayList<>();
+        final List<String> renames = new ArrayList<>();
         for (String table : tables.stream().map(String::trim).sorted().toList()) {
             if (table.startsWith(from) && SAFE_IDENTIFIER.matcher(table).matches()) {
-                statements.add("RENAME TABLE `" + table + "` TO `" + to + table.substring(from.length()) + "`");
+                renames.add("`" + table + "` TO `" + to + table.substring(from.length()) + "`");
             }
         }
 
-        statements.add("UPDATE `" + to + TABLE_OPTIONS + "` SET option_name=CONCAT('" + to
-                + "', SUBSTRING(option_name," + (from.length() + 1) + ")) WHERE LEFT(option_name,"
-                + from.length() + ")='" + from + "'");
+        final List<String> statements = new ArrayList<>();
+        if (!renames.isEmpty()) {
+            // Single multi-table RENAME TABLE executes atomically in MySQL/MariaDB.
+            statements.add("RENAME TABLE " + String.join(", ", renames));
+        }
+
+        statements.add("START TRANSACTION");
+        // Only {prefix}user_roles is prefix-scoped in wp_options; core options like
+        // wp_page_for_privacy_policy always use a literal "wp_" name regardless of table prefix.
+        statements.add("UPDATE `" + to + TABLE_OPTIONS + "` SET option_name='" + to
+                + "user_roles' WHERE option_name='" + from + "user_roles'");
+
+        final String metaKeyList = PREFIXED_USERMETA_KEYS.stream()
+                .map(suffix -> "'" + from + suffix + "'")
+                .collect(Collectors.joining(", "));
         statements.add("UPDATE `" + to + "usermeta` SET meta_key=CONCAT('" + to
-                + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE LEFT(meta_key,"
-                + from.length() + ")='" + from + "'");
+                + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE meta_key IN ("
+                + metaKeyList + ")");
+        statements.add("COMMIT");
         return String.join(";", statements) + ";";
     }
 

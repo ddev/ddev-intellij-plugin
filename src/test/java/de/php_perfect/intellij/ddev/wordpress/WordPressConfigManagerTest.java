@@ -137,4 +137,15 @@ final class WordPressConfigManagerTest {
         assertThat(WordPressConfigManager.findFile(this.projectRoot, "web", "wp-content/debug.log")).isEqualTo(log);
         assertThat(this.projectRoot.resolve("wp-config.php")).doesNotExist();
     }
+
+    @Test
+    void readsDdevStockWpDebugExpressionAsEnabled() throws Exception {
+        Files.writeString(this.projectRoot.resolve("wp-config-ddev.php"), """
+                <?php
+                defined( 'WP_DEBUG' ) || define( 'WP_DEBUG', getenv( 'WP_DEBUG' ) === false || getenv( 'WP_DEBUG' ) === 'true' );
+                """);
+
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, false));
+    }
 }

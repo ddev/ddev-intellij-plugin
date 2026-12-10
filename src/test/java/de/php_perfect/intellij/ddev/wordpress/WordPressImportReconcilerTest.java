@@ -18,21 +18,26 @@ import static org.mockito.Mockito.*;
 
 final class WordPressImportReconcilerTest {
     @Test
-    void detectsPrefixOnlyForAWordPressTableSet() {
+    void detectsPrefixOnlyForAWordPressTableSetAndPrefersRootOnMultisite() {
         assertThat(WordPressImportReconciler.detectPrefix(List.of(
                 "client_options", "client_posts", "client_users"))).isEqualTo("client_");
+        assertThat(WordPressImportReconciler.detectPrefix(List.of(
+                "wp_2_options", "wp_2_posts", "wp_options", "wp_posts"))).isEqualTo("wp_");
         assertThat(WordPressImportReconciler.detectPrefix(List.of("application_options"))).isNull();
     }
 
     @Test
-    void buildsQuotedPrefixMigration() {
-        assertThat(WordPressImportReconciler.buildPrefixRenameSql(
-                List.of("client_posts", "client_options", "unrelated"), "client_", "wp_"))
-                .contains("RENAME TABLE `client_options` TO `wp_options`")
-                .contains("RENAME TABLE `client_posts` TO `wp_posts`")
+    void buildsAtomicPrefixMigrationTouchingOnlyPrefixScopedKeys() {
+        final String sql = WordPressImportReconciler.buildPrefixRenameSql(
+                List.of("client_posts", "client_options", "unrelated"), "client_", "wp_");
+        assertThat(sql)
+                .contains("RENAME TABLE `client_options` TO `wp_options`, `client_posts` TO `wp_posts`;")
                 .doesNotContain("unrelated")
-                .contains("UPDATE `wp_options`")
-                .contains("UPDATE `wp_usermeta`");
+                .contains("START TRANSACTION;")
+                .contains("UPDATE `wp_options` SET option_name='wp_user_roles' WHERE option_name='client_user_roles';")
+                .doesNotContain("LEFT(option_name")
+                .contains("WHERE meta_key IN ('client_capabilities'")
+                .contains("COMMIT;");
     }
 
     @Test

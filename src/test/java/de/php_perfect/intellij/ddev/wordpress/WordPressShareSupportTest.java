@@ -121,4 +121,27 @@ final class WordPressShareSupportTest {
         assertThat(config).hasContent("<?php\n");
         assertThat(documentRoot.resolve("wp-content/mu-plugins/ddev-intellij-share.php")).doesNotExist();
     }
+
+    @Test
+    void prefersWpConfigOverDdevConfigAndRecoversStaleSessionAfterCrash() throws Exception {
+        final Path wpConfig = this.projectRoot.resolve("wp-config.php");
+        final Path ddevConfig = this.projectRoot.resolve("wp-config-ddev.php");
+        final String wpOriginal = "<?php\ndefine( 'WP_HOME', 'https://local.ddev.site' );\n";
+        final String ddevOriginal = "<?php\ndefined( 'WP_HOME' ) || define( 'WP_HOME', 'https://local.ddev.site' );\n";
+        Files.writeString(wpConfig, wpOriginal);
+        Files.writeString(ddevConfig, ddevOriginal);
+
+        // Start share without calling close() to simulate an IDE crash mid-share.
+        final WordPressShareSupport.Session crashed = WordPressShareSupport.start(
+                this.projectRoot, "https://crashed.ngrok.app");
+        assertThat(crashed).isNotNull();
+        assertThat(ddevConfig).hasContent(ddevOriginal);
+        assertThat(wpConfig).content().contains("WP_SHARED_URL");
+
+        // Restoring stale state recovers wp-config.php and removes the mu-plugin.
+        WordPressShareSupport.restoreStaleSession(this.projectRoot);
+        assertThat(wpConfig).hasContent(wpOriginal);
+        assertThat(this.projectRoot.resolve("wp-content/mu-plugins/ddev-intellij-share.php")).doesNotExist();
+        assertThat(this.projectRoot.resolve(".ddev/.ddev-intellij-share-state.json")).doesNotExist();
+    }
 }

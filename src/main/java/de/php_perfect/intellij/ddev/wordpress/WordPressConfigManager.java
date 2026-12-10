@@ -158,7 +158,16 @@ public final class WordPressConfigManager {
 
     private static boolean isTrue(@NotNull List<String> contents, @NotNull String name) {
         final String value = constantValue(contents, name);
-        return value != null && "true".equalsIgnoreCase(value.trim());
+        if (value == null) {
+            return false;
+        }
+        final String trimmed = value.trim();
+        if ("true".equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        // DDEV's stock wp-config-ddev.php defaults WP_DEBUG to true via:
+        // getenv( 'WP_DEBUG' ) === false || getenv( 'WP_DEBUG' ) === 'true'
+        return trimmed.contains("getenv") && trimmed.contains("=== false");
     }
 
     private static boolean isFalse(@NotNull List<String> contents, @NotNull String name) {
