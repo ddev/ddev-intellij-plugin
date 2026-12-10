@@ -1,7 +1,9 @@
 package de.php_perfect.intellij.ddev.actions;
 
+import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.ui.TestInputDialog;
@@ -21,11 +23,13 @@ import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cms.CmsInstallationRecipe;
 import de.php_perfect.intellij.ddev.cms.CmsProjectInstaller;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.util.DdevProjectOpener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.nio.file.Files;
@@ -176,6 +180,87 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
         TestDialogManager.setTestDialog(TestDialog.NO);
         afterPhp.getValue().run();
         dispatchEvents();
+    }
+
+    @Test
+    void openInstalledSiteOpensBrowserAndAskAfterInstallHandlesChoices() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final CmsInstallationRecipe laravel = CmsInstallationRecipe.byId("laravel");
+        assertThat(laravel).isNotNull();
+
+        final Description description = Description.builder()
+                .name("demo")
+                .primaryUrl("https://demo.ddev.site")
+                .status(Description.Status.RUNNING)
+                .build();
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("demo")))
+                .thenReturn(description);
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            try (MockedStatic<BrowserUtil> browserMock = Mockito.mockStatic(BrowserUtil.class);
+                 MockedStatic<DdevProjectOpener> openerMock = Mockito.mockStatic(DdevProjectOpener.class)) {
+                TestDialogManager.setTestDialog(message -> 0); // Open in Browser
+                DdevAddProjectAction.askAfterCmsInstall(getProject(), this.tempDir.toString(), "demo", laravel,
+                        CmsProjectInstaller.Credentials.NONE);
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+                browserMock.verify(() -> BrowserUtil.browse("https://demo.ddev.site"));
+
+                TestDialogManager.setTestDialog(message -> 1); // Open in IDE
+                DdevAddProjectAction.askAfterCmsInstall(getProject(), this.tempDir.toString(), "demo", laravel,
+                        CmsProjectInstaller.Credentials.NONE);
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+                openerMock.verify(() -> DdevProjectOpener.openInNewWindow(this.tempDir.toString()));
+
+                TestDialogManager.setTestDialog(TestDialog.YES);
+                DdevAddProjectAction.askToOpenProject(getProject(), this.tempDir.toString(), "demo");
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+                openerMock.verify(() -> DdevProjectOpener.openInNewWindow(this.tempDir.toString()), Mockito.times(2));
+            }
+        });
+    }
+
+    @Test
+    void requestCredentialsHandlesSuccessAndCancellationPaths() {
+        final CmsInstallationRecipe wordpress = CmsInstallationRecipe.byId("wordpress");
+        assertThat(wordpress).isNotNull();
+
+        try (MockedStatic<Messages> messagesMock = Mockito.mockStatic(Messages.class)) {
+            // Cancelled at username
+            messagesMock.when(() -> Messages.showInputDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull(), Mockito.eq("admin"), Mockito.isNull())).thenReturn("");
+            assertThat(DdevAddProjectAction.requestCredentials(getProject())).isNull();
+
+            // Cancelled at password
+            messagesMock.when(() -> Messages.showInputDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull(), Mockito.eq("admin"), Mockito.isNull())).thenReturn("editor");
+            messagesMock.when(() -> Messages.showPasswordDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull())).thenReturn(null);
+            assertThat(DdevAddProjectAction.requestCredentials(getProject())).isNull();
+
+            // Cancelled at email
+            messagesMock.when(() -> Messages.showPasswordDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull())).thenReturn("s3cr3t");
+            messagesMock.when(() -> Messages.showInputDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull(), Mockito.eq("admin@example.com"), Mockito.isNull()))
+                    .thenReturn("   ");
+            assertThat(DdevAddProjectAction.requestCredentials(getProject())).isNull();
+
+            // Full success
+            messagesMock.when(() -> Messages.showInputDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull(), Mockito.eq("admin@example.com"), Mockito.isNull()))
+                    .thenReturn(" editor@example.com ");
+            final CmsProjectInstaller.Credentials credentials = DdevAddProjectAction.requestCredentials(getProject());
+            assertThat(credentials).isNotNull();
+            assertThat(credentials.username()).isEqualTo("editor");
+            assertThat(credentials.password()).isEqualTo("s3cr3t");
+            assertThat(credentials.email()).isEqualTo("editor@example.com");
+
+            // createProject aborts when credentials dialog is cancelled
+            messagesMock.when(() -> Messages.showInputDialog(Mockito.eq(getProject()), Mockito.anyString(),
+                    Mockito.anyString(), Mockito.isNull(), Mockito.eq("admin"), Mockito.isNull())).thenReturn(null);
+            DdevAddProjectAction.createProject(getProject(), this.tempDir.toString(), "wp-site", "wordpress", wordpress);
+            Mockito.verifyNoInteractions(this.runner);
+        }
     }
 
     @SuppressWarnings("unchecked")
