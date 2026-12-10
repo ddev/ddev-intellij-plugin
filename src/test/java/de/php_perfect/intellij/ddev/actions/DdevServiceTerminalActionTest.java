@@ -58,6 +58,22 @@ final class DdevServiceTerminalActionTest extends BasePlatformTestCase {
     }
 
     @Test
+    void excludesSyntheticMailpitAndMailhogEntries() {
+        final Description description = Description.builder()
+                .name("site")
+                .status(Description.Status.RUNNING)
+                .mailpitHttpUrl("http://site.ddev.site:8025")
+                .mailHogHttpUrl("http://site.ddev.site:8025")
+                .services(Map.of("web", new Service("ddev-site-web", null, null),
+                        "redis", new Service("ddev-site-redis", null, null)))
+                .build();
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDescription()).thenReturn(description);
+
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).containsExactly("redis", "web");
+    }
+
+    @Test
     void openServiceTerminalCreatesNamedSessionAndIgnoresMissingServices() {
         final DdevServiceTerminalAction action = new DdevServiceTerminalAction();
 
