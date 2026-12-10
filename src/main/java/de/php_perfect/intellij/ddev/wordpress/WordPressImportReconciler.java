@@ -25,7 +25,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 public final class WordPressImportReconciler {
-    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("[A-Za-z0-9_]+");
+    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("\\w+");
     private static final int COMMAND_TIMEOUT = 300_000;
     private static final String REGEX_SPECIAL = ".\\+*?[^]$(){}=!<>|:-";
     // An origin ends where the hostname or path segment ends; "example.com." at the end of a sentence still matches.
@@ -64,8 +64,9 @@ public final class WordPressImportReconciler {
                     return;
                 }
 
-                ApplicationManager.getApplication().invokeLater(() -> reconcileOnEdt(project, binary,
-                        workingDirectory, tables, prefix, targetPrefix, siteUrl.trim(), targetUrl));
+                final Target target = new Target(project, binary, workingDirectory);
+                ApplicationManager.getApplication().invokeLater(() -> reconcileOnEdt(
+                        target, tables, prefix, targetPrefix, siteUrl.trim(), targetUrl));
             } catch (CommandFailedException | ExecutionException exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
                         DdevIntegrationBundle.message("wordpress.import.inspect.failed"),
@@ -74,19 +75,23 @@ public final class WordPressImportReconciler {
         });
     }
 
-    static void reconcileOnEdt(@NotNull Project project, @NotNull String binary,
-                               @NotNull String workingDirectory, @NotNull List<String> tables,
-                               @NotNull String prefix, @NotNull String targetPrefix, @NotNull String siteUrl,
-                               @NotNull String targetUrl) {
+    record Target(@NotNull Project project, @NotNull String binary, @NotNull String workingDirectory) {
+    }
+
+    static void reconcileOnEdt(@NotNull Target target, @NotNull List<String> tables,
+                               @NotNull String prefix, @NotNull String targetPrefix,
+                               @NotNull String siteUrl, @NotNull String targetUrl) {
+        final Project project = target.project();
         final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        final Runnable reconcileUrl = () -> reconcileUrl(project, binary, workingDirectory, siteUrl, targetUrl);
+        final Runnable reconcileUrl = () -> reconcileUrl(project, target.binary(), target.workingDirectory(),
+                siteUrl, targetUrl);
 
         if (!targetPrefix.equals(prefix)) {
             if (shouldApply(project, WordPressImportPolicy.fromValue(settings.wordpressTablePrefixImportPolicy),
                     DdevIntegrationBundle.message("wordpress.import.prefix.message", prefix, targetPrefix), true)) {
                 final String sql = buildPrefixRenameSql(tables, prefix, targetPrefix);
                 if (!sql.isBlank()) {
-                    runOnSuccess(project, binary, workingDirectory, "Update WordPress table prefix",
+                    runOnSuccess(project, target.binary(), target.workingDirectory(), "Update WordPress table prefix",
                             List.of(CMD_MYSQL, "-e", sql), reconcileUrl);
                 }
             }
@@ -154,12 +159,12 @@ public final class WordPressImportReconciler {
     }
 
     static void persistPolicyChoice(@NotNull DdevSettingsState settings, int choice, boolean prefixPolicy) {
-        final String newValue;
-        if (choice == 2) {
-            newValue = WordPressImportPolicy.ALWAYS.value();
-        } else if (choice == 3) {
-            newValue = WordPressImportPolicy.NEVER.value();
-        } else {
+        final String newValue = switch (choice) {
+            case 2 -> WordPressImportPolicy.ALWAYS.value();
+            case 3 -> WordPressImportPolicy.NEVER.value();
+            default -> null;
+        };
+        if (newValue == null) {
             return;
         }
 
@@ -207,7 +212,15 @@ public final class WordPressImportReconciler {
     }
 
     private static @NotNull String normalizeUrl(@NotNull String url) {
-        return url.replaceFirst("^https?://", "").replaceFirst("/+$", "");
+        return stripTrailingSlashes(url.replaceFirst("^https?://", ""));
+    }
+
+    private static @NotNull String stripTrailingSlashes(@NotNull String value) {
+        int end = value.length();
+        while (end > 0 && value.charAt(end - 1) == '/') {
+            end--;
+        }
+        return value.substring(0, end);
     }
 
     /**
@@ -220,7 +233,7 @@ public final class WordPressImportReconciler {
     static @NotNull List<List<String>> buildSearchReplaceCommands(@NotNull String siteUrl,
                                                                    @NotNull String targetUrl) {
         final String host = quoteUrlPath(normalizeUrl(siteUrl)) + ORIGIN_END;
-        final String target = targetUrl.replaceFirst("/+$", "");
+        final String target = stripTrailingSlashes(targetUrl);
         final int schemeEnd = target.indexOf("://");
         final String targetScheme = schemeEnd < 0 ? "https" : target.substring(0, schemeEnd);
         final String targetHost = normalizeUrl(target);

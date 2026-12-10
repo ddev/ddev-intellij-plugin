@@ -26,9 +26,9 @@ public final class WordPressConfigManager {
      * that file, and wp-config.php overrides its guarded definitions.
      */
     private static final String DDEV_GENERATED_SIGNATURE = "#ddev-generated";
-    private static final Pattern DDEV_GENERATED_HEADER = Pattern.compile("(?m)^[\\t #*/]*" + DDEV_GENERATED_SIGNATURE + "[^\\r\\n]*\\R?"
-            + "(?:^[\\t *]*ddev manages this file[^\\r\\n]*\\R?)?"
-            + "(?:^[\\t *]*It is recommended that you leave this file alone\\.[\\t ]*\\R?)?");
+    private static final Pattern DDEV_GENERATED_LINE = Pattern.compile("(?m)^[\\t #*/]*" + DDEV_GENERATED_SIGNATURE + "[^\\r\\n]*\\R?");
+    private static final Pattern DDEV_MANAGES_LINE = Pattern.compile("(?m)^[\\t *]*ddev manages this file[^\\r\\n]*\\R?");
+    private static final Pattern DDEV_LEAVE_ALONE_LINE = Pattern.compile("(?m)^[\\t *]*It is recommended that you leave this file alone\\.[\\t ]*\\R?");
 
     public enum DebugMode {
         ENABLED,
@@ -147,7 +147,13 @@ public final class WordPressConfigManager {
     }
 
     private static @NotNull String takeOwnership(@NotNull String content) {
-        return DDEV_GENERATED_HEADER.matcher(content).replaceAll("");
+        final Matcher signature = DDEV_GENERATED_LINE.matcher(content);
+        if (!signature.find()) {
+            return content;
+        }
+        String result = signature.replaceAll("");
+        result = DDEV_MANAGES_LINE.matcher(result).replaceAll("");
+        return DDEV_LEAVE_ALONE_LINE.matcher(result).replaceAll("");
     }
 
     private static boolean isTrue(@NotNull List<String> contents, @NotNull String name) {

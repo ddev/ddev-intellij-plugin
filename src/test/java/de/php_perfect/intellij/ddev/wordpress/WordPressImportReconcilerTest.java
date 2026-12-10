@@ -37,8 +37,9 @@ final class WordPressImportReconcilerTest {
 
     @Test
     void rejectsUnsafePrefixes() {
+        final List<String> tables = List.of("wp_options");
         assertThatThrownBy(() -> WordPressImportReconciler.buildPrefixRenameSql(
-                List.of("wp_options"), "wp_; DROP TABLE users", "wp_"))
+                tables, "wp_; DROP TABLE users", "wp_"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -117,20 +118,21 @@ final class WordPressImportReconcilerTest {
         when(project.getService(Runner.class)).thenReturn(runner);
         final List<String> tables = List.of("client_options", "client_posts", "client_users", "client_usermeta");
         final String url = "https://local.ddev.site";
-        WordPressImportReconciler.reconcileOnEdt(project, "ddev", "/project", tables, "client_", "client_", url, url);
+        final WordPressImportReconciler.Target target = new WordPressImportReconciler.Target(project, "ddev", "/project");
+        WordPressImportReconciler.reconcileOnEdt(target, tables, "client_", "client_", url, url);
         final var command = ArgumentCaptor.forClass(GeneralCommandLine.class);
         verify(runner).runOnSuccess(command.capture(), anyString(), isNull());
         assertThat(command.getValue().getParametersList().getList()).containsExactly("wp", "rewrite", "flush");
 
         clearInvocations(runner);
-        WordPressImportReconciler.reconcileOnEdt(project, "ddev", "/project", tables, "client_", "site_", url, url);
+        WordPressImportReconciler.reconcileOnEdt(target, tables, "client_", "site_", url, url);
         verify(runner).runOnSuccess(command.capture(), anyString(), any(Runnable.class));
         assertThat(command.getValue().getParametersList().getList().getLast())
                 .contains("RENAME TABLE `client_options` TO `site_options`").doesNotContain("`wp_");
 
         clearInvocations(runner);
         settings.wordpressTablePrefixImportPolicy = "Never";
-        WordPressImportReconciler.reconcileOnEdt(project, "ddev", "/project", tables, "client_", "site_", url, url);
+        WordPressImportReconciler.reconcileOnEdt(target, tables, "client_", "site_", url, url);
         verifyNoInteractions(runner);
     }
 
@@ -153,8 +155,9 @@ final class WordPressImportReconcilerTest {
             return null;
         }).when(runner).runOnSuccess(any(), anyString(), any());
 
+        final WordPressImportReconciler.Target target = new WordPressImportReconciler.Target(project, "ddev", "/project");
         settings.wordpressUrlImportPolicy = "Always";
-        WordPressImportReconciler.reconcileOnEdt(project, "ddev", "/project", List.of("wp_options", "wp_posts"),
+        WordPressImportReconciler.reconcileOnEdt(target, List.of("wp_options", "wp_posts"),
                 "wp_", "wp_", "https://prod.example.com", "https://local.ddev.site");
         assertThat(executed).hasSize(3);
         assertThat(executed.get(0)).contains("wp search-replace");
@@ -163,7 +166,7 @@ final class WordPressImportReconcilerTest {
 
         executed.clear();
         settings.wordpressUrlImportPolicy = "Never";
-        WordPressImportReconciler.reconcileOnEdt(project, "ddev", "/project", List.of("wp_options", "wp_posts"),
+        WordPressImportReconciler.reconcileOnEdt(target, List.of("wp_options", "wp_posts"),
                 "wp_", "wp_", "https://prod.example.com", "https://local.ddev.site");
         assertThat(executed).containsExactly("ddev wp rewrite flush");
 

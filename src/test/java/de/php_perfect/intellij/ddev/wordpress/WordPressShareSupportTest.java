@@ -45,9 +45,13 @@ final class WordPressShareSupportTest {
     @Test
     void neutralisesGuardedDdevDefinitionsWhileSharing() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config-ddev.php");
-        final String original = "<?php\nif (getenv('IS_DDEV_PROJECT') == 'true') {\n"
-                + "    defined('WP_HOME') || define('WP_HOME', 'https://local.ddev.site');\n"
-                + "    defined('WP_SITEURL') || define('WP_SITEURL', WP_HOME . \"/\");\n}\n";
+        final String original = """
+                <?php
+                if (getenv('IS_DDEV_PROJECT') == 'true') {
+                    defined('WP_HOME') || define('WP_HOME', 'https://local.ddev.site');
+                    defined('WP_SITEURL') || define('WP_SITEURL', WP_HOME . "/");
+                }
+                """;
         Files.writeString(config, original);
 
         try (var session = WordPressShareSupport.start(this.projectRoot, "https://public.ngrok.app")) {
@@ -81,11 +85,17 @@ final class WordPressShareSupportTest {
     @Test
     void restoresConditionalDefinitionsInPlaceWithOriginalLineEndings() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config.php");
-        final String original = "<?php\r\n/** Site configuration. */\r\ndeclare(strict_types=1);\r\n"
-                + "if (getenv('IS_DDEV_PROJECT') === 'true') {\r\n"
-                + "    define( 'WP_HOME', 'https://local.ddev.site' );\r\n"
-                + "} else {\r\n    define( 'WP_HOME', 'https://production.example' );\r\n}\r\n"
-                + "require_once ABSPATH . 'wp-settings.php';\r\n";
+        final String original = """
+                <?php
+                /** Site configuration. */
+                declare(strict_types=1);
+                if (getenv('IS_DDEV_PROJECT') === 'true') {
+                    define( 'WP_HOME', 'https://local.ddev.site' );
+                } else {
+                    define( 'WP_HOME', 'https://production.example' );
+                }
+                require_once ABSPATH . 'wp-settings.php';
+                """.replace("\n", "\r\n");
         Files.writeString(config, original);
         try (var session = WordPressShareSupport.start(this.projectRoot, "https://public.ngrok.app")) {
             assertThat(session).isNotNull();
