@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.Executor;
 import com.intellij.openapi.project.Project;
 import com.intellij.terminal.TerminalShellCommandHandler;
+import de.php_perfect.intellij.ddev.actions.DdevDeleteAction;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -68,7 +69,7 @@ public final class DdevShellCommandHandlerImpl implements TerminalShellCommandHa
             case STOP -> ddevRunner.stop(project);
             case RESTART -> ddevRunner.restart(project);
             case POWER_OFF -> ddevRunner.powerOff(project);
-            case DELETE -> ddevRunner.delete(project);
+            case DELETE -> DdevDeleteAction.confirmAndDelete(project);
             case SHARE -> ddevRunner.share(project);
             case CONFIG -> ddevRunner.config(project);
         }

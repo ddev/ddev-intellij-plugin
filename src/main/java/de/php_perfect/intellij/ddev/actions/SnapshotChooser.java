@@ -103,7 +103,7 @@ public final class SnapshotChooser {
 
             @Override
             public void onSuccess() {
-                if (this.snapshots == null) {
+                if (project.isDisposed() || this.snapshots == null) {
                     return;
                 }
 

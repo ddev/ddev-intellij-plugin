@@ -24,6 +24,17 @@ final class SnapshotFileManagerTest {
     }
 
     @Test
+    void doesNotDeleteSnapshotsWithCollidingPrefixNames() throws Exception {
+        final Path snapshots = Files.createDirectories(this.projectRoot.resolve(".ddev/db_snapshots"));
+        final Path exact = Files.createFile(snapshots.resolve("backup-mariadb_10.11.gz"));
+        final Path colliding = Files.createFile(snapshots.resolve("backup-mariadb_10-mariadb_10.11.gz"));
+
+        assertThat(SnapshotFileManager.deleteSnapshot(this.projectRoot, "backup")).isTrue();
+        assertThat(exact).doesNotExist();
+        assertThat(colliding).exists();
+    }
+
+    @Test
     void reportsMissingSnapshotWithoutTouchingTheDirectory() throws Exception {
         final Path snapshots = Files.createDirectories(this.projectRoot.resolve(".ddev/db_snapshots"));
 

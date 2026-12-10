@@ -96,6 +96,9 @@ public final class DatabaseOpener {
         }
 
         ApplicationManager.getApplication().invokeLater(() -> {
+            if (project.isDisposed()) {
+                return;
+            }
             if (!MessageDialogBuilder.yesNo(
                     DdevIntegrationBundle.message("database.addOn.install.title", manager.label()),
                     DdevIntegrationBundle.message("database.addOn.install.message", manager.label(), name)

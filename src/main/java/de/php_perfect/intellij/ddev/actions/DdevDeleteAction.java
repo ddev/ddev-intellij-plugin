@@ -13,6 +13,10 @@ import org.jetbrains.annotations.NotNull;
 public final class DdevDeleteAction extends DdevRunAction {
     @Override
     protected void run(@NotNull Project project) {
+        confirmAndDelete(project);
+    }
+
+    public static void confirmAndDelete(@NotNull Project project) {
         final Description description = DdevStateManager.getInstance(project).getState().getDescription();
         final String projectName = description != null && description.getName() != null
                 ? description.getName()

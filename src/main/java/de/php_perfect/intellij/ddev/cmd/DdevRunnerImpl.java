@@ -8,6 +8,7 @@ import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
@@ -79,10 +80,17 @@ public final class DdevRunnerImpl implements DdevRunner {
             commandLine.addParameters(FLAG_OMIT_SNAPSHOT);
         }
 
-        runner.runOnSuccess(commandLine, title, () -> {
-            this.deleteDdevFolderIfConfigured(project, project.getBasePath());
-            this.updateDescription(project);
-        });
+        final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
+        runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (deleteDdevFolder) {
+                this.deleteDdevFolder(project.getBasePath());
+                if (!project.isDisposed()) {
+                    DdevStateManager.getInstance(project).updateConfiguration();
+                }
+            } else if (!project.isDisposed()) {
+                DdevStateManager.getInstance(project).updateDescription();
+            }
+        }));
     }
 
     @Override
@@ -124,7 +132,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
         final Runner runner = Runner.getInstance(project);
         runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters("restore", snapshotName),
-                title, () -> this.updateDescription(project));
+                title, () -> this.runAfterTargetCommand(project, workingDirectory, null));
     }
 
     @Override
@@ -212,10 +220,22 @@ public final class DdevRunnerImpl implements DdevRunner {
             commandLine.addParameters(FLAG_OMIT_SNAPSHOT);
         }
 
-        runner.runOnSuccess(commandLine, title, () -> {
-            this.deleteDdevFolderIfConfigured(project, workingDirectory);
-            this.runAfterProjectCommand(project, afterCompletion);
-        });
+        final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
+        runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (deleteDdevFolder) {
+                this.deleteDdevFolder(workingDirectory);
+            }
+            if (!project.isDisposed()) {
+                if (deleteDdevFolder && targetsIdeProject(project, workingDirectory)) {
+                    DdevStateManager.getInstance(project).updateConfiguration();
+                } else {
+                    DdevStateManager.getInstance(project).updateDescription();
+                }
+            }
+            if (afterCompletion != null) {
+                afterCompletion.run();
+            }
+        }));
     }
 
     private void runAfterProjectCommand(@NotNull Project project, @Nullable Runnable afterCompletion) {
@@ -257,15 +277,18 @@ public final class DdevRunnerImpl implements DdevRunner {
         ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).updateConfiguration());
     }
 
-    private void deleteDdevFolderIfConfigured(@NotNull Project project, @Nullable String workingDirectory) {
-        if (!DdevSettingsState.getInstance(project).deleteDdevFolderOnDelete || workingDirectory == null) {
+    private void deleteDdevFolder(@Nullable String workingDirectory) {
+        if (workingDirectory == null) {
             return;
         }
 
         try {
-            DdevProjectFiles.deleteDdevConfig(Path.of(workingDirectory));
+            final Path root = Path.of(workingDirectory);
+            if (DdevProjectFiles.deleteDdevConfig(root)) {
+                LocalFileSystem.getInstance().refreshAndFindFileByNioFile(root);
+            }
         } catch (IOException exception) {
-            LOG.debug("Unable to delete .ddev directory in " + workingDirectory, exception);
+            LOG.warn("Unable to delete .ddev directory in " + workingDirectory, exception);
         }
     }
 

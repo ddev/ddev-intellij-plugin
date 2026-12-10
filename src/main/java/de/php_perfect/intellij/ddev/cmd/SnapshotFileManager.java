@@ -16,7 +16,7 @@ public final class SnapshotFileManager {
     /** A snapshot is stored as {@code <name>-<database type>_<version>.gz} in {@code .ddev/db_snapshots}. */
     public static boolean deleteSnapshot(@NotNull Path projectRoot, @NotNull String name) throws IOException {
         final Path snapshotDir = projectRoot.resolve(".ddev").resolve("db_snapshots");
-        final Pattern filePattern = Pattern.compile(Pattern.quote(name) + "-(mysql|mariadb|postgres)_.+");
+        final Pattern filePattern = Pattern.compile(Pattern.quote(name) + "-(?:mysql|mariadb|postgres)_[^-]+(?:-snapshot)?\\.gz$");
         boolean deleted = false;
 
         if (!Files.isDirectory(snapshotDir)) {
