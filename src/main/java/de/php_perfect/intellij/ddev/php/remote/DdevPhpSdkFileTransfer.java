@@ -47,8 +47,8 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
                 .append(normalizedPath)
                 .toString();
 
-        DdevContainerExecutor.getInstance(project).uploadFile(service, content.getBytes(StandardCharsets.UTF_8), filePath);
         this.remoteTempDir = tempDir;
+        DdevContainerExecutor.getInstance(project).uploadFile(service, content.getBytes(StandardCharsets.UTF_8), filePath);
         return filePath;
     }
 
@@ -68,8 +68,7 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
 
     static @NotNull String normalizeRelativePath(@NotNull String path) throws IOException {
         final String unixPath = path.replace('\\', '/');
-        if ((!unixPath.isEmpty() && unixPath.charAt(0) == '/')
-                || (unixPath.length() >= 2 && unixPath.charAt(1) == ':')) {
+        if (isAbsolutePath(unixPath)) {
             throw new IOException("Path must be relative: " + path);
         }
         final String[] rawSegments = unixPath.split("/");
@@ -89,6 +88,20 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
         return String.join("/", segments);
     }
 
+    private static boolean isAbsolutePath(@NotNull String unixPath) {
+        if (!unixPath.isEmpty() && unixPath.charAt(0) == '/') {
+            return true;
+        }
+        return unixPath.length() >= 3
+                && isAsciiLetter(unixPath.charAt(0))
+                && unixPath.charAt(1) == ':'
+                && unixPath.charAt(2) == '/';
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
     static @NotNull String sanitizeTmpDirName(@NotNull String tmpDirName) {
         final StringBuilder sanitized = new StringBuilder(tmpDirName.length());
         for (int i = 0; i < tmpDirName.length(); i++) {
@@ -101,8 +114,7 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
     }
 
     private static boolean isAllowedTmpDirChar(char c) {
-        return (c >= 'a' && c <= 'z')
-                || (c >= 'A' && c <= 'Z')
+        return isAsciiLetter(c)
                 || (c >= '0' && c <= '9')
                 || c == '_'
                 || c == '-';

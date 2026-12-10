@@ -219,17 +219,19 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
 
         final String sanitizedPrefixFile = transfer.createFile(
                 this.getProject(),
-                "probe.php",
+                "a:b.php",
                 "y",
                 "../PHP-CS_1.0/bad",
                 5
         );
         Assertions.assertTrue(sanitizedPrefixFile.startsWith("/tmp/.phpstorm_ddev_tmp/PHP-CS_1.0bad-"));
+        Assertions.assertTrue(sanitizedPrefixFile.endsWith("/a:b.php"));
 
         // Absolute, empty, and traversal paths are rejected before any remote call
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "/etc/passwd", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "\\src\\Foo.php", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "C:\\src\\Foo.php", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "d:/src/Foo.php", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "../secret.php", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "src/../../etc/passwd", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "", "x", "phpstan", 5));
