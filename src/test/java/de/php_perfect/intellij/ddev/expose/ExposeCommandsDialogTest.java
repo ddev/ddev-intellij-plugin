@@ -4,7 +4,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,21 +22,21 @@ final class ExposeCommandsDialogTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>();
         DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>();
     }
 
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>();
         DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>();
         super.tearDown();
     }
 
     @Test
     void editsProjectAndGlobalScopesAndValidatesCustomEntries() {
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
         DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>(List.of("drush"));
 
         EdtTestUtil.runInEdtAndWait(() -> {
@@ -63,7 +63,7 @@ final class ExposeCommandsDialogTest extends BasePlatformTestCase {
             dialog.doOKAction();
         });
 
-        assertThat(DdevSettingsState.getInstance(getProject()).exposedCommands)
+        assertThat(DdevWorkspaceSettings.getInstance(getProject()).exposedCommands)
                 .containsExactlyInAnyOrder("wp", "/usr/bin/sqlite3");
         assertThat(DdevApplicationSettings.getInstance().exposedCommands)
                 .containsExactlyInAnyOrder("drush", "phpstan");

@@ -80,6 +80,13 @@ final class LauncherWriter {
         return files;
     }
 
+    static void clear(@NotNull Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+        removeStaleFiles(directory, Map.of());
+    }
+
     private static void removeStaleFiles(@NotNull Path directory, @NotNull Map<String, String> files) throws IOException {
         try (DirectoryStream<Path> existing = Files.newDirectoryStream(directory)) {
             for (Path file : existing) {
