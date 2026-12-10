@@ -158,6 +158,21 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     }
 
     @Test
+    void applyAllowsUnrelatedChangesWhenStoredBinaryIsStale() throws Exception {
+        this.settings.ddevBinary = "/stale/ddev";
+        this.processExecutor().addProcessOutput("/stale/ddev --version",
+                new ProcessOutput("", "command not found", 127, false, false));
+        this.configurable.reset();
+        this.checkbox("Watch DDEV state").setSelected(!this.settings.watchDdev);
+
+        this.configurable.apply();
+
+        Assertions.assertEquals("/stale/ddev", this.settings.ddevBinary);
+        Mockito.verify(this.stateWatcher).stopWatching();
+        Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
     void recreatedComponentShowsFreshForm() {
         this.binaryField().setText("/unsaved/ddev");
 

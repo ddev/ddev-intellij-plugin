@@ -61,13 +61,13 @@ public final class DdevSettingsConfigurable implements Configurable {
 
     @Override
     public void apply() throws ConfigurationException {
+        DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
         String newBinary = this.ddevSettingsComponent.getDdevBinary();
 
-        if (!newBinary.isEmpty()) {
+        if (!newBinary.isEmpty() && !newBinary.equals(settings.ddevBinary)) {
             verifyBinary(newBinary);
         }
 
-        DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
         settings.ddevBinary = newBinary;
         settings.checkForUpdates = this.ddevSettingsComponent.getCheckForUpdatedStatus();
         settings.watchDdev = this.ddevSettingsComponent.getWatchDdevCheckboxStatus();
