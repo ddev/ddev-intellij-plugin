@@ -1,7 +1,6 @@
 package de.php_perfect.intellij.ddev.expose;
 
 import com.intellij.execution.ExecutionException;
-import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.application.ApplicationManager;
@@ -26,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 final class ExposedLaunchersTest extends BasePlatformTestCase {
     @Override
@@ -116,15 +116,22 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
 
             executor.addProcessOutput("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
                     new ProcessOutput("", "", 0, false, false));
-            ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)));
+            assertThatCode(() -> ExposedLaunchers.makeExecutableInWsl(
+                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher))))
+                    .doesNotThrowAnyException();
 
             executor.addProcessOutput("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
                     new ProcessOutput("", "denied", 1, false, false));
-            ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)));
+            assertThatCode(() -> ExposedLaunchers.makeExecutableInWsl(
+                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher))))
+                    .doesNotThrowAnyException();
 
             executor.addProcessFailure("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
                     new ExecutionException("chmod failed", new RuntimeException()));
-            ExposedLaunchers.makeExecutableInWsl("\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)));
+            assertThatCode(() -> ExposedLaunchers.makeExecutableInWsl(
+                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher))))
+                    .doesNotThrowAnyException();
+            wslPath.verify(() -> WslPath.parseWindowsUncPath(wslLauncher), Mockito.times(3));
         }
     }
 
