@@ -92,37 +92,22 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
     }
 
     @Test
-    void panelLoadsProjectsHandlesServicesFilteringAndLifecycleActions() throws Exception {
+    void panelLoadsProjectsAndRunsLifecycleAndFilterActions() throws Exception {
         final String basePath = Objects.requireNonNull(getProject().getBasePath());
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
 
-        final DdevProject runningA = new DdevProject("site-a", basePath, "~/site-a",
-                Description.Status.RUNNING, "running", "php", "https://site-a.ddev.site", "");
-        final DdevProject runningB = new DdevProject("site-b", "/tmp/site-b", "~/site-b",
-                Description.Status.RUNNING, "running", "drupal", "https://site-b.ddev.site", "");
-        final DdevProject stoppedC = new DdevProject("site-c", "/tmp/site-c", "~/site-c",
-                Description.Status.STOPPED, "stopped", "wordpress", null, "");
+        final DdevProject runningA = project("site-a", basePath, "~/site-a",
+                Description.Status.RUNNING, "running", "php", "https://site-a.ddev.site");
+        final DdevProject runningB = project("site-b", "/tmp/site-b", "~/site-b",
+                Description.Status.RUNNING, "running", "drupal", "https://site-b.ddev.site");
+        final DdevProject stoppedC = project("site-c", "/tmp/site-c", "~/site-c",
+                Description.Status.STOPPED, "stopped", "wordpress", null);
         Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
                 .thenReturn(List.of(runningA, runningB, stoppedC));
-        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a")))
-                .thenReturn(Description.builder()
-                        .name("site-a")
-                        .services(Map.of(
-                                "web", new Service("web", "https://site-a.ddev.site", null),
-                                "mailpit", new Service("mailpit", "https://site-a.ddev.site:8026", "http://site-a.ddev.site:8025")
-                        ))
-                        .build());
 
-        final DdevProjectsPanel[] panelHolder = new DdevProjectsPanel[1];
-        ApplicationManager.getApplication().invokeAndWait(() -> {
-            panelHolder[0] = new DdevProjectsPanel(getProject(), getTestRootDisposable());
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
-        });
-        final DdevProjectsPanel panel = panelHolder[0];
-
+        final DdevProjectsPanel panel = createPanel();
         assertThat(panel.getRootNode().getChildCount()).isEqualTo(3);
 
-        // Select running project A and check lifecycle actions
         final DefaultMutableTreeNode nodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
         final DefaultMutableTreeNode nodeC = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(2);
         ApplicationManager.getApplication().invokeAndWait(() -> {
@@ -148,14 +133,12 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             restart.actionPerformed(event(restart));
             stopOthers.actionPerformed(event(stopOthers));
 
-            // Select stopped project C -> Start enabled, Stop disabled
             panel.getTree().setSelectionPath(new TreePath(nodeC.getPath()));
             final AnActionEvent startCEv = event(start);
             start.update(startCEv);
             assertThat(startCEv.getPresentation().isEnabled()).isTrue();
             start.actionPerformed(startCEv);
 
-            // Toggle current project only
             final DdevLifecycleActions.ToggleCurrentProjectOnly toggle = new DdevLifecycleActions.ToggleCurrentProjectOnly(panel);
             assertThat(toggle.getActionUpdateThread()).isEqualTo(ActionUpdateThread.EDT);
             assertThat(toggle.isSelected(event(toggle))).isFalse();
@@ -169,14 +152,37 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         Mockito.verify(this.runner).restartProject(Mockito.eq(getProject()), Mockito.eq("site-a"), Mockito.any());
         Mockito.verify(this.runner).stopProjects(Mockito.eq(getProject()), Mockito.eq(List.of("site-b")), Mockito.any());
         Mockito.verify(this.runner).startProject(Mockito.eq(getProject()), Mockito.eq("site-c"), Mockito.any());
+    }
 
-        // Load services for site-a and verify Mailpit node + OpenBrowserAction update
-        final DefaultMutableTreeNode refreshedNodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
-        final DefaultMutableTreeNode servicesNode = (DefaultMutableTreeNode) refreshedNodeA.getChildAt(2);
+    @Test
+    void panelLoadsServicesHandlesConfigDeleteAndFailures() throws Exception {
+        final String basePath = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+
+        final DdevProject runningA = project("site-a", basePath, "~/site-a",
+                Description.Status.RUNNING, "running", "php", "https://site-a.ddev.site");
+        final DdevProject runningB = project("site-b", "/tmp/site-b", "~/site-b",
+                Description.Status.RUNNING, "running", "drupal", "https://site-b.ddev.site");
+        final DdevProject stoppedC = project("site-c", "/tmp/site-c", "~/site-c",
+                Description.Status.STOPPED, "stopped", "wordpress", null);
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(List.of(runningA, runningB, stoppedC));
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a")))
+                .thenReturn(Description.builder()
+                        .name("site-a")
+                        .services(Map.of(
+                                "web", new Service("web", "https://site-a.ddev.site", null),
+                                "mailpit", new Service("mailpit", "https://site-a.ddev.site:8026", "http://site-a.ddev.site:8025")
+                        ))
+                        .build());
+
+        final DdevProjectsPanel panel = createPanel();
+        final DefaultMutableTreeNode nodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+        final DefaultMutableTreeNode servicesNode = (DefaultMutableTreeNode) nodeA.getChildAt(2);
         final DdevProjectsTree.ServicesGroup group = (DdevProjectsTree.ServicesGroup) servicesNode.getUserObject();
 
         ApplicationManager.getApplication().invokeAndWait(() -> {
-            panel.getTree().expandPath(new TreePath(refreshedNodeA.getPath()));
+            panel.getTree().expandPath(new TreePath(nodeA.getPath()));
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
             panel.loadServices(servicesNode, group);
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
@@ -187,14 +193,12 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         assertThat(mailpit.name).isEqualTo("mailpit");
         assertThat(mailpit.getUrl()).isEqualTo("https://site-a.ddev.site:8026");
 
-        // Rebuild preserves expanded and selected paths
         ApplicationManager.getApplication().invokeAndWait(() -> {
             panel.getTree().setSelectionPath(new TreePath(mailpitNode.getPath()));
             panel.rebuildTree(List.of(runningA, runningB, stoppedC));
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
         });
 
-        // Re-select and test no-services & failed-services branches
         final DefaultMutableTreeNode nodeB = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(1);
         final DefaultMutableTreeNode servicesNodeB = (DefaultMutableTreeNode) nodeB.getChildAt(2);
         final DdevProjectsTree.ServicesGroup groupB = (DdevProjectsTree.ServicesGroup) servicesNodeB.getUserObject();
@@ -231,7 +235,6 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             assertThat(panel.new RevealDirectoryAction().isEnabledFor(runningA)).isTrue();
         });
 
-        // Open config file and delete project actions
         final Path configPath = Path.of(basePath, ".ddev", "config.yaml");
         Files.createDirectories(configPath.getParent());
         Files.writeString(configPath, "name: site-a\n");
@@ -254,7 +257,6 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             Files.deleteIfExists(configPath);
         }
 
-        // Render all node types cleanly
         final DdevProjectsTree.Renderer renderer = new DdevProjectsTree.Renderer(getProject());
         for (Object item : List.of(
                 runningA,
@@ -270,7 +272,6 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             renderer.customizeCellRenderer(panel.getTree(), new DefaultMutableTreeNode(item), false, false, true, 0, false);
         }
 
-        // Simulate list failure
         Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
                 .thenThrow(new CommandFailedException("failed"));
         ApplicationManager.getApplication().invokeAndWait(() -> {
@@ -279,31 +280,19 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         });
         assertThat(panel.getRootNode().getChildCount()).isZero();
 
-        // Simulate missing binary
         DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
         ApplicationManager.getApplication().invokeAndWait(panel::refresh);
         assertThat(panel.getRootNode().getChildCount()).isZero();
     }
 
     @Test
-    void lifecycleAndProjectActionsHandleDisabledAndNullStates() {
+    void lifecycleActionsHandleDisabledAndNullStates() {
         DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        final DdevProjectsPanel panel = createPanel();
 
-        final DdevProjectsPanel[] panelHolder = new DdevProjectsPanel[1];
-        ApplicationManager.getApplication().invokeAndWait(() -> {
-            panelHolder[0] = new DdevProjectsPanel(getProject(), getTestRootDisposable());
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
-        });
-        final DdevProjectsPanel panel = panelHolder[0];
-
-        final DdevProject nameless = new DdevProject(null, null, null,
-                Description.Status.STOPPED, "stopped", "php", null, "");
-        final DdevProject runningOnly = new DdevProject("solo", "/tmp/solo", "~/solo",
-                Description.Status.RUNNING, "running", "php", null, "");
-        final DdevProject stopped = new DdevProject("stopped", null, null,
-                Description.Status.STOPPED, "stopped", "php", null, "");
-        final DdevProject missingConfig = new DdevProject("missing-cfg", "/tmp/does-not-exist-ddev-test", "~/missing",
-                Description.Status.STOPPED, "stopped", "php", null, "");
+        final DdevProject nameless = project(null, null, null, Description.Status.STOPPED, "stopped", "php", null);
+        final DdevProject runningOnly = project("solo", "/tmp/solo", "~/solo", Description.Status.RUNNING, "running", "php", null);
+        final DdevProject stopped = project("stopped", null, null, Description.Status.STOPPED, "stopped", "php", null);
 
         final DdevLifecycleActions.Start start = new DdevLifecycleActions.Start(panel);
         final DdevLifecycleActions.Stop stop = new DdevLifecycleActions.Stop(panel);
@@ -329,7 +318,23 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             assertThat(restart.isEnabledFor(stopped)).isFalse();
             assertThat(stopOthers.isEnabledFor(null)).isFalse();
             assertThat(stopOthers.isEnabledFor(runningOnly)).isFalse();
+        });
 
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void projectActionsAndBrowserHandleMissingDataAndCancelledDelete() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        final DdevProjectsPanel panel = createPanel();
+
+        final DdevProject nameless = project(null, null, null, Description.Status.STOPPED, "stopped", "php", null);
+        final DdevProject runningOnly = project("solo", "/tmp/solo", "~/solo", Description.Status.RUNNING, "running", "php", null);
+        final DdevProject stopped = project("stopped", null, null, Description.Status.STOPPED, "stopped", "php", null);
+        final DdevProject missingConfig = project("missing-cfg", "/tmp/does-not-exist-ddev-test", "~/missing",
+                Description.Status.STOPPED, "stopped", "php", null);
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
             assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(null)).isFalse();
             assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(nameless)).isFalse();
             assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(stopped)).isFalse();
@@ -376,6 +381,24 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         final DdevSettingsState target = new DdevSettingsState();
         target.loadState(blankState);
         assertThat(target.projectNameFormat).isEqualTo(DdevProjectNameFormatter.DEFAULT);
+    }
+
+    private DdevProjectsPanel createPanel() {
+        final DdevProjectsPanel[] panelHolder = new DdevProjectsPanel[1];
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panelHolder[0] = new DdevProjectsPanel(getProject(), getTestRootDisposable());
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        return panelHolder[0];
+    }
+
+    private static DdevProject project(String name, String appRoot, String shortRoot, Description.Status status,
+                                       String statusDesc, String type, String primaryUrl) {
+        return DdevProject.builder()
+                .name(name).appRoot(appRoot).shortRoot(shortRoot)
+                .status(status).statusDesc(statusDesc).type(type)
+                .primaryUrl(primaryUrl).docroot("")
+                .build();
     }
 
     private AnActionEvent event(AnAction action) {
