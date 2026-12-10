@@ -181,11 +181,23 @@ final class DdevImplTest extends BasePlatformTestCase {
 
     @Test
     void describeWithInvalidJson() {
-        this.executor().addProcessOutput("ddev describe --json-output", new ProcessOutput("not json", "", 0, false, false));
+        this.executor().addProcessOutput("ddev describe --json-output",
+                new ProcessOutput("{\"dbinfo\":{\"password\":\"leaked-secret\"}} not json", "", 0, false, false));
 
         final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
-        Assertions.assertTrue(exception.getMessage().endsWith("not json"));
+        Assertions.assertTrue(exception.getMessage().contains("Failed to parse output"));
+        Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
         Assertions.assertNotNull(exception.getCause());
+    }
+
+    @Test
+    void describeNonZeroExitDoesNotLeakStdout() {
+        this.executor().addProcessOutput("ddev describe --json-output",
+                new ProcessOutput("{\"dbinfo\":{\"password\":\"leaked-secret\"}}", "command failed", 1, false, false));
+
+        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
+        Assertions.assertTrue(exception.getMessage().contains("exit code 1"));
+        Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
     }
 
     private MockProcessExecutor executor() {

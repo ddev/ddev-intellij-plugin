@@ -21,6 +21,40 @@ final class CommandLineRedactorTest {
     }
 
     @Test
+    void redactsShortOptionsEnvAssignmentsAndComplexUrls() {
+        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "exec",
+                "-p", "short-pass",
+                "MYSQL_PWD=env-secret",
+                "API_TOKEN=tok-123",
+                "APP_ENV=local",
+                "mysql://admin:p@ss@word@127.0.0.1:3306/app",
+                "https://ghp_onlytoken@github.com/ddev/repo.git",
+                "https://example.com/no-creds");
+
+        final String description = CommandLineRedactor.describe(commandLine);
+
+        assertThat(description)
+                .contains("-p <redacted>")
+                .contains("MYSQL_PWD=<redacted>")
+                .contains("API_TOKEN=<redacted>")
+                .contains("APP_ENV=local")
+                .contains("mysql://admin:<redacted>@127.0.0.1:3306/app")
+                .contains("https://<redacted>@github.com/ddev/repo.git")
+                .contains("https://example.com/no-creds")
+                .doesNotContain("short-pass", "env-secret", "tok-123", "p@ss@word", "ghp_onlytoken");
+    }
+
+    @Test
+    void leavesNonSchemeAndInvalidUrlStringsIntact() {
+        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "exec",
+                "123://not-a-scheme@host", "://missing-scheme@host", "--=ignored", "-");
+
+        final String description = CommandLineRedactor.describe(commandLine);
+
+        assertThat(description).contains("123://not-a-scheme@host", "://missing-scheme@host");
+    }
+
+    @Test
     void databaseDiagnosticsNeverContainThePassword() {
         final DatabaseInfo info = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306,
                 "db", "db", "db", "super-secret", 32770);
