@@ -12,7 +12,9 @@ import java.util.Set;
 /** Produces diagnostic command lines without exposing credentials. */
 public final class CommandLineRedactor {
     private static final String REDACTED = "<redacted>";
+    private static final int MAX_SHELL_DEPTH = 4;
     private static final Set<String> SENSITIVE_SHORT_OPTIONS = Set.of("-p");
+    private static final Set<String> SHELL_COMMAND_FLAGS = Set.of("-c", "-lc", "-ic", "-lic");
     private static final List<String> SENSITIVE_KEY_MARKERS = List.of(
             "password", "passwd", "pass", "pwd", "secret", "token", "api_key", "api-key", "apikey", "auth"
     );
@@ -23,25 +25,138 @@ public final class CommandLineRedactor {
     public static @NotNull String describe(@NotNull GeneralCommandLine commandLine) {
         final List<String> parts = new ArrayList<>();
         parts.add(commandLine.getExePath());
-        final List<String> parameters = commandLine.getParametersList().getList();
+        parts.addAll(redactTokens(commandLine.getParametersList().getList(), 0));
+        return ParametersListUtil.join(parts);
+    }
+
+    private static @NotNull List<String> redactTokens(@NotNull List<String> tokens, int depth) {
+        final List<String> result = new ArrayList<>(tokens.size());
         boolean redactNext = false;
-        for (String parameter : parameters) {
+        boolean nextIsShellCommand = false;
+        boolean afterDoubleDash = false;
+
+        for (int i = 0; i < tokens.size(); i++) {
+            final String token = tokens.get(i);
             if (redactNext) {
-                parts.add(REDACTED);
+                result.add(REDACTED);
                 redactNext = false;
+                continue;
+            }
+            if (nextIsShellCommand) {
+                nextIsShellCommand = false;
+                result.add(redactShellCommand(token, depth));
+                continue;
+            }
+            if ("--".equals(token)) {
+                afterDoubleDash = true;
+                result.add(token);
+                continue;
+            }
+            if (!afterDoubleDash && SHELL_COMMAND_FLAGS.contains(token)) {
+                nextIsShellCommand = true;
+                result.add(token);
+                continue;
+            }
+            // ddev exec ... -- "<posixCommand>" passes the entire container command as one shell string.
+            if (afterDoubleDash && i == tokens.size() - 1 && depth < MAX_SHELL_DEPTH && looksLikeShellCommand(token)) {
+                result.add(redactShellCommand(token, depth));
+                continue;
+            }
+
+            final String redactedAssignment = redactSensitiveAssignment(token);
+            if (redactedAssignment != null) {
+                result.add(redactedAssignment);
+            } else if (isSensitiveOption(token)) {
+                result.add(token);
+                redactNext = true;
             } else {
-                final String redactedAssignment = redactSensitiveAssignment(parameter);
-                if (redactedAssignment != null) {
-                    parts.add(redactedAssignment);
-                } else if (isSensitiveOption(parameter)) {
-                    parts.add(parameter);
-                    redactNext = true;
+                result.add(redactUrlCredentials(token));
+            }
+        }
+        return result;
+    }
+
+    private static @NotNull String redactShellCommand(@NotNull String command, int depth) {
+        if (depth >= MAX_SHELL_DEPTH) {
+            return redactUrlCredentials(command);
+        }
+        final List<String> innerTokens = tokenizePosixShell(command);
+        if (innerTokens.isEmpty()) {
+            return command;
+        }
+        return ParametersListUtil.join(redactTokens(innerTokens, depth + 1));
+    }
+
+    private static boolean looksLikeShellCommand(@NotNull String token) {
+        for (int i = 0; i < token.length(); i++) {
+            final char ch = token.charAt(i);
+            if (Character.isWhitespace(ch) || ch == '\'' || ch == '"' || ch == ';') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Tokenizes a POSIX shell command string (handling single quotes, double quotes, and backslash
+     * escapes) so nested assignments, flags, and URLs inside {@code ddev exec -- <cmd>} and
+     * {@code bash -c <cmd>} can be redacted token-by-token.
+     */
+    static @NotNull List<String> tokenizePosixShell(@NotNull String command) {
+        final List<String> tokens = new ArrayList<>();
+        final StringBuilder current = new StringBuilder();
+        boolean inToken = false;
+        boolean inSingle = false;
+        boolean inDouble = false;
+
+        for (int i = 0; i < command.length(); i++) {
+            final char ch = command.charAt(i);
+            if (inSingle) {
+                if (ch == '\'') {
+                    inSingle = false;
                 } else {
-                    parts.add(redactUrlCredentials(parameter));
+                    current.append(ch);
+                }
+            } else if (inDouble) {
+                if (ch == '"') {
+                    inDouble = false;
+                } else if (ch == '\\' && i + 1 < command.length()) {
+                    final char next = command.charAt(i + 1);
+                    if (next == '"' || next == '\\' || next == '$' || next == '`') {
+                        current.append(next);
+                        i++;
+                    } else {
+                        current.append(ch);
+                    }
+                } else {
+                    current.append(ch);
+                }
+            } else {
+                if (Character.isWhitespace(ch)) {
+                    if (inToken) {
+                        tokens.add(current.toString());
+                        current.setLength(0);
+                        inToken = false;
+                    }
+                } else if (ch == '\'') {
+                    inSingle = true;
+                    inToken = true;
+                } else if (ch == '"') {
+                    inDouble = true;
+                    inToken = true;
+                } else if (ch == '\\' && i + 1 < command.length()) {
+                    current.append(command.charAt(++i));
+                    inToken = true;
+                } else {
+                    current.append(ch);
+                    inToken = true;
                 }
             }
         }
-        return ParametersListUtil.join(parts);
+        if (inToken) {
+            tokens.add(current.toString());
+        }
+        return tokens;
     }
 
     private static String redactSensitiveAssignment(@NotNull String parameter) {
@@ -134,7 +249,9 @@ public final class CommandLineRedactor {
     private static int findAuthorityEnd(@NotNull String text, int start) {
         for (int i = start; i < text.length(); i++) {
             final char ch = text.charAt(i);
-            if (ch == '/' || ch == '?' || ch == '#' || Character.isWhitespace(ch)) {
+            if (ch == '/' || ch == '?' || ch == '#' || ch == '\'' || ch == '"'
+                    || ch == ';' || ch == ',' || ch == ')' || ch == ']' || ch == '>'
+                    || Character.isWhitespace(ch)) {
                 return i;
             }
         }
