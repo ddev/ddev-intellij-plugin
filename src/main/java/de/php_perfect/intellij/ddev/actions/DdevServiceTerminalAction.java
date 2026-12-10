@@ -17,8 +17,7 @@ import java.util.List;
 import java.util.Set;
 
 public final class DdevServiceTerminalAction extends DdevAwareAction {
-    // Mailpit and MailHog are synthetic entries added by Description.getServices() for browser URLs;
-    // they run inside the web container and are not separate `ddev ssh -s` targets.
+    // Mailpit and MailHog are synthetic browser-URL entries that run inside the web container rather than separate containers.
     private static final @NotNull Set<String> NON_CONTAINER_SERVICES = Set.of("mailhog", "mailpit");
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
