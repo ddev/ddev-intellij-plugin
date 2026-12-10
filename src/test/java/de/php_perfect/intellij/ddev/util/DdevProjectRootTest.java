@@ -67,4 +67,38 @@ final class DdevProjectRootTest {
         assertThat(DdevProjectRoot.of(project))
                 .isEqualTo(FileUtil.toSystemIndependentName(projectRoot.toString()));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void refreshUpdatesCachedRootAtomically() throws Exception {
+        final Path projectRoot = this.temp.resolve("refreshed-site");
+        final Path sub = Files.createDirectories(projectRoot.resolve("sub"));
+        final Project project = Mockito.mock(Project.class);
+        final Map<Key<?>, Object> userData = new HashMap<>();
+        Mockito.when(project.getBasePath()).thenReturn(FileUtil.toSystemIndependentName(sub.toString()));
+        Mockito.when(project.getUserData(Mockito.any(Key.class)))
+                .thenAnswer(inv -> userData.get(inv.getArgument(0)));
+        Mockito.doAnswer(inv -> {
+            userData.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(project).putUserData(Mockito.any(Key.class), Mockito.any());
+
+        final String expectedSub = FileUtil.toSystemIndependentName(sub.toString());
+        assertThat(DdevProjectRoot.of(project)).isEqualTo(expectedSub);
+
+        Files.createDirectories(projectRoot.resolve(".ddev"));
+        Files.writeString(projectRoot.resolve(".ddev/config.yaml"), "name: refreshed\n");
+        assertThat(DdevProjectRoot.of(project)).isEqualTo(expectedSub);
+
+        final String expectedRoot = FileUtil.toSystemIndependentName(projectRoot.toString());
+        assertThat(DdevProjectRoot.refresh(project)).isEqualTo(expectedRoot);
+        assertThat(DdevProjectRoot.of(project)).isEqualTo(expectedRoot);
+    }
+
+    @Test
+    void handlesBlankAndInvalidPathsWithoutWalkingCwd() {
+        assertThat(DdevProjectRoot.find("")).isEmpty();
+        assertThat(DdevProjectRoot.find("   ")).isEqualTo("   ");
+        assertThat(DdevProjectRoot.find("bad\0path")).isEqualTo("bad\0path");
+    }
 }
