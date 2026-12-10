@@ -1,11 +1,16 @@
 package de.php_perfect.intellij.ddev.notification;
 
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationsManager;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -113,6 +118,39 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(1, notifications);
         assertTrue(notifications[0].getContent().contains("&lt;failed&gt;"));
+    }
+
+    @Test
+    void notifyLegacyBinaryIgnoredEscapesPathAndAppliesOverrideOnAction() {
+        Project project = getProject();
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(project);
+        workspaceSettings.ddevBinary = "";
+        workspaceSettings.legacyBinaryMigrated = false;
+
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertEmpty(notifications);
+
+        new DdevNotifierImpl(project).notifyLegacyBinaryIgnored("/opt/<custom>/ddev");
+
+        this.waitForEventQueue();
+
+        notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("/opt/&lt;custom&gt;/ddev"));
+        assertSize(2, notifications[0].getActions());
+
+        AnAction useAction = notifications[0].getActions().get(0);
+        ((NotificationAction) useAction).actionPerformed(
+                TestActionEvent.createTestEvent(useAction, SimpleDataContext.getProjectContext(project)),
+                notifications[0]
+        );
+
+        assertEquals("/opt/<custom>/ddev", workspaceSettings.ddevBinary);
+        assertTrue(workspaceSettings.legacyBinaryMigrated);
+
+        workspaceSettings.ddevBinary = "";
+        workspaceSettings.legacyBinaryMigrated = false;
     }
 
     @Test

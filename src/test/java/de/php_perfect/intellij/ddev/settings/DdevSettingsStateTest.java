@@ -55,7 +55,18 @@ final class DdevSettingsStateTest {
         final DdevWorkspaceSettings loaded = new DdevWorkspaceSettings();
         loaded.loadState(stored);
 
+        Assertions.assertSame(loaded, loaded.getState());
         Assertions.assertEquals("/custom/bin/ddev", loaded.ddevBinary);
         Assertions.assertTrue(loaded.legacyBinaryMigrated);
+
+        final DdevWorkspaceSettings withNull = new DdevWorkspaceSettings();
+        withNull.ddevBinary = null;
+        loaded.loadState(withNull);
+        Assertions.assertEquals("", loaded.ddevBinary);
+
+        final DdevSettingsState state = new DdevSettingsState();
+        state.setDdevBinary(null);
+        Assertions.assertEquals("", state.getDdevBinary());
+        Assertions.assertEquals("", state.getLegacyDdevBinary());
     }
 }
