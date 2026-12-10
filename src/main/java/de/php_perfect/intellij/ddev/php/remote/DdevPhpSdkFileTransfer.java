@@ -37,8 +37,16 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
         final String normalizedPath = normalizeRelativePath(path);
         final String dirPrefix = sanitizeTmpDirName(tmpDirName);
         final String service = DdevPhpRemoteProcessManager.resolveServiceName(this.sdkData);
-        final String tempDir = REMOTE_TMP_ROOT + "/" + dirPrefix + "-" + UUID.randomUUID();
-        final String filePath = tempDir + "/" + normalizedPath;
+        final String tempDir = new StringBuilder(REMOTE_TMP_ROOT)
+                .append('/')
+                .append(dirPrefix)
+                .append('-')
+                .append(UUID.randomUUID())
+                .toString();
+        final String filePath = new StringBuilder(tempDir)
+                .append('/')
+                .append(normalizedPath)
+                .toString();
 
         this.remoteTempDir = tempDir;
         this.remoteFilePath = filePath;
