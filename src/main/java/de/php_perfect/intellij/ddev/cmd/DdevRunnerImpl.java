@@ -38,6 +38,10 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final String CMD_XDEBUG = "xdebug";
     private static final String CMD_ADD_ON = "add-on";
     private static final String CMD_SNAPSHOT = "snapshot";
+    // Valid DDEV project name: valid DNS hostname chars, no leading/trailing hyphen or dot.
+    private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
+    private static final Pattern OMIT_DB_PATTERN = Pattern.compile("(?m)^\\s*-\\s*[\"']?db[\"']?\\s*$");
+    private static final Pattern OMIT_DB_INLINE_PATTERN = Pattern.compile("(?m)^omit_containers\\s*:\\s*\\[[^\\]]*\\bdb\\b[^\\]]*]");
     private static final String FLAG_YES = "--yes";
     private static final String KEY_RUN_START = "ddev.run.start";
     private static final String KEY_RUN_RESTART = "ddev.run.restart";
@@ -151,6 +155,12 @@ public final class DdevRunnerImpl implements DdevRunner {
 
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             final List<String> restart = listRunningProjects(binary, project);
+            if (restart == null) {
+                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                        DdevIntegrationBundle.message("freeUpDiskSpace.listFailed"),
+                        DdevIntegrationBundle.message("ddev.run.freeUpDiskSpace")));
+                return;
+            }
             final Runner runner = Runner.getInstance(project);
             final String title = DdevIntegrationBundle.message("ddev.run.freeUpDiskSpace");
             final Runnable restartProjects = () -> {
@@ -177,7 +187,7 @@ public final class DdevRunnerImpl implements DdevRunner {
                              @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.installAddOn", addOnName);
         final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_ADD_ON, project, workingDirectory).withParameters("get", addOnName), title,
+        runner.runOnSuccess(this.createCommandLine(CMD_ADD_ON, project, workingDirectory).withParameters("get", addOnName), title,
                 () -> this.runAfterTargetCommand(project, workingDirectory, afterCompletion));
     }
 
@@ -195,19 +205,30 @@ public final class DdevRunnerImpl implements DdevRunner {
                 () -> this.runAfterTargetCommand(project, workingDirectory, afterCompletion));
     }
 
+    public static boolean isValidProjectName(@Nullable String name) {
+        return name != null && !name.contains("..") && VALID_PROJECT_NAME.matcher(name).matches();
+    }
+
     @Override
     public void renameProject(@NotNull Project project, @Nullable String workingDirectory,
                               @NotNull String currentName, @NotNull String newName,
                               @Nullable Runnable afterCompletion) {
+        if (!isValidProjectName(newName)) {
+            ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                    DdevIntegrationBundle.message("renameProject.invalidName", newName),
+                    DdevIntegrationBundle.message("renameProject.title")));
+            return;
+        }
         final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
         if (binary == null) {
             return;
         }
 
+        final String targetDir = workingDirectory != null ? workingDirectory : project.getBasePath();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
-                final boolean hasDatabase = Ddev.getInstance().describeProject(binary, project, currentName)
-                        .getDatabaseInfo() != null;
+                final Description description = Ddev.getInstance().describeProject(binary, project, currentName);
+                final boolean hasDatabase = hasDatabase(description, targetDir);
                 ApplicationManager.getApplication().invokeLater(() -> this.runRenameProject(project,
                         workingDirectory, currentName, newName, hasDatabase, afterCompletion));
             } catch (CommandFailedException exception) {
@@ -218,6 +239,34 @@ public final class DdevRunnerImpl implements DdevRunner {
         });
     }
 
+    static boolean hasDatabase(@NotNull Description description, @Nullable String workingDirectory) {
+        if (description.getDatabaseInfo() != null) {
+            return true;
+        }
+        // Stopped projects omit dbinfo from `ddev describe -j`, so snapshot unless `db` is explicitly omitted.
+        if (description.getStatus() == Description.Status.RUNNING) {
+            return false;
+        }
+        return !isDatabaseOmitted(workingDirectory);
+    }
+
+    private static boolean isDatabaseOmitted(@Nullable String workingDirectory) {
+        if (workingDirectory == null) {
+            return false;
+        }
+        final Path config = Path.of(workingDirectory, ".ddev", "config.yaml");
+        if (!Files.isRegularFile(config)) {
+            return false;
+        }
+        try {
+            final String content = Files.readString(config);
+            return OMIT_DB_INLINE_PATTERN.matcher(content).find()
+                    || (content.contains("omit_containers:") && OMIT_DB_PATTERN.matcher(content).find());
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
     @Override
     public void updateConfig(@NotNull Project project, @NotNull String... configArguments) {
         this.updateConfig(project, null, null, configArguments);
@@ -226,11 +275,30 @@ public final class DdevRunnerImpl implements DdevRunner {
     @Override
     public void updateConfig(@NotNull Project project, @Nullable String workingDirectory, @Nullable Runnable afterCompletion,
                              @NotNull String... configArguments) {
+        if (targetsIdeProject(project, workingDirectory)) {
+            final Description description = DdevStateManager.getInstance(project).getState().getDescription();
+            final boolean wasRunning = description != null && description.getStatus() == Description.Status.RUNNING;
+            this.runUpdateConfig(project, workingDirectory, wasRunning, afterCompletion, configArguments);
+            return;
+        }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            final boolean wasRunning = isExternalProjectRunning(project, workingDirectory);
+            this.runUpdateConfig(project, workingDirectory, wasRunning, afterCompletion, configArguments);
+        });
+    }
+
+    private void runUpdateConfig(@NotNull Project project, @Nullable String workingDirectory, boolean wasRunning,
+                                 @Nullable Runnable afterCompletion, @NotNull String... configArguments) {
         final String title = DdevIntegrationBundle.message(KEY_RUN_CONFIG);
         final Runner runner = Runner.getInstance(project);
         runner.runOnSuccess(this.createCommandLine(CMD_CONFIG, project, workingDirectory).withParameters(configArguments), title, () -> {
             if (targetsIdeProject(project, workingDirectory)) {
                 this.updateConfiguration(project);
+            }
+
+            if (!wasRunning) {
+                this.runAfterTargetCommand(project, workingDirectory, afterCompletion);
+                return;
             }
 
             final String restartTitle = DdevIntegrationBundle.message(KEY_RUN_RESTART);
@@ -239,7 +307,20 @@ public final class DdevRunnerImpl implements DdevRunner {
         });
     }
 
-    private static @NotNull List<String> listRunningProjects(@NotNull String binary, @NotNull Project project) {
+    private static boolean isExternalProjectRunning(@NotNull Project project, @Nullable String workingDirectory) {
+        final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
+        if (binary == null || workingDirectory == null) {
+            return false;
+        }
+        try {
+            return Ddev.getInstance().listProjects(binary, project).stream()
+                    .anyMatch(item -> item.isRunning() && FileUtil.pathsEqual(workingDirectory, item.getAppRoot()));
+        } catch (CommandFailedException exception) {
+            return false;
+        }
+    }
+
+    private static @Nullable List<String> listRunningProjects(@NotNull String binary, @NotNull Project project) {
         try {
             return Ddev.getInstance().listProjects(binary, project).stream()
                     .filter(DdevProject::isRunning)
@@ -247,7 +328,7 @@ public final class DdevRunnerImpl implements DdevRunner {
                     .filter(Objects::nonNull)
                     .toList();
         } catch (CommandFailedException exception) {
-            return List.of();
+            return null;
         }
     }
 
@@ -256,21 +337,27 @@ public final class DdevRunnerImpl implements DdevRunner {
                                   @Nullable Runnable afterCompletion) {
         final Runner runner = Runner.getInstance(project);
         final String snapshotName = "rename__" + System.currentTimeMillis();
-        final Runnable stopOldProject = () -> runner.runOnSuccess(
+        final Runnable notifyFailed = () -> Messages.showErrorDialog(project,
+                DdevIntegrationBundle.message("renameProject.failed", newName),
+                DdevIntegrationBundle.message("renameProject.title"));
+        final Runnable stopOldProject = () -> runner.runWithOutcome(
                 this.createCommandLine(CMD_STOP, project).withParameters("--unlist", currentName),
                 DdevIntegrationBundle.message("ddev.run.renameProject.stop", currentName),
-                () -> runner.runOnSuccess(this.createCommandLine(CMD_CONFIG, project, workingDirectory)
+                () -> runner.runWithOutcome(this.createCommandLine(CMD_CONFIG, project, workingDirectory)
                                 .withParameters("--project-name=" + newName),
                         DdevIntegrationBundle.message("ddev.run.renameProject", newName),
-                        () -> runner.runOnSuccess(this.createCommandLine(CMD_START, project, workingDirectory),
+                        () -> runner.runWithOutcome(this.createCommandLine(CMD_START, project, workingDirectory),
                                 DdevIntegrationBundle.message(KEY_RUN_START),
                                 () -> finishRenameProject(project, workingDirectory, snapshotName, hasDatabase,
-                                        afterCompletion))));
+                                        afterCompletion),
+                                notifyFailed),
+                        notifyFailed),
+                notifyFailed);
 
         if (hasDatabase) {
-            runner.runOnSuccess(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)
+            runner.runWithOutcome(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)
                             .withParameters("--name", snapshotName),
-                    DdevIntegrationBundle.message("ddev.run.renameProject.snapshot"), stopOldProject);
+                    DdevIntegrationBundle.message("ddev.run.renameProject.snapshot"), stopOldProject, notifyFailed);
         } else {
             stopOldProject.run();
         }

@@ -61,7 +61,7 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, this.ddev, getTestRootDisposable());
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevConfigOptionsLoader.class, this.optionsLoader, getTestRootDisposable());
         ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, this.notifier, getTestRootDisposable());
-        Mockito.when(this.optionsLoader.load(Mockito.any(ProgressIndicator.class))).thenReturn(
+        Mockito.when(this.optionsLoader.load(Mockito.eq(getProject()), Mockito.any(ProgressIndicator.class))).thenReturn(
                 new DdevConfigOptions(List.of("php"), List.of("8.3", "8.2"), List.of("22", "20"), List.of("nginx-fpm", "apache-fpm"), List.of("mariadb:10.11")));
     }
 

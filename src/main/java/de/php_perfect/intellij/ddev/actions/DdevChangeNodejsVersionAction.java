@@ -27,7 +27,7 @@ public final class DdevChangeNodejsVersionAction extends DdevRunAction {
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                this.options = DdevConfigOptionsLoader.getInstance().load(indicator);
+                this.options = DdevConfigOptionsLoader.getInstance().load(project, indicator);
             }
 
             @Override

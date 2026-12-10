@@ -184,7 +184,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
         ddevRunner.installAddOn(getProject(), "ddev/ddev-redis");
         final ArgumentCaptor<GeneralCommandLine> installCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
-        Mockito.verify(this.runner).run(installCaptor.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-redis"), Mockito.any(Runnable.class));
+        Mockito.verify(this.runner).runOnSuccess(installCaptor.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-redis"), Mockito.any(Runnable.class));
         Assertions.assertEquals("ddev add-on get ddev/ddev-redis", installCaptor.getValue().getCommandLineString());
 
         ddevRunner.removeAddOn(getProject(), "redis");
@@ -194,7 +194,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void updateConfigUpdatesConfigurationAndRestarts() throws Exception {
+    void updateConfigUpdatesConfigurationAndRestartsOnlyWhenRunning() throws Exception {
         final CountDownLatch configUpdated = new CountDownLatch(1);
         final CountDownLatch descUpdated = new CountDownLatch(1);
         Mockito.doAnswer(inv -> {
@@ -206,6 +206,9 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return null;
         }).when(this.stateManager).updateDescription();
 
+        // Running project restarts after config
+        Mockito.when(this.stateManager.getState().getDescription())
+                .thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
         final ArgumentCaptor<GeneralCommandLine> configCmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterConfig = ArgumentCaptor.forClass(Runnable.class);
         new DdevRunnerImpl().updateConfig(getProject(), "--php-version=8.3");
@@ -222,6 +225,16 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         afterRestart.getValue().run();
         Assertions.assertTrue(configUpdated.await(10, TimeUnit.SECONDS));
         Assertions.assertTrue(descUpdated.await(10, TimeUnit.SECONDS));
+
+        // Stopped project does NOT restart
+        Mockito.reset(this.runner);
+        Mockito.when(this.stateManager.getState().getDescription())
+                .thenReturn(Description.builder().name("my-site").status(Description.Status.STOPPED).build());
+        final ArgumentCaptor<Runnable> afterStoppedConfig = ArgumentCaptor.forClass(Runnable.class);
+        new DdevRunnerImpl().updateConfig(getProject(), "--php-version=8.4");
+        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.eq("DDEV Config"), afterStoppedConfig.capture());
+        afterStoppedConfig.getValue().run();
+        Mockito.verify(this.runner, Mockito.never()).runOnSuccess(Mockito.any(), Mockito.eq("DDEV Restart"), Mockito.any());
     }
 
     @Test
@@ -271,6 +284,11 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
                 commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
                 inv.getArgument(2, Runnable.class).run();
                 return null;
+            }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+            Mockito.doAnswer(inv -> {
+                commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+                inv.getArgument(2, Runnable.class).run();
+                return null;
             }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
 
             new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", done::countDown);
@@ -293,16 +311,17 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameProjectWithoutDatabaseSkipsSnapshotsAndHandlesInspectFailure() throws Exception {
+    void renameProjectSnapshotsStoppedProjectAndSkipsRunningWithoutDbAndValidatesName() throws Exception {
+        // Running project with no dbinfo skips snapshots
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "no-db"))
-                .thenReturn(Description.builder().name("no-db").build());
+                .thenReturn(Description.builder().name("no-db").status(Description.Status.RUNNING).build());
         final List<String> commands = new java.util.ArrayList<>();
         final CountDownLatch done = new CountDownLatch(1);
         Mockito.doAnswer(inv -> {
             commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
             inv.getArgument(2, Runnable.class).run();
             return null;
-        }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+        }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
 
         new DdevRunnerImpl().renameProject(getProject(), null, "no-db", "renamed", done::countDown);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
@@ -310,6 +329,24 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return done.getCount() == 0;
         });
         Assertions.assertEquals(List.of("ddev stop --unlist no-db", "ddev config --project-name=renamed", "ddev start"), commands);
+
+        // Stopped project without dbinfo still snapshots (unless omit_containers includes db)
+        Assertions.assertTrue(DdevRunnerImpl.hasDatabase(
+                Description.builder().name("stopped-site").status(Description.Status.STOPPED).build(), null));
+
+        // Invalid project name shows error and does not invoke DDEV
+        final CountDownLatch invalidShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(msg -> {
+            invalidShown.countDown();
+            return 0;
+        });
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().renameProject(getProject(), null, "no-db", "bad name!", null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return invalidShown.getCount() == 0;
+        });
+        Mockito.verifyNoInteractions(this.runner);
 
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "broken"))
                 .thenThrow(new CommandFailedException("boom"));
@@ -326,25 +363,21 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void freeUpDiskSpaceHandlesEmptyRunningListAndFailure() throws Exception {
+    void freeUpDiskSpaceAbortsWhenListProjectsFails() throws Exception {
         Mockito.when(this.ddev.listProjects("ddev", getProject())).thenThrow(new CommandFailedException("boom"));
-        final CountDownLatch refreshed = new CountDownLatch(1);
-        Mockito.doAnswer(inv -> {
-            refreshed.countDown();
-            return null;
-        }).when(this.stateManager).updateDescription();
-        Mockito.doAnswer(inv -> {
-            inv.getArgument(2, Runnable.class).run();
-            return null;
-        }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
-        Mockito.doAnswer(inv -> {
-            inv.getArgument(2, Runnable.class).run();
-            return null;
-        }).when(this.runner).run(Mockito.any(), Mockito.anyString(), Mockito.any());
+        final CountDownLatch errorShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(msg -> {
+            errorShown.countDown();
+            return 0;
+        });
 
         new DdevRunnerImpl().freeUpDiskSpace(getProject());
 
-        Assertions.assertTrue(refreshed.await(10, TimeUnit.SECONDS));
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return errorShown.getCount() == 0;
+        });
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     private Runnable runConfig(String expectedCommandLine) {

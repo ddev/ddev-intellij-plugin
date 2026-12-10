@@ -41,41 +41,51 @@ final class DdevUpgradeListenerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void reportsOnlyTheFirstSightingOfANewerVersion() {
+    void reportsOnlyTheFirstSightingOfANewerVersionPerBinary() {
         final PropertiesComponent properties = properties();
 
-        assertThat(DdevUpgradeListener.recordVersion(properties, new Version("v1.24.10"))).isNull();
-        assertThat(DdevUpgradeListener.recordVersion(properties, new Version("v1.25.0"))).isEqualTo("v1.24.10");
-        assertThat(DdevUpgradeListener.recordVersion(properties, new Version("v1.25.0"))).isNull();
+        assertThat(DdevUpgradeListener.recordVersion(properties, "/opt/brew/ddev", new Version("v1.24.10"))).isNull();
+        assertThat(DdevUpgradeListener.recordVersion(properties, "/opt/brew/ddev", new Version("v1.25.0"))).isEqualTo("v1.24.10");
+        assertThat(DdevUpgradeListener.recordVersion(properties, "/opt/brew/ddev", new Version("v1.25.0"))).isNull();
+        // A different project using an older custom binary does not reset the brew binary's stored version.
+        assertThat(DdevUpgradeListener.recordVersion(properties, "/custom/ddev", new Version("v1.24.0"))).isNull();
+        assertThat(DdevUpgradeListener.recordVersion(properties, "/opt/brew/ddev", new Version("v1.25.0"))).isNull();
     }
 
     @Test
     void aDowngradeOrInvalidStoredVersionIsNotReported() {
         final PropertiesComponent properties = properties();
 
-        DdevUpgradeListener.recordVersion(properties, new Version("v1.25.0"));
-        assertThat(DdevUpgradeListener.recordVersion(properties, new Version("v1.24.10"))).isNull();
+        DdevUpgradeListener.recordVersion(properties, null, new Version("v1.25.0"));
+        assertThat(DdevUpgradeListener.recordVersion(properties, null, new Version("v1.24.10"))).isNull();
 
         properties.setValue(DdevUpgradeListener.LAST_SEEN_VERSION, "not-a-version");
-        assertThat(DdevUpgradeListener.recordVersion(properties, new Version("v1.25.0"))).isNull();
+        assertThat(DdevUpgradeListener.recordVersion(properties, null, new Version("v1.25.0"))).isNull();
     }
 
     @Test
     void onStateInitializedNotifiesWhenVersionIncreased() {
         final DdevNotifier notifier = mock(DdevNotifier.class);
         ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, notifier, getTestRootDisposable());
-        PropertiesComponent.getInstance().setValue(DdevUpgradeListener.LAST_SEEN_VERSION, "v1.24.0");
+        final String key = DdevUpgradeListener.versionKey("/usr/local/bin/ddev");
+        final String prev = PropertiesComponent.getInstance().getValue(key);
+        try {
+            PropertiesComponent.getInstance().setValue(key, "v1.24.0");
 
-        final DdevUpgradeListener listener = new DdevUpgradeListener(getProject());
-        final State emptyState = mock(State.class);
-        listener.onStateInitialized(emptyState);
-        verifyNoInteractions(notifier);
+            final DdevUpgradeListener listener = new DdevUpgradeListener(getProject());
+            final State emptyState = mock(State.class);
+            listener.onStateInitialized(emptyState);
+            verifyNoInteractions(notifier);
 
-        final State upgradedState = mock(State.class);
-        when(upgradedState.getDdevVersion()).thenReturn(new Version("v1.25.0"));
-        listener.onStateInitialized(upgradedState);
+            final State upgradedState = mock(State.class);
+            when(upgradedState.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+            when(upgradedState.getDdevVersion()).thenReturn(new Version("v1.25.0"));
+            listener.onStateInitialized(upgradedState);
 
-        verify(notifier).notifyDdevUpgraded("v1.24.0", "v1.25.0");
+            verify(notifier).notifyDdevUpgraded("v1.24.0", "v1.25.0");
+        } finally {
+            PropertiesComponent.getInstance().setValue(key, prev);
+        }
     }
 
     private static PropertiesComponent properties() {

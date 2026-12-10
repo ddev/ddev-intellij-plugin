@@ -72,7 +72,7 @@ public abstract class DdevOpenProjectAction extends DumbAwareAction {
                             if (DdevOpenProjectAction.this.inNewWindow()) {
                                 DdevProjectOpener.openInNewWindow(ddevProject.getAppRoot());
                             } else {
-                                DdevProjectOpener.openInCurrentWindow(ddevProject.getAppRoot());
+                                DdevProjectOpener.openInCurrentWindow(ddevProject.getAppRoot(), project);
                             }
                         })
                         .createPopup()

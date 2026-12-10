@@ -29,19 +29,22 @@ public final class DdevUpgradeListener implements StateInitializedListener {
             return;
         }
 
-        final String previous = recordVersion(PropertiesComponent.getInstance(), current);
+        final String previous = recordVersion(PropertiesComponent.getInstance(), state.getDdevBinary(), current);
         if (previous != null) {
             DdevNotifier.getInstance(this.project).notifyDdevUpgraded(previous, current.toString());
         }
     }
 
     /**
-     * Stores {@code current} as the last seen version and returns the version it replaces when
-     * that one is older, so only the first project to see an upgrade reports it.
+     * Stores {@code current} per DDEV binary path and returns the replaced version when it is older,
+     * so projects configured with different binaries do not re-trigger upgrade notifications.
      */
-    static synchronized @Nullable String recordVersion(@NotNull PropertiesComponent properties, @NotNull Version current) {
-        final String stored = properties.getValue(LAST_SEEN_VERSION);
-        properties.setValue(LAST_SEEN_VERSION, current.toString());
+    static synchronized @Nullable String recordVersion(@NotNull PropertiesComponent properties,
+                                                       @Nullable String binary,
+                                                       @NotNull Version current) {
+        final String key = versionKey(binary);
+        final String stored = properties.getValue(key);
+        properties.setValue(key, current.toString());
 
         if (stored == null || stored.equals(current.toString())) {
             return null;
@@ -51,5 +54,12 @@ public final class DdevUpgradeListener implements StateInitializedListener {
         } catch (IllegalArgumentException exception) {
             return null;
         }
+    }
+
+    static @NotNull String versionKey(@Nullable String binary) {
+        if (binary == null || binary.isBlank()) {
+            return LAST_SEEN_VERSION;
+        }
+        return LAST_SEEN_VERSION + "." + Integer.toHexString(binary.hashCode());
     }
 }
