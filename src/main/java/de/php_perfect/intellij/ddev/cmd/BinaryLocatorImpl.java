@@ -27,7 +27,11 @@ public class BinaryLocatorImpl implements BinaryLocator {
                 return null;
             }
 
-            return processOutput.getStdout().strip();
+            return processOutput.getStdout().lines()
+                    .map(String::strip)
+                    .filter(line -> !line.isEmpty())
+                    .findFirst()
+                    .orElse(null);
         } catch (ExecutionException exception) {
             LOG.warn("Unable to look up the ddev binary on the PATH", exception);
             return null;

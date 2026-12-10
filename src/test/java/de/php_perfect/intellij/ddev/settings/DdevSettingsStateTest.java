@@ -8,7 +8,8 @@ final class DdevSettingsStateTest {
     void defaultsEnableAllFeaturesWithoutBinary() {
         final DdevSettingsState state = new DdevSettingsState();
 
-        Assertions.assertEquals("", state.ddevBinary);
+        Assertions.assertEquals("", state.getDdevBinary());
+        Assertions.assertEquals("", state.getLegacyDdevBinary());
         Assertions.assertTrue(state.checkForUpdates);
         Assertions.assertTrue(state.watchDdev);
         Assertions.assertTrue(state.autoConfigureDataSource);
@@ -24,9 +25,9 @@ final class DdevSettingsStateTest {
     }
 
     @Test
-    void loadStateCopiesEveryField() {
+    void loadStateCapturesLegacyBinaryWithoutPersistingItBack() {
         final DdevSettingsState stored = new DdevSettingsState();
-        stored.ddevBinary = "/usr/bin/ddev";
+        stored.setDdevBinary("/usr/bin/ddev");
         stored.checkForUpdates = false;
         stored.watchDdev = false;
         stored.autoConfigureDataSource = false;
@@ -36,11 +37,25 @@ final class DdevSettingsStateTest {
         final DdevSettingsState state = new DdevSettingsState();
         state.loadState(stored);
 
-        Assertions.assertEquals("/usr/bin/ddev", state.ddevBinary);
+        Assertions.assertEquals("", state.getDdevBinary());
+        Assertions.assertEquals("/usr/bin/ddev", state.getLegacyDdevBinary());
         Assertions.assertFalse(state.checkForUpdates);
         Assertions.assertFalse(state.watchDdev);
         Assertions.assertFalse(state.autoConfigureDataSource);
         Assertions.assertFalse(state.autoConfigurePhpInterpreter);
         Assertions.assertFalse(state.autoConfigureNodeJsInterpreter);
+    }
+
+    @Test
+    void workspaceSettingsStoresBinaryLocally() {
+        final DdevWorkspaceSettings stored = new DdevWorkspaceSettings();
+        stored.ddevBinary = "/custom/bin/ddev";
+        stored.legacyBinaryMigrated = true;
+
+        final DdevWorkspaceSettings loaded = new DdevWorkspaceSettings();
+        loaded.loadState(stored);
+
+        Assertions.assertEquals("/custom/bin/ddev", loaded.ddevBinary);
+        Assertions.assertTrue(loaded.legacyBinaryMigrated);
     }
 }

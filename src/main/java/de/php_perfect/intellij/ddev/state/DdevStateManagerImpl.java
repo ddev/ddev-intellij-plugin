@@ -1,9 +1,7 @@
 package de.php_perfect.intellij.ddev.state;
 
-import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
-import com.intellij.util.ExceptionUtil;
 import com.intellij.util.messages.MessageBus;
 import de.php_perfect.intellij.ddev.DescriptionChangedListener;
 import de.php_perfect.intellij.ddev.StateChangedListener;
@@ -11,12 +9,14 @@ import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.*;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -138,48 +138,66 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     }
 
     private void checkIsInstalled() {
-        DdevSettingsState configurable = DdevSettingsState.getInstance(this.project);
-        String ddevBinary = configurable.ddevBinary;
+        final DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        final DdevSettingsState sharedSettings = DdevSettingsState.getInstance(this.project);
+        String ddevBinary = workspaceSettings.ddevBinary.trim();
+        String pathBinary = null;
 
-        if (!ddevBinary.isEmpty() && isBinaryMissing(ddevBinary)) {
-            LOG.warn(String.format("Configured ddev binary %s no longer exists, looking it up on the PATH", ddevBinary));
-            ddevBinary = "";
+        if (!workspaceSettings.legacyBinaryMigrated) {
+            workspaceSettings.legacyBinaryMigrated = true;
+            final String legacyBinary = sharedSettings.getLegacyDdevBinary().trim();
+            sharedSettings.clearLegacyDdevBinary();
+            if (ddevBinary.isEmpty() && !legacyBinary.isEmpty()) {
+                pathBinary = BinaryLocator.getInstance().findInPath(this.project);
+                if (!matchesPathBinary(legacyBinary, pathBinary) && isExistingLocalFile(legacyBinary)) {
+                    // Never auto-execute a binary path read from VCS-shareable DdevIntegration.xml.
+                    DdevNotifier.getInstance(this.project).notifyLegacyBinaryIgnored(legacyBinary);
+                }
+            }
         }
 
-        // The setting only overrides the ddev binary found on PATH.
+        // An explicit local override is used strictly; only an empty override resolves from PATH.
         if (ddevBinary.isEmpty()) {
-            ddevBinary = Objects.requireNonNullElse(BinaryLocator.getInstance().findInPath(this.project), "");
+            if (pathBinary == null) {
+                pathBinary = BinaryLocator.getInstance().findInPath(this.project);
+            }
+            ddevBinary = Objects.requireNonNullElse(pathBinary, "");
         }
 
         this.state.setDdevBinary(ddevBinary);
     }
 
-    // Switches to the PATH binary without saving it to settings.
-    private boolean fallBackToPath() {
-        final String pathBinary = BinaryLocator.getInstance().findInPath(this.project);
-
-        if (pathBinary == null || pathBinary.isEmpty() || pathBinary.equals(this.state.getDdevBinary())) {
+    static boolean matchesPathBinary(@NotNull String legacyBinary, @Nullable String pathBinary) {
+        if (pathBinary == null || pathBinary.isBlank()) {
             return false;
         }
-
-        LOG.warn(String.format("ddev binary %s could not be started, using %s from the PATH", this.state.getDdevBinary(), pathBinary));
-        this.state.setDdevBinary(pathBinary);
-
-        return true;
-    }
-
-    private static boolean isBinaryMissing(@NotNull String binaryPath) {
-        final Path path;
-
+        if (legacyBinary.equals(pathBinary)) {
+            return true;
+        }
         try {
-            path = Paths.get(binaryPath);
+            final Path legacyPath = normalizeExisting(Path.of(legacyBinary));
+            final Path resolvedPath = normalizeExisting(Path.of(pathBinary));
+            return legacyPath.equals(resolvedPath);
         } catch (InvalidPathException ignored) {
             return false;
         }
+    }
 
-        // Plain command names and paths that are not native to the host (e.g. Linux paths on Windows, which
-        // only resolve inside WSL) cannot be verified here; those surface as a failure to start the process.
-        return path.isAbsolute() && !Files.exists(path);
+    private static @NotNull Path normalizeExisting(@NotNull Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException ignored) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
+    private static boolean isExistingLocalFile(@NotNull String binaryPath) {
+        try {
+            final Path path = Path.of(binaryPath);
+            return path.isAbsolute() && Files.isRegularFile(path);
+        } catch (InvalidPathException ignored) {
+            return false;
+        }
     }
 
     private void checkVersion() {
@@ -193,11 +211,6 @@ public final class DdevStateManagerImpl implements DdevStateManager {
             this.state.setDdevVersion(Ddev.getInstance().version(Objects.requireNonNull(this.state.getDdevBinary()), this.project));
             this.isVersionFailureReported.set(false);
         } catch (CommandFailedException exception) {
-            if (isProcessNotCreated(exception) && this.fallBackToPath()) {
-                this.checkVersion();
-                return;
-            }
-
             this.state.setDdevVersion(null);
             this.reportFailure("--version", exception, this.isVersionFailureReported);
         }
@@ -235,9 +248,5 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         LOG.warn(exception);
         final String reason = Objects.requireNonNullElse(exception.getDdevMessage(), exception.getMessage());
         DdevNotifier.getInstance(this.project).notifyDdevCommandFailed(command, reason);
-    }
-
-    private static boolean isProcessNotCreated(@NotNull Throwable exception) {
-        return ExceptionUtil.findCause(exception, ProcessNotCreatedException.class) != null;
     }
 }

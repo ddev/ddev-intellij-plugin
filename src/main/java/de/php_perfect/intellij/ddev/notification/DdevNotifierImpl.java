@@ -12,6 +12,8 @@ import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNotifierImpl implements DdevNotifier {
@@ -128,17 +130,51 @@ public final class DdevNotifierImpl implements DdevNotifier {
 
     @Override
     public void notifyDdevCommandFailed(final @NotNull String command, final @NotNull String reason) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.title"),
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.text", command, StringUtil.escapeXmlEntities(reason)),
-                        NotificationType.WARNING
-                )
-                .addAction(new ReloadPluginAction())
-                .addAction(NotificationAction.createSimpleExpiring(
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
-                        () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
-                .notify(this.project), ModalityState.nonModal());
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
+            NotificationGroupManager.getInstance()
+                    .getNotificationGroup(NON_STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.title"),
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.text", command, StringUtil.escapeXmlEntities(reason)),
+                            NotificationType.WARNING
+                    )
+                    .addAction(new ReloadPluginAction())
+                    .addAction(NotificationAction.createSimpleExpiring(
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
+                            () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
+                    .notify(this.project);
+        }, ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyLegacyBinaryIgnored(final @NotNull String legacyBinary) {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
+            NotificationGroupManager.getInstance()
+                    .getNotificationGroup(STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.title"),
+                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.text", StringUtil.escapeXmlEntities(legacyBinary)),
+                            NotificationType.INFORMATION
+                    )
+                    .addAction(NotificationAction.createSimpleExpiring(
+                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.use"),
+                            () -> {
+                                final DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+                                workspaceSettings.ddevBinary = legacyBinary;
+                                workspaceSettings.legacyBinaryMigrated = true;
+                                ApplicationManager.getApplication().executeOnPooledThread(
+                                        () -> DdevStateManager.getInstance(this.project).reinitialize());
+                            }))
+                    .addAction(NotificationAction.createSimpleExpiring(
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
+                            () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
+                    .notify(this.project);
+        }, ModalityState.nonModal());
     }
 }

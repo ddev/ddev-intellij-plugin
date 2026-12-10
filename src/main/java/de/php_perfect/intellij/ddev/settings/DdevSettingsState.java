@@ -6,12 +6,16 @@ import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.xmlb.XmlSerializerUtil;
+import com.intellij.util.xmlb.annotations.OptionTag;
+import com.intellij.util.xmlb.annotations.Transient;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 @State(name = "de.php_perfect.intellij.ddev.settings.DdevSettingsState", storages = @Storage("DdevIntegration.xml"))
 @Service(Service.Level.PROJECT)
 public final class DdevSettingsState implements PersistentStateComponent<DdevSettingsState> {
-    public @NotNull String ddevBinary;
+    // Captured only when reading older DdevIntegration.xml files; never written back to shareable XML.
+    private @Transient @NotNull String legacyDdevBinary = "";
     public boolean checkForUpdates;
     public boolean watchDdev;
     public boolean autoConfigureDataSource;
@@ -20,12 +24,29 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
 
     public DdevSettingsState() {
         // Set default values for new installations
-        this.ddevBinary = "";
         this.checkForUpdates = true;
         this.watchDdev = true;
         this.autoConfigureDataSource = true;
         this.autoConfigurePhpInterpreter = true;
         this.autoConfigureNodeJsInterpreter = true;
+    }
+
+    @OptionTag("ddevBinary")
+    public @NotNull String getDdevBinary() {
+        return "";
+    }
+
+    public void setDdevBinary(@Nullable String value) {
+        this.legacyDdevBinary = value == null ? "" : value.trim();
+    }
+
+    @Transient
+    public @NotNull String getLegacyDdevBinary() {
+        return this.legacyDdevBinary;
+    }
+
+    public void clearLegacyDdevBinary() {
+        this.legacyDdevBinary = "";
     }
 
     public static @NotNull DdevSettingsState getInstance(Project project) {
@@ -40,5 +61,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     @Override
     public void loadState(@NotNull DdevSettingsState state) {
         XmlSerializerUtil.copyBean(state, this);
+        this.legacyDdevBinary = state.legacyDdevBinary;
     }
 }

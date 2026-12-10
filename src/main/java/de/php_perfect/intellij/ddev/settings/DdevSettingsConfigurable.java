@@ -49,7 +49,8 @@ public final class DdevSettingsConfigurable implements Configurable {
     @Override
     public boolean isModified() {
         DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
-        boolean modified = !this.ddevSettingsComponent.getDdevBinary().equals(settings.ddevBinary);
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        boolean modified = !this.ddevSettingsComponent.getDdevBinary().trim().equals(workspaceSettings.ddevBinary);
         modified |= this.ddevSettingsComponent.getCheckForUpdatedStatus() != settings.checkForUpdates;
         modified |= this.ddevSettingsComponent.getWatchDdevCheckboxStatus() != settings.watchDdev;
         modified |= this.ddevSettingsComponent.getAutoConfigureDataSource() != settings.autoConfigureDataSource;
@@ -62,13 +63,16 @@ public final class DdevSettingsConfigurable implements Configurable {
     @Override
     public void apply() throws ConfigurationException {
         DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
-        String newBinary = this.ddevSettingsComponent.getDdevBinary();
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        String newBinary = this.ddevSettingsComponent.getDdevBinary().trim();
 
-        if (!newBinary.isEmpty() && !newBinary.equals(settings.ddevBinary)) {
+        if (!newBinary.isEmpty() && !newBinary.equals(workspaceSettings.ddevBinary)) {
             verifyBinary(newBinary);
         }
 
-        settings.ddevBinary = newBinary;
+        workspaceSettings.ddevBinary = newBinary;
+        workspaceSettings.legacyBinaryMigrated = true;
+        this.ddevSettingsComponent.setDdevBinary(newBinary);
         settings.checkForUpdates = this.ddevSettingsComponent.getCheckForUpdatedStatus();
         settings.watchDdev = this.ddevSettingsComponent.getWatchDdevCheckboxStatus();
         settings.autoConfigureDataSource = this.ddevSettingsComponent.getAutoConfigureDataSource();
@@ -99,7 +103,8 @@ public final class DdevSettingsConfigurable implements Configurable {
     @Override
     public void reset() {
         DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
-        this.ddevSettingsComponent.setDdevBinary(settings.ddevBinary);
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        this.ddevSettingsComponent.setDdevBinary(workspaceSettings.ddevBinary);
         this.ddevSettingsComponent.setCheckForUpdatesStatus(settings.checkForUpdates);
         this.ddevSettingsComponent.setWatchDdevCheckboxStatus(settings.watchDdev);
         this.ddevSettingsComponent.setAutoConfigureDataSource(settings.autoConfigureDataSource);
