@@ -289,4 +289,38 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 ((PhpRemoteSdkAdditionalData) localReplacement.getPhpSdkAdditionalData()).getRemoteConnectionType()
         );
     }
+
+    @Test
+    void firstTimeSetupSelectsDdevOverPreselectedLocalInterpreterAndRespectsLaterUserChange() {
+        PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+        ComposerDataService.getInstance(this.getProject()).setComposerExecution(new ExecutableComposerExecution("/usr/local/bin/composer"));
+
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals("acol", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+        final ComposerExecution composerExecution = ComposerDataService.getInstance(this.getProject()).getComposerExecution();
+        Assertions.assertInstanceOf(ComposerRemoteInterpreterExecution.class, composerExecution);
+        Assertions.assertEquals("acol", ((ComposerRemoteInterpreterExecution) composerExecution).getInterpreterName());
+
+        // After first-time setup, manual user overrides are preserved on subsequent config updates.
+        PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
+        ComposerDataService.getInstance(this.getProject()).setComposerExecution(customComposer);
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.4"));
+
+        Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+        Assertions.assertSame(customComposer, ComposerDataService.getInstance(this.getProject()).getComposerExecution());
+    }
+
+    @Test
+    void blankProjectInterpreterNameIsReplacedWithDdevInterpreter() {
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("   ");
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.4"));
+
+        Assertions.assertEquals("acol", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+    }
 }
