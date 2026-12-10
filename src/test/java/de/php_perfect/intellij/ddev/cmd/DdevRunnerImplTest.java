@@ -380,6 +380,80 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.verifyNoInteractions(this.runner);
     }
 
+    @Test
+    void hasDatabaseDetectsOmitContainersInConfigYaml() throws Exception {
+        final Path tempRoot = Files.createTempDirectory("ddev-omit-db-test");
+        Files.createDirectories(tempRoot.resolve(".ddev"));
+        final Description stopped = Description.builder().name("site").status(Description.Status.STOPPED).build();
+        try {
+            final Path config = tempRoot.resolve(".ddev/config.yaml");
+            Files.writeString(config, "name: site\nomit_containers: [db, ddev-ssh-agent]\n");
+            Assertions.assertFalse(DdevRunnerImpl.hasDatabase(stopped, tempRoot.toString()));
+
+            Files.writeString(config, "name: site\nomit_containers:\n  - db\n");
+            Assertions.assertFalse(DdevRunnerImpl.hasDatabase(stopped, tempRoot.toString()));
+
+            Files.writeString(config, "name: site\ntype: php\n");
+            Assertions.assertTrue(DdevRunnerImpl.hasDatabase(stopped, tempRoot.toString()));
+        } finally {
+            DdevProjectFiles.deleteDdevConfig(tempRoot);
+            Files.deleteIfExists(tempRoot);
+        }
+    }
+
+    @Test
+    void updateConfigExternalProjectRestartsOnlyWhenRunning() throws Exception {
+        final Path externalDir = Files.createTempDirectory("ddev-external-cfg");
+        try {
+            Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(
+                    DdevProject.builder().name("ext").appRoot(externalDir.toString()).shortRoot("~/ext")
+                            .status(Description.Status.RUNNING).statusDesc("running").type("php")
+                            .primaryUrl("https://ext.ddev.site").docroot("").build()
+            ));
+            final List<String> commands = new java.util.ArrayList<>();
+            final CountDownLatch done = new CountDownLatch(1);
+            Mockito.doAnswer(inv -> {
+                commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+                inv.getArgument(2, Runnable.class).run();
+                return null;
+            }).when(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
+
+            new DdevRunnerImpl().updateConfig(getProject(), externalDir.toString(), done::countDown, "--php-version=8.4");
+            Assertions.assertTrue(done.await(5, TimeUnit.SECONDS));
+            Assertions.assertEquals(List.of("ddev config --php-version=8.4", "ddev restart"), commands);
+
+            commands.clear();
+            Mockito.when(this.ddev.listProjects("ddev", getProject())).thenThrow(new CommandFailedException("offline"));
+            final CountDownLatch doneStopped = new CountDownLatch(1);
+            new DdevRunnerImpl().updateConfig(getProject(), externalDir.toString(), doneStopped::countDown, "--php-version=8.4");
+            Assertions.assertTrue(doneStopped.await(5, TimeUnit.SECONDS));
+            Assertions.assertEquals(List.of("ddev config --php-version=8.4"), commands);
+        } finally {
+            Files.deleteIfExists(externalDir);
+        }
+    }
+
+    @Test
+    void renameProjectNotifiesUserWhenStepFails() throws Exception {
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                .thenReturn(Description.builder().name("old-site").status(Description.Status.RUNNING).build());
+        Mockito.doAnswer(inv -> {
+            inv.getArgument(3, Runnable.class).run();
+            return null;
+        }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+        final CountDownLatch errorShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(msg -> {
+            errorShown.countDown();
+            return 0;
+        });
+
+        new DdevRunnerImpl().renameProject(getProject(), null, "old-site", "new-site", null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return errorShown.getCount() == 0;
+        });
+    }
+
     private Runnable runConfig(String expectedCommandLine) {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterCompletion = ArgumentCaptor.forClass(Runnable.class);

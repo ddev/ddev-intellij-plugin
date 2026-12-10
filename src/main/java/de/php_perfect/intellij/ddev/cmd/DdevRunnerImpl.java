@@ -46,6 +46,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final String KEY_RUN_START = "ddev.run.start";
     private static final String KEY_RUN_RESTART = "ddev.run.restart";
     private static final String KEY_RUN_CONFIG = "ddev.run.config";
+    private static final String KEY_RENAME_TITLE = "renameProject.title";
 
     @Override
     public void start(@NotNull Project project) {
@@ -216,7 +217,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         if (!isValidProjectName(newName)) {
             ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
                     DdevIntegrationBundle.message("renameProject.invalidName", newName),
-                    DdevIntegrationBundle.message("renameProject.title")));
+                    DdevIntegrationBundle.message(KEY_RENAME_TITLE)));
             return;
         }
         final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
@@ -234,7 +235,7 @@ public final class DdevRunnerImpl implements DdevRunner {
             } catch (CommandFailedException exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
                         DdevIntegrationBundle.message("renameProject.inspectFailed", currentName),
-                        DdevIntegrationBundle.message("renameProject.title")));
+                        DdevIntegrationBundle.message(KEY_RENAME_TITLE)));
             }
         });
     }
@@ -339,7 +340,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         final String snapshotName = "rename__" + System.currentTimeMillis();
         final Runnable notifyFailed = () -> Messages.showErrorDialog(project,
                 DdevIntegrationBundle.message("renameProject.failed", newName),
-                DdevIntegrationBundle.message("renameProject.title"));
+                DdevIntegrationBundle.message(KEY_RENAME_TITLE));
         final Runnable stopOldProject = () -> runner.runWithOutcome(
                 this.createCommandLine(CMD_STOP, project).withParameters("--unlist", currentName),
                 DdevIntegrationBundle.message("ddev.run.renameProject.stop", currentName),
