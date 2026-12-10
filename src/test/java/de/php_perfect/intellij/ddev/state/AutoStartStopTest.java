@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 final class AutoStartStopTest extends BasePlatformTestCase {
     @TempDir
@@ -85,7 +86,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         final String basePath = Objects.requireNonNull(getProject().getBasePath());
 
         // Disabled setting does nothing.
-        stopListener.projectClosing(getProject());
+        assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
         assertThat(launched).isEmpty();
 
         DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
@@ -96,13 +97,13 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         // Another window still holds a lock -> do not stop.
         locks.acquire(basePath, getProject());
         locks.acquire(basePath, "other-window", ProcessHandle.current().pid());
-        stopListener.projectClosing(getProject());
+        assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
         assertThat(launched).isEmpty();
 
         // Release the other window -> now closing stops the project.
         locks.acquire(basePath, getProject());
         locks.releaseAndCheckInUse(basePath, "other-window", ProcessHandle.current().pid());
-        stopListener.projectClosing(getProject());
+        assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
 
         assertThat(launched).hasSize(1);
         assertThat(launched.getFirst().getExePath()).isEqualTo("/usr/local/bin/ddev");
@@ -124,7 +125,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
                 }
         );
 
-        stopListener.projectClosing(getProject());
+        assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
     }
 
     private State stateWith(boolean available, boolean configured, Description.Status status) {
