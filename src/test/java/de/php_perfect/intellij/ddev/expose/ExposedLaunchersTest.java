@@ -88,8 +88,7 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         final Path launcher = Path.of(dir, "wp");
         assertThat(launcher).exists();
         final String content = Files.readString(launcher);
-        assertThat(content).contains("ddev='ddev'");
-        assertThat(content).doesNotContain("project=''");
+        assertThat(content).contains("ddev='ddev'").doesNotContain("project=''");
     }
 
     @Test
@@ -137,6 +136,48 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         Files.writeString(ddevDir.resolve("config.local.yaml"), "name: \"override-site\"\n");
 
         assertThat(ExposedLaunchers.readProjectNameFromConfig(root.toString())).isEqualTo("override-site");
+    }
+
+    @Test
+    void handlesProjectNameFallbacksAndWslHomeEdgeCases(@TempDir Path root) throws Exception {
+        assertThat(ExposedLaunchers.readProjectNameFromConfig(root.toString())).isNull();
+        assertThat(ExposedLaunchers.readProjectNameFromConfig("bad\0path")).isNull();
+
+        final Path ddevDir = Files.createDirectories(root.resolve(".ddev"));
+        Files.writeString(ddevDir.resolve("config.yaml"), "  name: indented\nname: # commented\nname: 'single-site'\n");
+        final State emptyState = Mockito.mock(State.class);
+        assertThat(ExposedLaunchers.resolveProjectName(emptyState, root.toString())).isEqualTo("single-site");
+        assertThat(ExposedLaunchers.resolveProjectName(emptyState, "bad\0path")).isEmpty();
+
+        final WSLDistribution nullHomeDist = Mockito.mock(WSLDistribution.class);
+        Mockito.when(nullHomeDist.getUserHome()).thenReturn(null);
+        final WslPath nullHomeWsl = Mockito.mock(WslPath.class);
+        Mockito.when(nullHomeWsl.getDistribution()).thenReturn(nullHomeDist);
+        assertThat(ExposedLaunchers.resolveLauncherDirectory(getProject(), nullHomeWsl)).isNull();
+
+        final WSLDistribution trailingSlashDist = Mockito.mock(WSLDistribution.class);
+        Mockito.when(trailingSlashDist.getUserHome()).thenReturn("/home/bob/");
+        final String expectedLinuxDir = "/home/bob/.cache/ddev-intellij-plugin/exposed/" + getProject().getLocationHash();
+        Mockito.when(trailingSlashDist.getWindowsPath(expectedLinuxDir)).thenReturn("\\\\wsl$\\Ubuntu" + expectedLinuxDir.replace('/', '\\'));
+        final WslPath trailingSlashWsl = Mockito.mock(WslPath.class);
+        Mockito.when(trailingSlashWsl.getDistribution()).thenReturn(trailingSlashDist);
+        assertThat(ExposedLaunchers.resolveLauncherDirectory(getProject(), trailingSlashWsl))
+                .isEqualTo("\\\\wsl$\\Ubuntu" + expectedLinuxDir.replace('/', '\\'));
+    }
+
+    @Test
+    void workspaceSettingsPersistsAndNormalizesExposedCommands() {
+        final DdevWorkspaceSettings stored = new DdevWorkspaceSettings();
+        stored.exposedCommands = new ArrayList<>(List.of("wp", "drush"));
+        final DdevWorkspaceSettings loaded = new DdevWorkspaceSettings();
+        loaded.loadState(stored);
+        assertThat(loaded.getState()).isSameAs(loaded);
+        assertThat(loaded.exposedCommands).containsExactly("wp", "drush");
+
+        final DdevWorkspaceSettings withNull = new DdevWorkspaceSettings();
+        withNull.exposedCommands = null;
+        loaded.loadState(withNull);
+        assertThat(loaded.exposedCommands).isEmpty();
     }
 
     @Test
