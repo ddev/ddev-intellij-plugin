@@ -53,7 +53,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && indexEntry.hashEquals(hash)
                 && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
-            this.updateComposerInterpreterIfNeeded(interpreter, null);
+            this.updateComposerInterpreterIfNeeded(interpreter, null, false);
             return;
         }
 
@@ -64,6 +64,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         }
 
         final String previousName = interpreter != null ? interpreter.getName() : null;
+        final boolean isFirstTimeSetup = indexEntry == null && previousName == null;
 
         if (interpreter == null) {
             interpreter = new PhpInterpreter();
@@ -75,8 +76,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
         this.updateInterpreter(interpreter, interpreterConfig);
         this.loadPhpInfo(interpreter);
-        this.setDefaultIfNotSet(interpreter, previousName);
-        this.updateComposerInterpreterIfNeeded(interpreter, previousName);
+        this.setDefaultIfNeeded(interpreter, previousName, isFirstTimeSetup);
+        this.updateComposerInterpreterIfNeeded(interpreter, previousName, isFirstTimeSetup);
         this.updateRemoteMapping(interpreter);
 
         managedConfigurationIndex.set(interpreter.getId(), DdevInterpreterConfig.class, hash);
@@ -99,7 +100,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
     private void updateComposerInterpreterIfNeeded(
             @NotNull PhpInterpreter interpreter,
-            @Nullable String previousName
+            @Nullable String previousName,
+            boolean isFirstTimeSetup
     ) {
         final ComposerDataService composerSettings = ComposerDataService.getInstance(this.project);
         final ComposerExecution current = composerSettings.getComposerExecution();
@@ -121,7 +123,9 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
             return;
         }
 
-        if (isLegacyDdevComposer(current) || isUnconfiguredComposer(current)) {
+        if (isLegacyDdevComposer(current)
+                || isUnconfiguredComposer(current)
+                || (isFirstTimeSetup && current instanceof ExecutableComposerExecution)) {
             composerSettings.setComposerExecution(new ComposerRemoteInterpreterExecution(interpreter.getName(), DEFAULT_COMPOSER_PATH));
         }
     }
@@ -176,12 +180,19 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         PhpInterpretersPhpInfoCacheImpl.getInstance(this.project).setPhpInfo(interpreter.getName(), phpInfo);
     }
 
-    private void setDefaultIfNotSet(final @NotNull PhpInterpreter interpreter, final @Nullable String previousName) {
+    private void setDefaultIfNeeded(
+            final @NotNull PhpInterpreter interpreter,
+            final @Nullable String previousName,
+            final boolean isFirstTimeSetup
+    ) {
         final var phpConfigurationFacade = PhpProjectConfigurationFacade.getInstance(this.project);
         final var phpConfiguration = phpConfigurationFacade.getProjectConfiguration();
         final String currentInterpreterName = phpConfiguration.getInterpreterName();
 
-        if (currentInterpreterName == null || (previousName != null && previousName.equals(currentInterpreterName))) {
+        if (isFirstTimeSetup
+                || currentInterpreterName == null
+                || currentInterpreterName.isBlank()
+                || (previousName != null && previousName.equals(currentInterpreterName))) {
             phpConfiguration.setInterpreterName(interpreter.getName());
         }
     }
