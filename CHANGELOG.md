@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The formats is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.3.1]
+
+### Fixed
+* Fix PHP quality tools failing with `File name too long` on the DDEV PHP interpreter by matching the `PhpSdkFileTransfer` parameter order by @AkibaAT in https://github.com/ddev/ddev-intellij-plugin/pull/577
+* Skip PHP server configuration when the DDEV project's primary URL has no hostname by @AkibaAT in https://github.com/ddev/ddev-intellij-plugin/pull/558
+
+Full Changelog: https://github.com/ddev/ddev-intellij-plugin/compare/1.3.0...1.3.1
+
 ## [1.3.0]
 
 ### Changed
