@@ -17,6 +17,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Loads and caches the upstream DDEV configuration schema pinned to the installed DDEV release tag,
@@ -36,7 +37,7 @@ public final class DdevConfigOptionsLoader {
 
     private final @NotNull Map<String, DdevConfigOptions> cachedByTag = new ConcurrentHashMap<>();
     private final @NotNull SchemaFetcher fetcher;
-    private volatile @Nullable DdevConfigOptions bundledFallback;
+    private final @NotNull AtomicReference<DdevConfigOptions> bundledFallback = new AtomicReference<>();
 
     public DdevConfigOptionsLoader() {
         this((url, indicator) -> HttpRequests.request(url).accept("application/json").readString(indicator));
@@ -81,12 +82,7 @@ public final class DdevConfigOptionsLoader {
     }
 
     private @NotNull DdevConfigOptions getBundledFallback() {
-        DdevConfigOptions fallback = this.bundledFallback;
-        if (fallback == null) {
-            fallback = loadBundledFallback();
-            this.bundledFallback = fallback;
-        }
-        return fallback;
+        return this.bundledFallback.updateAndGet(existing -> existing != null ? existing : loadBundledFallback());
     }
 
     static @Nullable String releaseTag(@Nullable Version version) {
