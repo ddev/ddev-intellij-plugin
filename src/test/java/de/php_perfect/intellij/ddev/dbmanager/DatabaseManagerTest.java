@@ -10,7 +10,7 @@ final class DatabaseManagerTest {
         assertThat(DatabaseManager.IDE.kind()).isEqualTo(DatabaseManager.Kind.IDE);
         assertThat(DatabaseManager.IDE.command()).isNull();
         assertThat(DatabaseManager.IDE.addOn()).isNull();
-        assertThat(DatabaseManager.IDE.toString()).isEqualTo("IDE Database Tool Window");
+        assertThat(DatabaseManager.IDE).hasToString("IDE Database Tool Window");
 
         assertThat(DatabaseManager.PHPMYADMIN.kind()).isEqualTo(DatabaseManager.Kind.ADD_ON);
         assertThat(DatabaseManager.PHPMYADMIN.command()).isEqualTo("phpmyadmin");
