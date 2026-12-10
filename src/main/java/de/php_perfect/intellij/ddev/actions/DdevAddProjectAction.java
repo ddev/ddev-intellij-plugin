@@ -11,6 +11,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.SimpleListCellRenderer;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
@@ -66,9 +67,13 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
-        final String defaultName = directory.getName().toLowerCase(Locale.ROOT)
-                .replaceAll("[^a-z0-9-]", "-")
-                .replaceAll("^-+|-+$", "");
+        final String defaultName = StringUtil.trimLeading(
+                StringUtil.trimTrailing(
+                        directory.getName().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9-]", "-"),
+                        '-'
+                ),
+                '-'
+        );
         final String projectName = Messages.showInputDialog(
                 project,
                 DdevIntegrationBundle.message("addProject.name.message"),
