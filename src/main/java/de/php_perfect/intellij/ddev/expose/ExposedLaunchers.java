@@ -182,32 +182,36 @@ public final class ExposedLaunchers {
     private static @Nullable String parseTopLevelName(@NotNull Path configFile) {
         try {
             for (String line : Files.readAllLines(configFile, StandardCharsets.UTF_8)) {
-                if (line.startsWith(" ") || line.startsWith("\t") || !line.startsWith("name:")) {
-                    continue;
-                }
-                String value = line.substring("name:".length()).trim();
-                if (value.isEmpty() || value.startsWith("#")) {
-                    continue;
-                }
-                if ((value.startsWith("\"") && value.length() >= 2) || (value.startsWith("'") && value.length() >= 2)) {
-                    final char quote = value.charAt(0);
-                    final int end = value.indexOf(quote, 1);
-                    if (end > 1) {
-                        return value.substring(1, end).trim();
-                    }
-                }
-                final int commentIndex = value.indexOf('#');
-                if (commentIndex >= 0) {
-                    value = value.substring(0, commentIndex).trim();
-                }
-                if (!value.isEmpty()) {
-                    return value;
+                final String parsed = parseNameLine(line);
+                if (parsed != null) {
+                    return parsed;
                 }
             }
         } catch (IOException ignored) {
             // Fall through to default project name.
         }
         return null;
+    }
+
+    private static @Nullable String parseNameLine(@NotNull String line) {
+        if (!line.startsWith("name:")) {
+            return null;
+        }
+        String value = line.substring("name:".length()).trim();
+        if (value.isEmpty() || value.startsWith("#")) {
+            return null;
+        }
+        if ((value.startsWith("\"") || value.startsWith("'")) && value.length() >= 2) {
+            final int end = value.indexOf(value.charAt(0), 1);
+            if (end > 1) {
+                return value.substring(1, end).trim();
+            }
+        }
+        final int commentIndex = value.indexOf('#');
+        if (commentIndex >= 0) {
+            value = value.substring(0, commentIndex).trim();
+        }
+        return value.isEmpty() ? null : value;
     }
 
     private static void clearStaleLaunchers(@NotNull String directoryPath) {

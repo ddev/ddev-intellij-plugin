@@ -147,8 +147,9 @@ final class LauncherScriptsTest {
         assertThat(bash).contains("MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'");
 
         final String ps = LauncherScripts.powershell("site", "C:\\Users\\mü\\site", "ddev.exe", true);
-        assertThat(ps).startsWith("\uFEFF");
-        assertThat(ps).contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($argument)");
+        assertThat(ps)
+                .startsWith("\uFEFF")
+                .contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($argument)");
     }
 
     @Test
