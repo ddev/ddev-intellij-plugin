@@ -107,13 +107,19 @@ final class DdevCommandRunConfigurationTest extends BasePlatformTestCase {
     }
 
     @Test
-    void getStateReturnsCommandLineState() throws Exception {
+    void getStateReturnsCommandLineState() {
         final DdevCommandRunConfiguration config = createConfig();
         config.setCommand("lint");
         final ExecutionEnvironment env = ExecutionEnvironmentBuilder
                 .create(DefaultRunExecutor.getRunExecutorInstance(), config)
                 .build();
         assertThat(config.getState(DefaultRunExecutor.getRunExecutorInstance(), env)).isNotNull();
+
+        final DdevCommandRunConfigurationOptions optsA = new DdevCommandRunConfigurationOptions();
+        optsA.setCommand("lint");
+        final DdevCommandRunConfigurationOptions optsB = new DdevCommandRunConfigurationOptions();
+        optsB.setCommand("lint");
+        assertThat(optsA).isEqualTo(optsB).hasSameHashCodeAs(optsB);
     }
 
     private DdevCommandRunConfiguration createConfig() {
