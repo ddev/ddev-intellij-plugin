@@ -3,61 +3,93 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.project.Project;
 import com.intellij.util.io.HttpRequests;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.version.Version;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Loads and caches the same upstream DDEV schema used by the VS Code extension. */
+/**
+ * Loads and caches the upstream DDEV configuration schema pinned to the installed DDEV release tag,
+ * falling back to the bundled choices when offline or when no release version is known.
+ */
 @Service(Service.Level.APP)
 public final class DdevConfigOptionsLoader {
     @FunctionalInterface
     interface SchemaFetcher {
-        @NotNull String fetch(@NotNull ProgressIndicator indicator) throws IOException;
+        @NotNull String fetch(@NotNull String url, @NotNull ProgressIndicator indicator) throws IOException;
     }
 
-    private static final @NotNull String SCHEMA_URL =
-            "https://raw.githubusercontent.com/ddev/ddev/main/pkg/ddevapp/schema.json";
+    private static final @NotNull String SCHEMA_URL_TEMPLATE =
+            "https://raw.githubusercontent.com/ddev/ddev/%s/pkg/ddevapp/schema.json";
     private static final @NotNull String FALLBACK_RESOURCE = "/ddev/config-options.json";
     private static final @NotNull Logger LOG = Logger.getInstance(DdevConfigOptionsLoader.class);
 
-    private final @NotNull AtomicReference<DdevConfigOptions> cached = new AtomicReference<>();
+    private final @NotNull Map<String, DdevConfigOptions> cachedByTag = new ConcurrentHashMap<>();
     private final @NotNull SchemaFetcher fetcher;
 
     public DdevConfigOptionsLoader() {
-        this(indicator -> HttpRequests.request(SCHEMA_URL).accept("application/json").readString(indicator));
+        this((url, indicator) -> HttpRequests.request(url).accept("application/json").readString(indicator));
     }
 
     DdevConfigOptionsLoader(@NotNull SchemaFetcher fetcher) {
         this.fetcher = fetcher;
     }
 
-    public @NotNull DdevConfigOptions load(@NotNull ProgressIndicator indicator) {
-        final DdevConfigOptions existing = this.cached.get();
+    public @NotNull DdevConfigOptions load(@NotNull Project project, @NotNull ProgressIndicator indicator) {
+        final Version version = DdevStateManager.getInstance(project).getState().getDdevVersion();
+        return this.load(version, indicator);
+    }
 
+    public @NotNull DdevConfigOptions load(@NotNull ProgressIndicator indicator) {
+        return this.load((Version) null, indicator);
+    }
+
+    public @NotNull DdevConfigOptions load(@Nullable Version version, @NotNull ProgressIndicator indicator) {
+        indicator.checkCanceled();
+        final String tag = releaseTag(version);
+        if (tag == null) {
+            return loadBundledFallback();
+        }
+
+        final DdevConfigOptions existing = this.cachedByTag.get(tag);
         if (existing != null) {
             return existing;
         }
 
-        indicator.checkCanceled();
-
+        final String url = String.format(SCHEMA_URL_TEMPLATE, tag);
         DdevConfigOptions loaded;
         try {
-            loaded = DdevConfigOptions.parse(this.fetcher.fetch(indicator));
+            loaded = DdevConfigOptions.parse(this.fetcher.fetch(url, indicator));
         } catch (ProcessCanceledException exception) {
             throw exception;
         } catch (IOException | RuntimeException exception) {
-            LOG.warn("Unable to load the current DDEV configuration schema; using bundled choices", exception);
+            LOG.warn("Unable to load DDEV configuration schema for " + tag + "; using bundled choices", exception);
             loaded = loadBundledFallback();
         }
 
-        this.cached.compareAndSet(null, loaded);
-        return this.cached.get();
+        this.cachedByTag.putIfAbsent(tag, loaded);
+        return this.cachedByTag.get(tag);
+    }
+
+    static @Nullable String releaseTag(@Nullable Version version) {
+        if (version == null || version.isHeadVersion()) {
+            return null;
+        }
+        final String raw = version.toString().trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        return raw.startsWith("v") ? raw : "v" + raw;
     }
 
     public static @NotNull DdevConfigOptionsLoader getInstance() {

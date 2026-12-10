@@ -112,4 +112,17 @@ final class RunnerImplTest extends BasePlatformTestCase {
         }
         assertThat(latch.getCount()).isZero();
     }
+
+    @Test
+    void destroyQuietlyDestroysOnlyRunningProcess() {
+        final ProcessHandler running = Mockito.mock(ProcessHandler.class);
+        Mockito.when(running.isProcessTerminated()).thenReturn(false);
+        RunnerImpl.destroyQuietly(running);
+        Mockito.verify(running).destroyProcess();
+
+        final ProcessHandler terminated = Mockito.mock(ProcessHandler.class);
+        Mockito.when(terminated.isProcessTerminated()).thenReturn(true);
+        RunnerImpl.destroyQuietly(terminated);
+        Mockito.verify(terminated, Mockito.never()).destroyProcess();
+    }
 }
