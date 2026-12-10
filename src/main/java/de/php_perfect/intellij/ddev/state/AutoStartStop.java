@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
@@ -14,7 +15,10 @@ import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -33,11 +37,26 @@ public final class AutoStartStop {
     private AutoStartStop() {
     }
 
+    static @NotNull String lockKey(@Nullable Description description, @NotNull String projectRoot) {
+        if (description != null && description.getName() != null && !description.getName().isBlank()) {
+            return "ddev:" + description.getName();
+        }
+        return projectRoot;
+    }
+
     static void launchDetached(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
         final AtomicReference<GeneralCommandLine> patched = new AtomicReference<>();
         ProgressManager.getInstance().runProcess(
                 () -> patched.set(WslAware.patchCommandLine(commandLine)), new EmptyProgressIndicator());
-        patched.get().createProcess();
+        try {
+            // Discard stdout/stderr so unread pipes never block or kill the detached `ddev stop` on IDE exit.
+            patched.get().toProcessBuilder()
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+        } catch (IOException exception) {
+            throw new ExecutionException(exception);
+        }
     }
 
     public static final class StartListener implements StateInitializedListener {
@@ -62,7 +81,8 @@ public final class AutoStartStop {
                 return;
             }
 
-            this.locks.acquire(projectRoot, this.project);
+            final Description description = state.getDescription();
+            this.locks.acquire(lockKey(description, projectRoot), this.project);
 
             // The state is initialized again on every reload; only the first one may start the project.
             if (this.project.getUserData(START_CHECKED) != null) {
@@ -70,7 +90,6 @@ public final class AutoStartStop {
             }
             this.project.putUserData(START_CHECKED, Boolean.TRUE);
 
-            final Description description = state.getDescription();
             if (description == null || description.getStatus() == Description.Status.RUNNING) {
                 return;
             }
@@ -82,14 +101,21 @@ public final class AutoStartStop {
     public static final class StopListener implements ProjectCloseListener {
         private final @NotNull ProjectLocks locks;
         private final @NotNull ProcessLauncher launcher;
+        private final @NotNull Executor backgroundExecutor;
 
         public StopListener() {
-            this(ProjectLocks.shared(), AutoStartStop::launchDetached);
+            this(ProjectLocks.shared(), AutoStartStop::launchDetached,
+                    task -> ApplicationManager.getApplication().executeOnPooledThread(task));
         }
 
         StopListener(@NotNull ProjectLocks locks, @NotNull ProcessLauncher launcher) {
+            this(locks, launcher, Runnable::run);
+        }
+
+        StopListener(@NotNull ProjectLocks locks, @NotNull ProcessLauncher launcher, @NotNull Executor backgroundExecutor) {
             this.locks = locks;
             this.launcher = launcher;
+            this.backgroundExecutor = backgroundExecutor;
         }
 
         @Override
@@ -100,25 +126,31 @@ public final class AutoStartStop {
                 return;
             }
 
-            final boolean inUse = this.locks.releaseAndCheckInUse(projectRoot, project);
             final State state = DdevStateManager.getInstance(project).getState();
             final Description description = state.getDescription();
+            final String ddevBinary = state.getDdevBinary();
+            final String projectName = description == null ? null : description.getName();
+            final boolean isRunning = description != null && description.getStatus() == Description.Status.RUNNING;
+            final String lockKey = lockKey(description, projectRoot);
+            final String window = project.getLocationHash();
 
-            if (inUse || state.getDdevBinary() == null || description == null || description.getName() == null
-                    || description.getStatus() != Description.Status.RUNNING) {
-                return;
-            }
+            this.backgroundExecutor.execute(() -> {
+                final boolean inUse = this.locks.releaseAndCheckInUse(lockKey, window);
+                if (inUse || ddevBinary == null || projectName == null || !isRunning) {
+                    return;
+                }
 
-            final GeneralCommandLine commandLine = new GeneralCommandLine(state.getDdevBinary(), "stop", description.getName())
-                    .withWorkDirectory(projectRoot)
-                    .withEnvironment("DDEV_NONINTERACTIVE", "true");
+                final GeneralCommandLine commandLine = new GeneralCommandLine(ddevBinary, "stop", projectName)
+                        .withWorkDirectory(projectRoot)
+                        .withEnvironment("DDEV_NONINTERACTIVE", "true");
 
-            // The stop outlives the IDE window, so it runs without a console or process handler.
-            try {
-                this.launcher.launch(commandLine);
-            } catch (ExecutionException exception) {
-                LOG.info("Could not stop the DDEV project " + description.getName(), exception);
-            }
+                // The stop outlives the IDE window, so it runs without a console or process handler.
+                try {
+                    this.launcher.launch(commandLine);
+                } catch (ExecutionException exception) {
+                    LOG.info("Could not stop the DDEV project " + projectName, exception);
+                }
+            });
         }
     }
 }

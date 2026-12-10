@@ -95,14 +95,15 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         Mockito.when(running.getDescription()).thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
 
         // Another window still holds a lock -> do not stop.
-        locks.acquire(basePath, getProject());
-        locks.acquire(basePath, "other-window", ProcessHandle.current().pid());
+        final String key = AutoStartStop.lockKey(running.getDescription(), basePath);
+        locks.acquire(key, getProject());
+        locks.acquire(key, "other-window", ProcessHandle.current().pid());
         assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
         assertThat(launched).isEmpty();
 
         // Release the other window -> now closing stops the project.
-        locks.acquire(basePath, getProject());
-        locks.releaseAndCheckInUse(basePath, "other-window", ProcessHandle.current().pid());
+        locks.acquire(key, getProject());
+        locks.releaseAndCheckInUse(key, "other-window", ProcessHandle.current().pid());
         assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
 
         assertThat(launched).hasSize(1);

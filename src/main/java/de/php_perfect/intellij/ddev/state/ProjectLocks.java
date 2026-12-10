@@ -1,6 +1,5 @@
 package de.php_perfect.intellij.ddev.state;
 
-import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
@@ -28,32 +27,34 @@ final class ProjectLocks {
     }
 
     static @NotNull ProjectLocks shared() {
-        return new ProjectLocks(Path.of(PathManager.getSystemPath(), "ddev-integration", "locks"));
+        // Stored under the user's global ~/.ddev directory so all JetBrains IDEs (PhpStorm, WebStorm, ...)
+        // share locks for the same DDEV project without using a world-writable temp directory.
+        return new ProjectLocks(Path.of(System.getProperty("user.home"), ".ddev", ".intellij-locks"));
     }
 
-    void acquire(@NotNull String projectRoot, @NotNull Project project) {
-        this.acquire(projectRoot, project.getLocationHash(), ProcessHandle.current().pid());
+    void acquire(@NotNull String projectKey, @NotNull Project project) {
+        this.acquire(projectKey, project.getLocationHash(), ProcessHandle.current().pid());
     }
 
     /**
      * Removes this window's lock and reports whether another live window still uses the project.
      */
-    boolean releaseAndCheckInUse(@NotNull String projectRoot, @NotNull Project project) {
-        return this.releaseAndCheckInUse(projectRoot, project.getLocationHash(), ProcessHandle.current().pid());
+    boolean releaseAndCheckInUse(@NotNull String projectKey, @NotNull String window) {
+        return this.releaseAndCheckInUse(projectKey, window, ProcessHandle.current().pid());
     }
 
-    void acquire(@NotNull String projectRoot, @NotNull String window, long pid) {
-        final Path directory = this.directory(projectRoot);
+    void acquire(@NotNull String projectKey, @NotNull String window, long pid) {
+        final Path directory = this.directory(projectKey);
         try {
             Files.createDirectories(directory);
-            Files.writeString(directory.resolve(lockName(window, pid)), projectRoot, StandardCharsets.UTF_8);
+            Files.writeString(directory.resolve(lockName(window, pid)), projectKey, StandardCharsets.UTF_8);
         } catch (IOException exception) {
             LOG.info("Could not record the DDEV project lock", exception);
         }
     }
 
-    boolean releaseAndCheckInUse(@NotNull String projectRoot, @NotNull String window, long pid) {
-        final Path directory = this.directory(projectRoot);
+    boolean releaseAndCheckInUse(@NotNull String projectKey, @NotNull String window, long pid) {
+        final Path directory = this.directory(projectKey);
         boolean inUse = false;
 
         try {
@@ -89,10 +90,10 @@ final class ProjectLocks {
         }
     }
 
-    private @NotNull Path directory(@NotNull String projectRoot) {
+    private @NotNull Path directory(@NotNull String projectKey) {
         try {
             final byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(Path.of(projectRoot).toAbsolutePath().normalize().toString().getBytes(StandardCharsets.UTF_8));
+                    .digest(projectKey.getBytes(StandardCharsets.UTF_8));
             return this.locksDirectory.resolve(HexFormat.of().formatHex(digest, 0, 16));
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException(exception);
