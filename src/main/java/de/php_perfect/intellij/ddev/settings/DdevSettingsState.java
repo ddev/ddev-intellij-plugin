@@ -47,7 +47,7 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     @Override
     public void loadState(@NotNull DdevSettingsState state) {
         XmlSerializerUtil.copyBean(state, this);
-        if (this.projectNameFormat.isBlank()) {
+        if (this.projectNameFormat == null || this.projectNameFormat.isBlank()) {
             this.projectNameFormat = DdevProjectNameFormatter.DEFAULT;
         }
     }

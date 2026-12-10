@@ -166,8 +166,11 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         for (int i = 0; i < projectNode.getChildCount(); i++) {
             final DefaultMutableTreeNode child = (DefaultMutableTreeNode) projectNode.getChildAt(i);
             if (child.getUserObject() instanceof ServicesGroup) {
-                ApplicationManager.getApplication().invokeLater(() ->
-                        this.tree.expandPath(new TreePath(child.getPath())));
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (child.getRoot() == this.root) {
+                        this.tree.expandPath(new TreePath(child.getPath()));
+                    }
+                }, this.ideProject.getDisposed());
                 break;
             }
         }
@@ -192,7 +195,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         final State state = DdevStateManager.getInstance(this.ideProject).getState();
         final String binary = state.getDdevBinary();
 
-        if (binary == null) {
+        if (!state.isAvailable() || binary == null || binary.isBlank()) {
             this.refreshPending.set(false);
             this.refreshInProgress.set(false);
             this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.notAvailable"));
@@ -380,14 +383,14 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
             return;
         }
 
-        servicesGroup.loaded = true;
-
         final State state = DdevStateManager.getInstance(this.ideProject).getState();
         final String binary = state.getDdevBinary();
 
-        if (binary == null) {
+        if (!state.isAvailable() || binary == null || binary.isBlank()) {
             return;
         }
+
+        servicesGroup.loaded = true;
 
         new Task.Backgroundable(this.ideProject, DdevIntegrationBundle.message("toolWindow.projects.loadingServices", servicesGroup.projectName), true) {
             private @Nullable Description description;
@@ -402,8 +405,16 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
             }
 
             @Override
+            public void onCancel() {
+                servicesGroup.loaded = false;
+            }
+
+            @Override
             public void onSuccess() {
-                servicesNode.removeAllChildren();
+                if (DdevProjectsPanel.this.ideProject.isDisposed()) {
+                    return;
+                }
+                final boolean attached = servicesNode.getRoot() == DdevProjectsPanel.this.root;
 
                 if (this.description != null) {
                     final List<ServiceItem> items = this.description.getServices().entrySet().stream()
@@ -412,10 +423,19 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                             .map(entry -> new ServiceItem(entry.getKey(), entry.getValue()))
                             .toList();
                     DdevProjectsPanel.this.cachedServices.put(servicesGroup.projectName, items);
+                    if (!attached) {
+                        DdevProjectsPanel.this.rebuildTree(DdevProjectsPanel.this.lastLoadedProjects);
+                        return;
+                    }
+                    servicesNode.removeAllChildren();
                     populateServicesNode(servicesNode, items);
                 } else {
                     // Left unloaded so the next expansion retries.
                     servicesGroup.loaded = false;
+                    if (!attached) {
+                        return;
+                    }
+                    servicesNode.removeAllChildren();
                     servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
                             DdevIntegrationBundle.message("toolWindow.projects.node.servicesFailed"), true)));
                 }
@@ -493,10 +513,8 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     @NotNull List<String> collectOtherRunning(@NotNull DdevProject selected) {
         final List<String> result = new ArrayList<>();
 
-        for (int i = 0; i < this.root.getChildCount(); i++) {
-            final Object userObject = ((DefaultMutableTreeNode) this.root.getChildAt(i)).getUserObject();
-
-            if (userObject instanceof DdevProject other && other.isRunning() && other.getName() != null
+        for (final DdevProject other : this.lastLoadedProjects) {
+            if (other.isRunning() && other.getName() != null
                     && !Objects.equals(other.getName(), selected.getName())) {
                 result.add(other.getName());
             }

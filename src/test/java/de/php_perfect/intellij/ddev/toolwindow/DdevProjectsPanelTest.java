@@ -481,6 +481,39 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         assertThat(message).contains("my-site").contains("database").contains("snapshot");
     }
 
+    @Test
+    void showsBinaryNotFoundStateWhenDdevIsUnavailableOrEmptyBinary() throws Exception {
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn("");
+
+        final DdevProjectsPanel panel = createPanel();
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            assertThat(panel.getRootNode().getChildCount()).isZero();
+            assertThat(panel.getTree().getEmptyText().getText())
+                    .isEqualTo(DdevIntegrationBundle.message("toolWindow.projects.notAvailable"));
+        });
+        Mockito.verify(this.ddev, Mockito.never()).listProjects(Mockito.anyString(), Mockito.any());
+    }
+
+    @Test
+    void collectOtherRunningFindsOtherProjectsWhenFilteredToCurrentProject() {
+        final String basePath = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        final DdevProjectsPanel panel = createPanel();
+        final DdevProject current = project("current", basePath, "~/current",
+                Description.Status.RUNNING, "running", "php", "https://current.ddev.site");
+        final DdevProject other = project("other", "/tmp/other", "~/other",
+                Description.Status.RUNNING, "running", "php", "https://other.ddev.site");
+
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.rebuildTree(List.of(current, other));
+            panel.setShowingCurrentProjectOnly(true);
+            assertThat(panel.getRootNode().getChildCount()).isEqualTo(1);
+            assertThat(panel.collectOtherRunning(current)).containsExactly("other");
+        });
+    }
+
     private DdevProjectsPanel createPanel() {
         final DdevProjectsPanel[] panelHolder = new DdevProjectsPanel[1];
         ApplicationManager.getApplication().invokeAndWait(() -> {
