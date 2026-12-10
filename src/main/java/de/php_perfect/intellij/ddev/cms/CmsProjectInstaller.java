@@ -34,35 +34,32 @@ public final class CmsProjectInstaller {
     public static void install(@NotNull Project project, @NotNull String workingDirectory,
                                @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
                                @NotNull Credentials credentials, @Nullable Runnable afterCompletion) {
-        runStep(project, workingDirectory, projectName, recipe, credentials, 0, null, afterCompletion);
+        final InstallPlan plan = new InstallPlan(project, workingDirectory, projectName, recipe, credentials, afterCompletion);
+        runStep(plan, 0, null);
     }
 
-    private static void runStep(@NotNull Project project, @NotNull String workingDirectory,
-                                @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
-                                @NotNull Credentials credentials, int index, @Nullable String primaryUrl,
-                                @Nullable Runnable afterCompletion) {
-        if (index >= recipe.steps().size()) {
-            if (afterCompletion != null) {
-                afterCompletion.run();
+    private static void runStep(@NotNull InstallPlan plan, int index, @Nullable String primaryUrl) {
+        if (index >= plan.recipe().steps().size()) {
+            if (plan.afterCompletion() != null) {
+                plan.afterCompletion().run();
             }
             return;
         }
 
-        final CmsInstallationRecipe.Step step = recipe.steps().get(index);
+        final CmsInstallationRecipe.Step step = plan.recipe().steps().get(index);
         final CmsInstallationRecipe.Context context = new CmsInstallationRecipe.Context(
-                projectName, primaryUrl != null ? primaryUrl : "", credentials.username(),
-                credentials.password(), credentials.email(), credentials.loginToken());
-        final List<String> arguments = recipe.resolveArguments(step, context);
-        final List<CmsInstallationRecipe.FileAction> fileActions = recipe.resolveFileActions(step, context);
+                plan.projectName(), primaryUrl != null ? primaryUrl : "", plan.credentials().username(),
+                plan.credentials().password(), plan.credentials().email(), plan.credentials().loginToken());
+        final List<String> arguments = plan.recipe().resolveArguments(step, context);
+        final List<CmsInstallationRecipe.FileAction> fileActions = plan.recipe().resolveFileActions(step, context);
 
         if (arguments.isEmpty()) {
-            applyFileActions(project, workingDirectory, projectName, recipe, credentials, index, primaryUrl,
-                    afterCompletion, fileActions);
+            applyFileActions(plan, index, primaryUrl, fileActions);
             return;
         }
 
         final String binary = Objects.requireNonNull(
-                DdevStateManager.getInstance(project).getState().getDdevBinary());
+                DdevStateManager.getInstance(plan.project()).getState().getDdevBinary());
         final GeneralCommandLine commandLine = step.sensitive() ? new GeneralCommandLine() : new PtyCommandLine();
         commandLine.setExePath(binary);
         final byte[] standardInput;
@@ -76,46 +73,39 @@ public final class CmsProjectInstaller {
             commandLine.addParameters(arguments);
             standardInput = null;
         }
-        commandLine.setWorkDirectory(workingDirectory);
+        commandLine.setWorkDirectory(plan.workingDirectory());
         commandLine.setCharset(StandardCharsets.UTF_8);
         commandLine.withEnvironment("DDEV_NONINTERACTIVE", "true");
 
-        Runner.getInstance(project).runWithOutcome(commandLine, step.title(), standardInput, () -> {
+        Runner.getInstance(plan.project()).runWithOutcome(commandLine, step.title(), standardInput, () -> {
             if (fileActions.isEmpty()) {
-                continueAfterStep(project, workingDirectory, projectName, recipe, credentials, index, primaryUrl,
-                        afterCompletion);
+                continueAfterStep(plan, index, primaryUrl);
             } else {
-                applyFileActions(project, workingDirectory, projectName, recipe, credentials, index, primaryUrl,
-                        afterCompletion, fileActions);
+                applyFileActions(plan, index, primaryUrl, fileActions);
             }
-        }, () -> showStepFailure(project, step, () -> runStep(project, workingDirectory, projectName, recipe,
-                credentials, index, primaryUrl, afterCompletion)));
+        }, () -> showStepFailure(plan.project(), step, () -> runStep(plan, index, primaryUrl)));
     }
 
     static @NotNull String shellQuote(@NotNull String value) {
         return "'" + value.replace("'", "'\\''") + "'";
     }
 
-    private static void applyFileActions(@NotNull Project project, @NotNull String workingDirectory,
-                                         @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
-                                         @NotNull Credentials credentials, int index, @Nullable String primaryUrl,
-                                         @Nullable Runnable afterCompletion,
+    private static void applyFileActions(@NotNull InstallPlan plan, int index, @Nullable String primaryUrl,
                                          @NotNull List<CmsInstallationRecipe.FileAction> fileActions) {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
-                final Path projectRoot = Path.of(workingDirectory).toAbsolutePath().normalize();
+                final Path projectRoot = Path.of(plan.workingDirectory()).toAbsolutePath().normalize();
                 for (CmsInstallationRecipe.FileAction fileAction : fileActions) {
                     switch (fileAction) {
                         case CmsInstallationRecipe.WriteFile writeFile ->
                                 writeProjectFile(projectRoot, writeFile);
-                        case CmsInstallationRecipe.MoveContents moveContents ->
-                                moveProjectContents(projectRoot, moveContents.relativeDirectory());
+                        case CmsInstallationRecipe.MoveContents(String relativeDirectory) ->
+                                moveProjectContents(projectRoot, relativeDirectory);
                     }
                 }
-                ApplicationManager.getApplication().invokeLater(() -> continueAfterStep(project,
-                        workingDirectory, projectName, recipe, credentials, index, primaryUrl, afterCompletion));
+                ApplicationManager.getApplication().invokeLater(() -> continueAfterStep(plan, index, primaryUrl));
             } catch (Exception exception) {
-                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(plan.project(),
                         DdevIntegrationBundle.message("cms.install.files.failed", exception.getMessage()) + "\n\n"
                                 + DdevIntegrationBundle.message("cms.install.partialState"),
                         DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)));
@@ -178,19 +168,25 @@ public final class CmsProjectInstaller {
         return resolved;
     }
 
-    private static void continueAfterStep(@NotNull Project project, @NotNull String workingDirectory,
-                                          @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
-                                          @NotNull Credentials credentials, int index,
-                                          @Nullable String primaryUrl, @Nullable Runnable afterCompletion) {
+    private static void continueAfterStep(@NotNull InstallPlan plan, int index, @Nullable String primaryUrl) {
         if (index == 0) {
             final String binary = Objects.requireNonNull(
-                    DdevStateManager.getInstance(project).getState().getDdevBinary());
-            resolvePrimaryUrl(project, binary, projectName, resolvedUrl -> runStep(project, workingDirectory,
-                    projectName, recipe, credentials, index + 1, resolvedUrl, afterCompletion));
+                    DdevStateManager.getInstance(plan.project()).getState().getDdevBinary());
+            resolvePrimaryUrl(plan.project(), binary, plan.projectName(),
+                    resolvedUrl -> runStep(plan, index + 1, resolvedUrl));
         } else {
-            runStep(project, workingDirectory, projectName, recipe, credentials, index + 1,
-                    primaryUrl, afterCompletion);
+            runStep(plan, index + 1, primaryUrl);
         }
+    }
+
+    private record InstallPlan(
+            @NotNull Project project,
+            @NotNull String workingDirectory,
+            @NotNull String projectName,
+            @NotNull CmsInstallationRecipe recipe,
+            @NotNull Credentials credentials,
+            @Nullable Runnable afterCompletion
+    ) {
     }
 
     private static void resolvePrimaryUrl(@NotNull Project project, @NotNull String binary,

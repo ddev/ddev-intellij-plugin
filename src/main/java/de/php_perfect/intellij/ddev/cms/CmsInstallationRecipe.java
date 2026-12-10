@@ -76,7 +76,7 @@ public record CmsInstallationRecipe(
 
     public @NotNull List<FileAction> resolveFileActions(@NotNull Step step, @NotNull Context context) {
         return step.fileActions().stream().map(action -> (FileAction) switch (action) {
-            case WriteFile writeFile -> new WriteFile(writeFile.relativePath(), resolve(writeFile.content(), context));
+            case WriteFile(String relativePath, String content) -> new WriteFile(relativePath, resolve(content, context));
             case MoveContents moveContents -> moveContents;
         }).toList();
     }
