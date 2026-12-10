@@ -26,9 +26,12 @@ public final class Installers {
         if (brew != null) {
             Runner.getInstance(project).run(new GeneralCommandLine(brew, "install", "ddev/ddev/ddev"),
                     DdevIntegrationBundle.message("ddev.run.installDdev"),
-                    () -> ApplicationManager.getApplication().executeOnPooledThread(
+                    () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                        if (!project.isDisposed()) {
                             // Call initialize() (not reinitialize()) so PATH autodetection runs after install.
-                            () -> DdevStateManager.getInstance(project).initialize()));
+                            DdevStateManager.getInstance(project).initialize();
+                        }
+                    }));
             return;
         }
 

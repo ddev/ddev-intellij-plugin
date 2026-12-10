@@ -52,9 +52,11 @@ final class UpdateDdevActionTest extends BasePlatformTestCase {
             action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject())));
 
             final ArgumentCaptor<GeneralCommandLine> cmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
-            Mockito.verify(this.runner).run(cmd.capture(), Mockito.anyString(), Mockito.any(Runnable.class));
+            final ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
+            Mockito.verify(this.runner).run(cmd.capture(), Mockito.anyString(), callback.capture());
             assertThat(cmd.getValue().getExePath()).isEqualTo("/opt/homebrew/bin/brew");
             assertThat(cmd.getValue().getParametersList().getList()).containsExactly("upgrade", "ddev/ddev/ddev");
+            assertThat(callback.getValue()).isNotNull();
         }
     }
 

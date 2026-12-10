@@ -46,9 +46,12 @@ public final class DdevNotifierImpl implements DdevNotifier {
     @Override
     public void notifyNewVersionAvailable(final @NotNull String currentVersion, final @NotNull String latestVersion) {
         // Check outside the EDT whether DDEV can be updated directly.
-        final boolean updatable = UpdateDdevAction.isAvailable(this.project);
+        final String managingBrew = UpdateDdevAction.findManagingBrew(this.project);
 
         ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
             final var notification = NotificationGroupManager.getInstance()
                     .getNotificationGroup(NON_STICKY)
                     .createNotification(
@@ -57,8 +60,10 @@ public final class DdevNotifierImpl implements DdevNotifier {
                             NotificationType.INFORMATION
                     );
 
-            if (updatable) {
-                notification.addAction(new UpdateDdevAction());
+            if (managingBrew != null) {
+                notification.addAction(NotificationAction.createSimpleExpiring(
+                        DdevIntegrationBundle.message("action.DdevIntegration.UpdateDdev.text"),
+                        () -> UpdateDdevAction.runUpgrade(this.project, managingBrew)));
             }
 
             notification

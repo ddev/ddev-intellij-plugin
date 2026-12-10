@@ -37,18 +37,26 @@ public final class UpdateDdevAction extends DumbAwareAction {
             return;
         }
 
+        runUpgrade(project, brewBinary);
+    }
+
+    public static void runUpgrade(@NotNull Project project, @NotNull String brewBinary) {
         final GeneralCommandLine commandLine = new GeneralCommandLine(brewBinary, "upgrade", "ddev/ddev/ddev");
         final String title = DdevIntegrationBundle.message("ddev.run.updateDdev");
 
         Runner.getInstance(project).run(commandLine, title, () ->
-                ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).reinitialize()));
+                ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                    if (!project.isDisposed()) {
+                        DdevStateManager.getInstance(project).reinitialize();
+                    }
+                }));
     }
 
     public static boolean isAvailable(@NotNull Project project) {
         return findManagingBrew(project) != null;
     }
 
-    private static @Nullable String findManagingBrew(@NotNull Project project) {
+    public static @Nullable String findManagingBrew(@NotNull Project project) {
         final String activeBinary = DdevStateManager.getInstance(project).getState().getDdevBinary();
         return Homebrew.findManagingDdev(activeBinary);
     }

@@ -39,5 +39,10 @@ final class HomebrewTest {
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), brewDdev.toString())).isEqualTo(brew.toString());
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), customDdev.toString())).isNull();
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), null)).isNull();
+        assertThat(Homebrew.findManagingDdev(List.of(missing, brew), "bad\0path")).isNull();
+
+        // Directories must not be treated as executable brew binaries.
+        final Path brewDir = Files.createDirectories(this.temp.resolve("dir-brew/bin/brew"));
+        assertThat(Homebrew.find(List.of(brewDir))).isNull();
     }
 }

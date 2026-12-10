@@ -1,10 +1,12 @@
 package de.php_perfect.intellij.ddev.util;
 
+import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -22,12 +24,15 @@ public final class Homebrew {
     }
 
     public static @Nullable String find() {
+        if (SystemInfo.isWindows) {
+            return null;
+        }
         return find(BREW_PATHS);
     }
 
     static @Nullable String find(@NotNull List<Path> candidates) {
         return candidates.stream()
-                .filter(Files::isExecutable)
+                .filter(Homebrew::isExecutableFile)
                 .map(Path::toString)
                 .findFirst()
                 .orElse(null);
@@ -38,6 +43,9 @@ public final class Homebrew {
      * so upgrading via Homebrew only updates the binary actually configured in the IDE.
      */
     public static @Nullable String findManagingDdev(@Nullable String activeDdevBinary) {
+        if (SystemInfo.isWindows) {
+            return null;
+        }
         return findManagingDdev(BREW_PATHS, activeDdevBinary);
     }
 
@@ -45,12 +53,17 @@ public final class Homebrew {
         if (activeDdevBinary == null || activeDdevBinary.isBlank()) {
             return null;
         }
-        final Path activePath = normalizePath(Path.of(activeDdevBinary));
+        final Path activePath;
+        try {
+            activePath = normalizePath(Path.of(activeDdevBinary));
+        } catch (InvalidPathException ignored) {
+            return null;
+        }
         for (final Path brew : candidates) {
             final Path binDir = brew.getParent();
             final Path prefix = binDir == null ? null : binDir.getParent();
             // brew lives at <prefix>/bin/brew; DDEV installed via Homebrew has a keg at <prefix>/Cellar/ddev.
-            if (prefix != null && Files.isExecutable(brew)
+            if (prefix != null && isExecutableFile(brew)
                     && Files.isDirectory(prefix.resolve("Cellar").resolve("ddev"))
                     && belongsToPrefix(activePath, prefix)) {
                 return brew.toString();
@@ -58,6 +71,10 @@ public final class Homebrew {
         }
 
         return null;
+    }
+
+    private static boolean isExecutableFile(@NotNull Path path) {
+        return Files.isRegularFile(path) && Files.isExecutable(path);
     }
 
     private static boolean belongsToPrefix(@NotNull Path activePath, @NotNull Path prefix) {
