@@ -22,6 +22,7 @@ import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class AutoStartStopTest extends BasePlatformTestCase {
     @TempDir
@@ -127,6 +128,44 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         );
 
         assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
+    }
+
+    @Test
+    void lockKeyFallsBackToProjectRootAndSkipsStopWhenNotRunning() {
+        assertThat(AutoStartStop.lockKey(null, "/work/sub")).isEqualTo("/work/sub");
+        assertThat(AutoStartStop.lockKey(Description.builder().name("  ").build(), "/work/sub")).isEqualTo("/work/sub");
+        assertThat(AutoStartStop.lockKey(Description.builder().name("site").build(), "/work/sub")).isEqualTo("ddev:site");
+
+        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        final AutoStartStop.StopListener stopListener = new AutoStartStop.StopListener(new ProjectLocks(this.locksDir), launched::add);
+
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
+        stopListener.projectClosing(getProject());
+        assertThat(launched).isEmpty();
+
+        final State noBinary = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(noBinary.getDdevBinary()).thenReturn(null);
+        stopListener.projectClosing(getProject());
+        assertThat(launched).isEmpty();
+    }
+
+    @Test
+    void launchDetachedRunsCommandAndWrapsMissingExecutable() {
+        final String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        assertThatCode(() -> AutoStartStop.launchDetached(
+                new GeneralCommandLine(javaBin, "-version").withWorkDirectory(this.locksDir.toFile())))
+                .doesNotThrowAnyException();
+
+        assertThatThrownBy(() -> AutoStartStop.launchDetached(
+                new GeneralCommandLine("/nonexistent-ddev-binary-for-test-12345").withWorkDirectory(this.locksDir.toFile())))
+                .isInstanceOf(ExecutionException.class);
+    }
+
+    @Test
+    void defaultConstructorsInstantiateListeners() {
+        assertThat(new AutoStartStop.StartListener(getProject())).isNotNull();
+        assertThat(new AutoStartStop.StopListener()).isNotNull();
     }
 
     private State stateWith(boolean available, boolean configured, Description.Status status) {
