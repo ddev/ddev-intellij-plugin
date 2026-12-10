@@ -15,14 +15,14 @@ final class LauncherWriterTest {
 
     @Test
     void windowsGetsCmdWrappersAPowerShellLauncherAndGitBashLaunchers() throws Exception {
-        LauncherWriter.write(this.directory, LauncherWriter.Target.WINDOWS, "site", "C:\\Users\\me\\site",
+        LauncherWriter.write(this.directory, LauncherWriter.Target.WINDOWS, "site", "C:/Users/me/site",
                 "C:\\Program Files\\DDEV\\ddev.exe", List.of(new ExposedCommands.Launcher("wp", "wp")), true);
 
         assertThat(names()).containsExactlyInAnyOrder("wp", "wp.cmd", "ddev-exposed.ps1");
         assertThat(Files.readString(this.directory.resolve("wp.cmd")))
                 .contains("-File \"%~dp0ddev-exposed.ps1\" wp %*\r\n");
         assertThat(Files.readString(this.directory.resolve("ddev-exposed.ps1")))
-                .contains("$approot = 'C:\\Users\\me\\site'\r\n", "'exec', '--quiet', '--raw'");
+                .contains("$approot = ('C:\\Users\\me\\site').Replace('/', '\\').TrimEnd('\\')\r\n", "'exec', '--quiet', '--raw'");
         assertThat(Files.readString(this.directory.resolve("wp")))
                 .contains("approot='C:/Users/me/site'\n", "ddev='C:/Program Files/DDEV/ddev.exe'\n");
     }
@@ -31,11 +31,12 @@ final class LauncherWriterTest {
     void removesLaunchersThatAreNoLongerConfigured() throws Exception {
         LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site", "/usr/bin/ddev",
                 List.of(new ExposedCommands.Launcher("wp", "wp"), new ExposedCommands.Launcher("drush", "drush")), true);
-        final List<Path> written = LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site",
+        final LauncherWriter.WriteResult result = LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site",
                 "/usr/bin/ddev", List.of(new ExposedCommands.Launcher("wp", "wp")), true);
 
         assertThat(names()).containsExactly("wp");
-        assertThat(written).as("unchanged launchers are not rewritten").isEmpty();
+        assertThat(result.writtenBashLaunchers()).as("unchanged launchers are not rewritten").isEmpty();
+        assertThat(result.allBashLaunchers()).containsExactly(this.directory.resolve("wp"));
     }
 
     private List<String> names() throws Exception {

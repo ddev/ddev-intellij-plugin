@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Prepares the launcher directory of a project's exposed commands.
@@ -29,6 +31,7 @@ public final class ExposedLaunchers {
     // DDEV 1.24.7 made `ddev exec` return the command's exit code and added --quiet.
     private static final @NotNull Version QUIET_EXEC_VERSION = new Version("1.24.7");
     private static final int CHMOD_TIMEOUT = 15_000;
+    private static final Set<String> WSL_CHMOD_VERIFIED = ConcurrentHashMap.newKeySet();
 
     private ExposedLaunchers() {
     }
@@ -56,9 +59,18 @@ public final class ExposedLaunchers {
             final WslPath wslProject = SystemInfo.isWindows ? WslPath.parseWindowsUncPath(projectRoot) : null;
             if (wslProject != null) {
                 final String directory = wslProject.getWslRoot() + "\\tmp\\ddev-intellij-plugin\\exposed\\" + project.getLocationHash();
-                final List<Path> written = LauncherWriter.write(Path.of(directory), LauncherWriter.Target.WSL, projectName,
+                final LauncherWriter.WriteResult result = LauncherWriter.write(Path.of(directory), LauncherWriter.Target.WSL, projectName,
                         wslProject.getLinuxPath(), state.getDdevBinary(), launchers, quietFlag);
-                makeExecutableInWsl(projectRoot, written);
+                final List<Path> toChmod = WSL_CHMOD_VERIFIED.contains(directory)
+                        ? result.writtenBashLaunchers()
+                        : result.allBashLaunchers();
+                if (!toChmod.isEmpty()) {
+                    if (makeExecutableInWsl(projectRoot, toChmod)) {
+                        WSL_CHMOD_VERIFIED.add(directory);
+                    } else {
+                        WSL_CHMOD_VERIFIED.remove(directory);
+                    }
+                }
                 return directory;
             }
 
@@ -75,9 +87,9 @@ public final class ExposedLaunchers {
     /**
      * Files written through the \\wsl$ share do not carry the executable bit, so it is set inside the distribution.
      */
-    static void makeExecutableInWsl(@NotNull String projectRoot, @NotNull List<Path> launchers) {
+    static boolean makeExecutableInWsl(@NotNull String projectRoot, @NotNull List<Path> launchers) {
         if (launchers.isEmpty()) {
-            return;
+            return true;
         }
 
         final List<String> command = new ArrayList<>(List.of("chmod", "700"));
@@ -94,9 +106,12 @@ public final class ExposedLaunchers {
             final ProcessOutput output = ProcessExecutor.getInstance().executeCommandLine(commandLine, CHMOD_TIMEOUT, false);
             if (output.getExitCode() != 0) {
                 LOG.info("Could not make the exposed DDEV commands executable: " + output.getStderr());
+                return false;
             }
+            return true;
         } catch (ExecutionException exception) {
             LOG.info("Could not make the exposed DDEV commands executable", exception);
+            return false;
         }
     }
 }

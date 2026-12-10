@@ -7,9 +7,10 @@ import org.jetbrains.annotations.NotNull;
  *
  * <p>Every launcher refuses to start a stopped project (which {@code ddev exec} would do on its
  * own), runs the command in the container directory matching the current one, rewrites project
- * paths in arguments to container paths, copies files outside the project into it so the
- * container can read them (and back afterwards), and rewrites container paths in the output to
- * host paths when the output is not a terminal, so tools reading it can resolve the files.</p>
+ * paths in arguments to container paths, and copies files outside the project into it so the
+ * container can read them (and back afterwards), cleaning up temporary copies on exit or signal.
+ * Output is passed through unmodified so redirected streams (such as {@code mysqldump}) are never
+ * corrupted.</p>
  */
 final class LauncherScripts {
     static final @NotNull String POWERSHELL_LAUNCHER = "ddev-exposed.ps1";
@@ -58,22 +59,20 @@ final class LauncherScripts {
               esac
             }
 
-            translate_output() {
-              local line
-              local container_json='\\/var\\/www\\/html'
-              local approot_json=${approot//\\//\\\\/}
-              while IFS= read -r line || [ -n "$line" ]; do
-                line=${line%$'\\r'}
-                line=${line//"$container_root"/"$approot"}
-                line=${line//"$container_json"/"$approot_json"}
-                printf '%s\\n' "$line"
-              done
+            tmpdir=""
+            copies=()
+            cleanup() {
+              if [ -n "$tmpdir" ]; then
+                rm -rf "$tmpdir"
+                tmpdir=""
+              fi
             }
+            trap cleanup EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
 
             dir=$(to_container "$current") || dir=$container_root
 
-            tmpdir=""
-            copies=()
             args=()
             for arg in "$@"; do
               if container_path=$(to_container "$arg"); then
@@ -99,25 +98,17 @@ final class LauncherScripts {
               args+=("$arg")
             done
 
-            restore() {
+            restore_copies() {
               local i
               for ((i = 0; i < ${#copies[@]}; i += 2)); do
                 cmp -s "${copies[i]}" "${copies[i+1]}" || cp -p "${copies[i]}" "${copies[i+1]}"
               done
-              if [ -n "$tmpdir" ]; then
-                rm -rf "$tmpdir"
-              fi
             }
 
             cd "$approot" || exit 1
-            if [ -t 1 ]; then
-              "$ddev" exec@QUIET@ --raw --dir "$dir" -- "$command" "${args[@]}"
-              status=$?
-            else
-              "$ddev" exec@QUIET@ --raw --dir "$dir" -- "$command" "${args[@]}" | translate_output
-              status=${PIPESTATUS[0]}
-            fi
-            restore
+            "$ddev" exec@QUIET@ --raw --dir "$dir" -- "$command" "${args[@]}"
+            status=$?
+            restore_copies
             exit "$status"
             """;
 
@@ -126,7 +117,7 @@ final class LauncherScripts {
             # Runs a command in the web container of the DDEV project @PROJECT_COMMENT@.
             # There is no param block, so arguments such as -a reach the command instead of binding to parameters.
             $project = @PROJECT@
-            $approot = @APPROOT@
+            $approot = (@APPROOT@).Replace('/', '\\').TrimEnd('\\')
             $ddev = @DDEV@
             $containerRoot = '/var/www/html'
             $command = $args[0]
@@ -169,14 +160,6 @@ final class LauncherScripts {
                 return $null
             }
 
-            $approotJson = $approot.Replace('\\', '\\\\')
-            function Convert-Line([string] $Line) {
-                $Line = [regex]::Replace($Line, '/var/www/html((?:/[^\\s:"'']*)?)', {
-                    param($match) $approot + $match.Groups[1].Value.Replace('/', '\\')
-                })
-                return $Line.Replace('\\/var\\/www\\/html', $approotJson)
-            }
-
             $dir = ConvertTo-ContainerPath (Get-Location).ProviderPath
             if (-not $dir) {
                 $dir = $containerRoot
@@ -209,11 +192,7 @@ final class LauncherScripts {
             $execArguments = @('exec'@QUIET_PS@, '--raw', '--dir', $dir, '--', $command) + $translated
             Push-Location -LiteralPath $approot
             try {
-                if ([Console]::IsOutputRedirected) {
-                    & $ddev @execArguments | ForEach-Object { Convert-Line $_ }
-                } else {
-                    & $ddev @execArguments
-                }
+                & $ddev @execArguments
                 $status = $LASTEXITCODE
             } finally {
                 Pop-Location

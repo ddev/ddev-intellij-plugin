@@ -10,7 +10,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -31,6 +33,12 @@ public final class ExposedCommands {
 
     private static final @NotNull Pattern COMMAND_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]*");
     private static final @NotNull Pattern CONTAINER_PATH = Pattern.compile("[A-Za-z0-9._+/-]+");
+    // Commands invoked by the generated launcher scripts themselves; exposing them would shadow
+    // the host binaries on PATH and cause infinite recursion.
+    private static final @NotNull Set<String> RESERVED_COMMANDS = Set.of(
+            "bash", "sh", "env", "grep", "mktemp", "cp", "cmp", "rm", "pwd", "cd", "printf", "echo",
+            "ddev", "powershell", "powershell.exe", "cmd", "cmd.exe"
+    );
 
     public record Launcher(@NotNull String name, @NotNull String command) {
     }
@@ -46,17 +54,21 @@ public final class ExposedCommands {
         final String trimmed = entry.trim();
 
         if (COMMAND_NAME.matcher(trimmed).matches()) {
-            return new Launcher(trimmed, trimmed);
+            return isReserved(trimmed) ? null : new Launcher(trimmed, trimmed);
         }
         if (!trimmed.contains("/") || !CONTAINER_PATH.matcher(trimmed).matches() || trimmed.contains("..")) {
             return null;
         }
 
         final String name = trimmed.substring(trimmed.lastIndexOf('/') + 1);
-        if (!COMMAND_NAME.matcher(name).matches()) {
+        if (!COMMAND_NAME.matcher(name).matches() || isReserved(name)) {
             return null;
         }
         return new Launcher(name, resolveContainerPath(trimmed));
+    }
+
+    private static boolean isReserved(@NotNull String name) {
+        return RESERVED_COMMANDS.contains(name.toLowerCase(Locale.ROOT));
     }
 
     private static @NotNull String resolveContainerPath(@NotNull String trimmed) {

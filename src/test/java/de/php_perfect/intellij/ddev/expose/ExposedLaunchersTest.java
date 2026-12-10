@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 
 final class ExposedLaunchersTest extends BasePlatformTestCase {
     @Override
@@ -116,21 +115,18 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
 
             executor.addProcessOutput("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
                     new ProcessOutput("", "", 0, false, false));
-            assertThatCode(() -> ExposedLaunchers.makeExecutableInWsl(
-                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher))))
-                    .doesNotThrowAnyException();
+            assertThat(ExposedLaunchers.makeExecutableInWsl(
+                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)))).isTrue();
 
             executor.addProcessOutput("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
                     new ProcessOutput("", "denied", 1, false, false));
-            assertThatCode(() -> ExposedLaunchers.makeExecutableInWsl(
-                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher))))
-                    .doesNotThrowAnyException();
+            assertThat(ExposedLaunchers.makeExecutableInWsl(
+                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)))).isFalse();
 
             executor.addProcessFailure("chmod 700 /tmp/ddev-intellij-plugin/exposed/abc/wp",
                     new ExecutionException("chmod failed", new RuntimeException()));
-            assertThatCode(() -> ExposedLaunchers.makeExecutableInWsl(
-                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher))))
-                    .doesNotThrowAnyException();
+            assertThat(ExposedLaunchers.makeExecutableInWsl(
+                    "\\\\wsl.localhost\\Ubuntu\\home\\user\\site", List.of(Path.of(wslLauncher)))).isFalse();
             wslPath.verify(() -> WslPath.parseWindowsUncPath(wslLauncher), Mockito.times(3));
         }
     }
