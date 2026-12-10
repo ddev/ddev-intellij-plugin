@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.OSProcessHandler;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -9,15 +10,18 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -124,5 +128,73 @@ final class RunnerImplTest extends BasePlatformTestCase {
         Mockito.when(terminated.isProcessTerminated()).thenReturn(true);
         RunnerImpl.destroyQuietly(terminated);
         Mockito.verify(terminated, Mockito.never()).destroyProcess();
+    }
+
+    @Test
+    void runDestroysStartedProcessWhenConsumerThrows(@TempDir Path workDir) throws Exception {
+        final String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        final GeneralCommandLine cmd = new GeneralCommandLine(javaBin, "-version")
+                .withWorkDirectory(workDir.toFile());
+        final AtomicReference<ProcessHandler> captured = new AtomicReference<>();
+        final CountDownLatch consumerCalled = new CountDownLatch(1);
+
+        Runner.getInstance(getProject()).run(cmd, "Throwing consumer", null, handler -> {
+            captured.set(handler);
+            consumerCalled.countDown();
+            throw new IllegalStateException("consumer failed");
+        });
+
+        assertThat(consumerCalled.await(10, TimeUnit.SECONDS)).isTrue();
+        final ProcessHandler handler = captured.get();
+        assertThat(handler).isInstanceOf(OSProcessHandler.class);
+        assertThat(((OSProcessHandler) handler).getProcess().waitFor(10, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void runOnSuccessHandsOffProcessAndRunsCompletionCallback(@TempDir Path workDir) throws Exception {
+        final String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        final GeneralCommandLine cmd = new GeneralCommandLine(javaBin, "-version")
+                .withWorkDirectory(workDir.toFile());
+        final CountDownLatch completed = new CountDownLatch(1);
+        final RunnerImpl runner = new RunnerImpl(getProject(), (handler, title, callback) -> {
+            assertThat(title).isEqualTo("Java version");
+            handler.startNotify();
+            handler.waitFor(10_000);
+            if (callback != null) {
+                callback.run();
+            }
+        });
+
+        runner.runOnSuccess(cmd, "Java version", completed::countDown);
+
+        final long deadline = System.currentTimeMillis() + 10_000;
+        while (completed.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            completed.await(50, TimeUnit.MILLISECONDS);
+        }
+        assertThat(completed.getCount()).isZero();
+    }
+
+    @Test
+    void runOverloadsForwardToLauncher(@TempDir Path workDir) throws Exception {
+        final String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        final GeneralCommandLine cmd = new GeneralCommandLine(javaBin, "-version")
+                .withWorkDirectory(workDir.toFile());
+        final CountDownLatch launched = new CountDownLatch(2);
+        final RunnerImpl runner = new RunnerImpl(getProject(), (handler, title, callback) -> {
+            handler.startNotify();
+            handler.waitFor(10_000);
+            launched.countDown();
+        });
+
+        runner.run(cmd, "First");
+        runner.run(cmd, "Second", () -> {});
+
+        final long deadline = System.currentTimeMillis() + 10_000;
+        while (launched.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            launched.await(50, TimeUnit.MILLISECONDS);
+        }
+        assertThat(launched.getCount()).isZero();
     }
 }

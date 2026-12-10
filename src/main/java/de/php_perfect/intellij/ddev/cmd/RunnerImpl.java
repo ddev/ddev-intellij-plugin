@@ -25,10 +25,33 @@ import java.io.OutputStream;
 public final class RunnerImpl implements Runner, Disposable {
     private static final Logger LOG = Logger.getInstance(RunnerImpl.class);
 
+    @FunctionalInterface
+    interface ConsoleLauncher {
+        void launch(@NotNull ProcessHandler handler, @NotNull String title, @Nullable Runnable completionCallback);
+    }
+
     private final @NotNull Project project;
+    private final @NotNull ConsoleLauncher consoleLauncher;
 
     public RunnerImpl(@NotNull Project project) {
         this.project = project;
+        this.consoleLauncher = this::launchRunContent;
+    }
+
+    RunnerImpl(@NotNull Project project, @NotNull ConsoleLauncher consoleLauncher) {
+        this.project = project;
+        this.consoleLauncher = consoleLauncher;
+    }
+
+    private record RunRequest(
+            @NotNull GeneralCommandLine commandLine,
+            @NotNull String title,
+            byte @Nullable [] standardInput,
+            @Nullable Runnable afterCompletion,
+            @Nullable Consumer<ProcessHandler> processHandlerConsumer,
+            boolean onlyAfterSuccessfulCompletion,
+            @Nullable Runnable afterFailedCompletion
+    ) {
     }
 
     @Override
@@ -44,7 +67,7 @@ public final class RunnerImpl implements Runner, Disposable {
     @Override
     public void runOnSuccess(@NotNull GeneralCommandLine commandLine, @NotNull String title,
                              @Nullable Runnable afterSuccessfulCompletion) {
-        this.runInternal(commandLine, title, null, afterSuccessfulCompletion, null, true, null);
+        this.runInternal(new RunRequest(commandLine, title, null, afterSuccessfulCompletion, null, true, null));
     }
 
     @Override
@@ -59,72 +82,81 @@ public final class RunnerImpl implements Runner, Disposable {
                                byte @Nullable [] standardInput,
                                @Nullable Runnable afterSuccessfulCompletion,
                                @Nullable Runnable afterFailedCompletion) {
-        this.runInternal(commandLine, title, standardInput, afterSuccessfulCompletion, null, true,
-                afterFailedCompletion);
+        this.runInternal(new RunRequest(commandLine, title, standardInput, afterSuccessfulCompletion, null, true,
+                afterFailedCompletion));
     }
 
     @Override
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion, @Nullable Consumer<ProcessHandler> processHandlerConsumer) {
-        this.runInternal(commandLine, title, null, afterCompletion, processHandlerConsumer, false, null);
+        this.runInternal(new RunRequest(commandLine, title, null, afterCompletion, processHandlerConsumer, false, null));
     }
 
-    private void runInternal(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                             byte @Nullable [] standardInput,
-                             @Nullable Runnable afterCompletion,
-                             @Nullable Consumer<ProcessHandler> processHandlerConsumer,
-                             boolean onlyAfterSuccessfulCompletion,
-                             @Nullable Runnable afterFailedCompletion) {
+    private void runInternal(@NotNull RunRequest request) {
         // Create process handler on background thread to avoid EDT violations
-        ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            ProcessHandler processHandler = null;
-            boolean handedOff = false;
-            try {
-                processHandler = this.createProcessHandler(commandLine);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> this.executeOnBackground(request));
+    }
 
-                writeStandardInput(processHandler, standardInput);
+    private void executeOnBackground(@NotNull RunRequest request) {
+        ProcessHandler processHandler = null;
+        boolean handedOff = false;
+        try {
+            processHandler = this.createProcessHandler(request.commandLine());
+            prepareProcess(processHandler, request);
 
-                if (processHandlerConsumer != null) {
-                    processHandlerConsumer.accept(processHandler);
-                }
-
-                if (this.project.isDisposed()) {
-                    destroyQuietly(processHandler);
-                    return;
-                }
-
-                final ProcessHandler handler = processHandler;
-                handedOff = true;
-                // Switch back to EDT for UI operations
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    if (this.project.isDisposed()) {
-                        destroyQuietly(handler);
-                        return;
-                    }
-                    try {
-                        final Runnable completionCallback = buildCompletionCallback(
-                                handler, afterCompletion, onlyAfterSuccessfulCompletion, afterFailedCompletion);
-                        final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, handler)
-                                .withTitle(title)
-                                .withActivateToolWindow(true)
-                                .withAfterCompletion(completionCallback)
-                                .withStop(handler::destroyProcess, () -> !handler.isProcessTerminated());
-                        Disposer.register(this, runContentExecutor);
-                        runContentExecutor.run();
-                    } catch (RuntimeException exception) {
-                        destroyQuietly(handler);
-                        throw exception;
-                    }
-                }, ModalityState.nonModal());
-            } catch (ExecutionException | RuntimeException exception) {
-                if (processHandler != null && !handedOff) {
-                    destroyQuietly(processHandler);
-                }
-                LOG.warn("An error occurred running " + commandLine.getCommandLineString(), exception);
-                if (afterFailedCompletion != null) {
-                    ApplicationManager.getApplication().invokeLater(afterFailedCompletion, ModalityState.nonModal());
-                }
+            if (this.project.isDisposed()) {
+                destroyQuietly(processHandler);
+                return;
             }
-        });
+
+            final ProcessHandler handler = processHandler;
+            handedOff = true;
+            // Switch back to EDT for UI operations
+            ApplicationManager.getApplication().invokeLater(
+                    () -> this.attachToConsole(handler, request), ModalityState.nonModal());
+        } catch (ExecutionException | RuntimeException exception) {
+            if (processHandler != null && !handedOff) {
+                destroyQuietly(processHandler);
+            }
+            LOG.warn("An error occurred running " + request.commandLine().getCommandLineString(), exception);
+            if (request.afterFailedCompletion() != null) {
+                ApplicationManager.getApplication().invokeLater(request.afterFailedCompletion(), ModalityState.nonModal());
+            }
+        }
+    }
+
+    private static void prepareProcess(@NotNull ProcessHandler processHandler, @NotNull RunRequest request)
+            throws ExecutionException {
+        writeStandardInput(processHandler, request.standardInput());
+        if (request.processHandlerConsumer() != null) {
+            request.processHandlerConsumer().accept(processHandler);
+        }
+    }
+
+    private void attachToConsole(@NotNull ProcessHandler handler, @NotNull RunRequest request) {
+        if (this.project.isDisposed()) {
+            destroyQuietly(handler);
+            return;
+        }
+        try {
+            final Runnable completionCallback = buildCompletionCallback(
+                    handler, request.afterCompletion(), request.onlyAfterSuccessfulCompletion(),
+                    request.afterFailedCompletion());
+            this.consoleLauncher.launch(handler, request.title(), completionCallback);
+        } catch (RuntimeException exception) {
+            destroyQuietly(handler);
+            throw exception;
+        }
+    }
+
+    private void launchRunContent(@NotNull ProcessHandler handler, @NotNull String title,
+                                  @Nullable Runnable completionCallback) {
+        final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, handler)
+                .withTitle(title)
+                .withActivateToolWindow(true)
+                .withAfterCompletion(completionCallback)
+                .withStop(handler::destroyProcess, () -> !handler.isProcessTerminated());
+        Disposer.register(this, runContentExecutor);
+        runContentExecutor.run();
     }
 
     static void destroyQuietly(@NotNull ProcessHandler processHandler) {
