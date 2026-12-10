@@ -35,21 +35,26 @@ final class LauncherWriter {
 
     private static final String OWNER_RWX = "rwx------";
 
+    record WriteResult(@NotNull List<Path> writtenBashLaunchers, @NotNull List<Path> allBashLaunchers) {
+    }
+
     /**
      * @param approot    the project root as the launchers' shell sees it
      * @param ddevBinary the DDEV binary as the launchers' shell sees it
-     * @return the bash launchers that were (re)written and may still need to be made executable
+     * @return the bash launchers written and the full list of bash launchers (for WSL chmod retry)
      */
-    static @NotNull List<Path> write(@NotNull Path directory, @NotNull Target target, @NotNull String projectName,
-                                     @NotNull String approot, @NotNull String ddevBinary,
-                                     @NotNull List<ExposedCommands.Launcher> launchers, boolean quietFlag)
+    static @NotNull WriteResult write(@NotNull Path directory, @NotNull Target target, @NotNull String projectName,
+                                      @NotNull String approot, @NotNull String ddevBinary,
+                                      @NotNull List<ExposedCommands.Launcher> launchers, boolean quietFlag)
             throws IOException {
         final List<String> bashLaunchers = new ArrayList<>();
         final Map<String, String> files = buildFiles(target, projectName, approot, ddevBinary, launchers, quietFlag, bashLaunchers);
 
         Files.createDirectories(directory);
         removeStaleFiles(directory, files);
-        return writeChangedFiles(directory, files, bashLaunchers);
+        final List<Path> written = writeChangedFiles(directory, files, bashLaunchers);
+        final List<Path> allBash = bashLaunchers.stream().map(directory::resolve).toList();
+        return new WriteResult(written, allBash);
     }
 
     private static @NotNull Map<String, String> buildFiles(@NotNull Target target, @NotNull String projectName,
@@ -68,7 +73,9 @@ final class LauncherWriter {
             }
         }
         if (target == Target.WINDOWS && !launchers.isEmpty()) {
-            files.put(LauncherScripts.POWERSHELL_LAUNCHER, LauncherScripts.powershell(projectName, approot, ddevBinary, quietFlag));
+            final String windowsApproot = approot.replace('/', '\\');
+            files.put(LauncherScripts.POWERSHELL_LAUNCHER,
+                    LauncherScripts.powershell(projectName, windowsApproot, ddevBinary, quietFlag));
         }
         return files;
     }

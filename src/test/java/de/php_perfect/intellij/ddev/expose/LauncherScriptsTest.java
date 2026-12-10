@@ -104,11 +104,31 @@ final class LauncherScriptsTest {
     }
 
     @Test
-    void translatesContainerPathsInPipedOutputAndKeepsTheExitCode() throws Exception {
+    void preservesRedirectedOutputUnmodifiedAndKeepsTheExitCode() throws Exception {
         final String output = this.run(this.temp, 3, "cli", "info");
 
-        final String json = this.projectRoot.toString().replace("/", "\\/");
-        assertThat(output).isEqualTo(this.projectRoot + "/src/Foo.php:12 error\n{\"file\":\"" + json + "\\/a.php\"}\n");
+        assertThat(output).isEqualTo("/var/www/html/src/Foo.php:12 error\n{\"file\":\"\\/var\\/www\\/html\\/a.php\"}\n");
+    }
+
+    @Test
+    void cleansUpTemporaryCopyOnSignal() throws Exception {
+        final Path outside = this.temp.resolve("interrupted.txt");
+        Files.writeString(outside, "hello");
+        executable(this.bin.resolve("ddev"), """
+                #!/usr/bin/env bash
+                if [ "$1" = "list" ]; then
+                  cat "$ACTIVE_PROJECTS_FILE"
+                  exit 0
+                fi
+                kill -TERM "$PPID"
+                sleep 1
+                """);
+
+        final Process process = this.start(this.temp, 0, outside.toString());
+        assertThat(process.waitFor()).isEqualTo(143);
+        try (var files = Files.list(this.projectRoot.resolve(".ddev"))) {
+            assertThat(files).isEmpty();
+        }
     }
 
     @Test

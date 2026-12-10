@@ -19,8 +19,9 @@ final class ExposedCommandsTest {
     }
 
     @Test
-    void rejectsEntriesThatAreNotPlainCommands() {
-        for (String entry : List.of("rm;ls", "$(id)", "../wp", "/usr/bin/", "-rf", "a b", "/bin/../etc/x", "")) {
+    void rejectsEntriesThatAreNotPlainCommandsOrShadowLauncherUtilities() {
+        for (String entry : List.of("rm;ls", "$(id)", "../wp", "/usr/bin/", "-rf", "a b", "/bin/../etc/x", "",
+                "bash", "env", "grep", "/usr/bin/env", "ddev", "CMD")) {
             assertThat(ExposedCommands.parse(entry)).as(entry).isNull();
         }
     }
