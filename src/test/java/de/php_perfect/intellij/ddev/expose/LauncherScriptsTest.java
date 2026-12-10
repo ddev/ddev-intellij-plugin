@@ -80,12 +80,16 @@ final class LauncherScriptsTest {
     }
 
     @Test
-    void translatesProjectPathsInArguments() throws Exception {
+    void translatesProjectPathsInArgumentsWithoutManglingSiblings() throws Exception {
+        final Path sibling = this.temp.resolve("it's & site-backup/out.sql");
         this.run(this.temp, 0, this.projectRoot.resolve("src/Foo.php").toString(),
-                "--config=" + this.projectRoot.resolve("phpstan.neon"));
+                "--config=" + this.projectRoot.resolve("phpstan.neon"),
+                sibling.toString(),
+                "--out=" + sibling);
 
         assertThat(this.recorded()).containsSubsequence("--dir", "/var/www/html", "--", "wp",
-                "/var/www/html/src/Foo.php", "--config=/var/www/html/phpstan.neon");
+                "/var/www/html/src/Foo.php", "--config=/var/www/html/phpstan.neon",
+                sibling.toString(), "--out=" + sibling);
     }
 
     @Test
@@ -111,24 +115,40 @@ final class LauncherScriptsTest {
     }
 
     @Test
-    void cleansUpTemporaryCopyOnSignal() throws Exception {
+    void restoresEditsAndCleansUpTemporaryCopyOnSignal() throws Exception {
         final Path outside = this.temp.resolve("interrupted.txt");
-        Files.writeString(outside, "hello");
+        Files.writeString(outside, "hello ");
         executable(this.bin.resolve("ddev"), """
                 #!/usr/bin/env bash
                 if [ "$1" = "list" ]; then
                   cat "$ACTIVE_PROJECTS_FILE"
                   exit 0
                 fi
+                for arg in "$@"; do
+                  case "$arg" in
+                    /var/www/html/.ddev/.exposed-*) printf 'saved' >> "$PROJECT_ROOT${arg#/var/www/html}" ;;
+                  esac
+                done
                 kill -TERM "$PPID"
                 sleep 1
                 """);
 
         final Process process = this.start(this.temp, 0, outside.toString());
         assertThat(process.waitFor()).isEqualTo(143);
+        assertThat(Files.readString(outside)).isEqualTo("hello saved");
         try (var files = Files.list(this.projectRoot.resolve(".ddev"))) {
             assertThat(files).isEmpty();
         }
+    }
+
+    @Test
+    void bashDisablesMsysPathConversionAndPowershellIncludesBomAndSafePathCheck() {
+        final String bash = LauncherScripts.bash("site", "/c/Users/me/site", "ddev.exe", "wp", true);
+        assertThat(bash).contains("MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'");
+
+        final String ps = LauncherScripts.powershell("site", "C:\\Users\\mü\\site", "ddev.exe", true);
+        assertThat(ps).startsWith("\uFEFF");
+        assertThat(ps).contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($argument)");
     }
 
     @Test

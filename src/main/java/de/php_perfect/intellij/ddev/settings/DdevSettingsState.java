@@ -8,9 +8,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.util.xmlb.XmlSerializerUtil;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.ArrayList;
-import java.util.List;
-
 @State(name = "de.php_perfect.intellij.ddev.settings.DdevSettingsState", storages = @Storage("DdevIntegration.xml"))
 @Service(Service.Level.PROJECT)
 public final class DdevSettingsState implements PersistentStateComponent<DdevSettingsState> {
@@ -20,7 +17,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     public boolean autoConfigureDataSource;
     public boolean autoConfigurePhpInterpreter;
     public boolean autoConfigureNodeJsInterpreter;
-    public @NotNull List<String> exposedCommands;
 
     public DdevSettingsState() {
         // Set default values for new installations
@@ -30,7 +26,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
         this.autoConfigureDataSource = true;
         this.autoConfigurePhpInterpreter = true;
         this.autoConfigureNodeJsInterpreter = true;
-        this.exposedCommands = new ArrayList<>();
     }
 
     public static @NotNull DdevSettingsState getInstance(Project project) {

@@ -22,6 +22,7 @@ final class LauncherScripts {
             # Compatible with the bash 3.2 that macOS ships.
             project=@PROJECT@
             approot=@APPROOT@
+            [ "$approot" != "/" ] && approot=${approot%/}
             ddev=@DDEV@
             command=@COMMAND@
             container_root=/var/www/html
@@ -61,7 +62,17 @@ final class LauncherScripts {
 
             tmpdir=""
             copies=()
+            restore_copies() {
+              local i
+              for ((i = 0; i < ${#copies[@]}; i += 2)); do
+                if [ -f "${copies[i]}" ]; then
+                  cmp -s "${copies[i]}" "${copies[i+1]}" || cp -p "${copies[i]}" "${copies[i+1]}"
+                fi
+              done
+              copies=()
+            }
             cleanup() {
+              restore_copies
               if [ -n "$tmpdir" ]; then
                 rm -rf "$tmpdir"
                 tmpdir=""
@@ -80,6 +91,16 @@ final class LauncherScripts {
                 continue
               fi
               case "$arg" in
+                *=*)
+                  prefix=${arg%%=*}
+                  value=${arg#*=}
+                  if container_path=$(to_container "$value"); then
+                    args+=("$prefix=$container_path")
+                    continue
+                  fi
+                  ;;
+              esac
+              case "$arg" in
                 /*|[A-Za-z]:[\\\\/]*)
                   if [ -f "$arg" ]; then
                     if [ -z "$tmpdir" ]; then
@@ -93,22 +114,12 @@ final class LauncherScripts {
                   fi
                   ;;
               esac
-              # An assignment, not a quoted expansion: bash 3.2 keeps quotes inside "${...//.../"..."}" literally.
-              arg=${arg//"$approot"/"$container_root"}
               args+=("$arg")
             done
 
-            restore_copies() {
-              local i
-              for ((i = 0; i < ${#copies[@]}; i += 2)); do
-                cmp -s "${copies[i]}" "${copies[i+1]}" || cp -p "${copies[i]}" "${copies[i+1]}"
-              done
-            }
-
             cd "$approot" || exit 1
-            "$ddev" exec@QUIET@ --raw --dir "$dir" -- "$command" "${args[@]}"
+            MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$ddev" exec@QUIET@ --raw --dir "$dir" -- "$command" "${args[@]}"
             status=$?
-            restore_copies
             exit "$status"
             """;
 
@@ -174,7 +185,21 @@ final class LauncherScripts {
                     $translated += $containerPath
                     continue
                 }
-                if ([IO.Path]::IsPathRooted($argument) -and (Test-Path -LiteralPath $argument -PathType Leaf)) {
+                $eqIndex = $argument.IndexOf('=')
+                if ($eqIndex -gt 0) {
+                    $valueContainerPath = ConvertTo-ContainerPath $argument.Substring($eqIndex + 1)
+                    if ($valueContainerPath) {
+                        $translated += $argument.Substring(0, $eqIndex + 1) + $valueContainerPath
+                        continue
+                    }
+                }
+                $isOutsideFile = $false
+                try {
+                    $isOutsideFile = [IO.Path]::IsPathRooted($argument) -and (Test-Path -LiteralPath $argument -PathType Leaf)
+                } catch {
+                    $isOutsideFile = $false
+                }
+                if ($isOutsideFile) {
                     if (-not $tmp) {
                         $tmp = Join-Path $approot ('.ddev\\.exposed-' + [Guid]::NewGuid().ToString('N'))
                         New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -190,6 +215,7 @@ final class LauncherScripts {
 
             # A quoted '--' reaches ddev; a bare one would end PowerShell's own parameter parsing.
             $execArguments = @('exec'@QUIET_PS@, '--raw', '--dir', $dir, '--', $command) + $translated
+            $status = 1
             Push-Location -LiteralPath $approot
             try {
                 & $ddev @execArguments
@@ -197,7 +223,7 @@ final class LauncherScripts {
             } finally {
                 Pop-Location
                 foreach ($pair in $copies) {
-                    if ((Get-FileHash -LiteralPath $pair[0]).Hash -ne (Get-FileHash -LiteralPath $pair[1]).Hash) {
+                    if ((Test-Path -LiteralPath $pair[0] -PathType Leaf) -and (Get-FileHash -LiteralPath $pair[0]).Hash -ne (Get-FileHash -LiteralPath $pair[1]).Hash) {
                         Copy-Item -LiteralPath $pair[0] -Destination $pair[1] -Force
                     }
                 }
@@ -232,7 +258,8 @@ final class LauncherScripts {
      */
     static @NotNull String powershell(@NotNull String projectName, @NotNull String approot, @NotNull String ddevBinary,
                                       boolean quietFlag) {
-        return POWERSHELL
+        // UTF-8 BOM ensures Windows PowerShell 5.1 decodes non-ASCII project paths as UTF-8.
+        return "\uFEFF" + POWERSHELL
                 .replace("@PROJECT_COMMENT@", comment(projectName))
                 .replace("@PROJECT@", powershellQuote(projectName))
                 .replace("@APPROOT@", powershellQuote(approot))

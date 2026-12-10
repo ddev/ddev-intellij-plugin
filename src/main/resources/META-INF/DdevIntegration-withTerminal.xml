@@ -10,6 +10,10 @@
     <projectListeners>
         <listener class="de.php_perfect.intellij.ddev.terminal.TutorialListener"
                   topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener"/>
+        <listener class="de.php_perfect.intellij.ddev.expose.ExposedLaunchersRefreshListener"
+                  topic="de.php_perfect.intellij.ddev.StateInitializedListener"/>
+        <listener class="de.php_perfect.intellij.ddev.expose.ExposedLaunchersRefreshListener"
+                  topic="de.php_perfect.intellij.ddev.DescriptionChangedListener"/>
     </projectListeners>
 
     <actions resource-bundle="messages.DdevIntegrationBundle">

@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.terminal;
 
 import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.SystemInfo;
 import de.php_perfect.intellij.ddev.expose.ExposedLaunchers;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -19,6 +20,8 @@ import java.util.Map;
  */
 @SuppressWarnings("deprecation")
 public final class DdevTerminalCustomizer extends LocalTerminalCustomizer {
+    static final String FORCE_PREPEND_PATH_VAR = "_INTELLIJ_FORCE_PREPEND_PATH";
+
     @Override
     public String[] customizeCommandAndEnvironment(@NotNull Project project, @Nullable String workingDirectory,
                                                    String @NotNull [] command, @NotNull Map<String, String> envs) {
@@ -29,13 +32,17 @@ public final class DdevTerminalCustomizer extends LocalTerminalCustomizer {
 
         final String launchers = ExposedLaunchers.prepare(project);
         if (launchers != null) {
-            prependToPath(envs, launchers);
+            prependToPath(envs, launchers, SystemInfo.isWindows);
         }
 
         return command;
     }
 
     static void prependToPath(@NotNull Map<String, String> envs, @NotNull String directory) {
+        prependToPath(envs, directory, SystemInfo.isWindows);
+    }
+
+    static void prependToPath(@NotNull Map<String, String> envs, @NotNull String directory, boolean isWindows) {
         // Windows spells the variable "Path"; the existing key is kept so no second PATH is introduced
         final String key = envs.keySet().stream()
                 .filter(name -> name.equalsIgnoreCase("PATH"))
@@ -44,5 +51,22 @@ public final class DdevTerminalCustomizer extends LocalTerminalCustomizer {
         final String current = envs.get(key);
 
         envs.put(key, current == null || current.isEmpty() ? directory : directory + File.pathSeparator + current);
+
+        // On macOS/Linux, login shell profiles (e.g. path_helper, brew shellenv) reorder PATH.
+        // IntelliJ's shell integration re-prepends _INTELLIJ_FORCE_PREPEND_PATH after profiles run
+        // via direct concatenation (${_INTELLIJ_FORCE_PREPEND_PATH}${PATH}), so a trailing separator
+        // is required. Do not set it on Windows because MSYS2/Git Bash does not translate it.
+        if (!isWindows) {
+            final String existingForce = envs.get(FORCE_PREPEND_PATH_VAR);
+            final String prefix = directory + File.pathSeparator;
+            if (existingForce == null || existingForce.isEmpty()) {
+                envs.put(FORCE_PREPEND_PATH_VAR, prefix);
+            } else {
+                final String normalizedExisting = existingForce.endsWith(File.pathSeparator)
+                        ? existingForce
+                        : existingForce + File.pathSeparator;
+                envs.put(FORCE_PREPEND_PATH_VAR, prefix + normalizedExisting);
+            }
+        }
     }
 }

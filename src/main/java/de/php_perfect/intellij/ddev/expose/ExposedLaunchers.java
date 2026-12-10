@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.expose;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
@@ -10,6 +11,8 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.version.Version;
@@ -17,8 +20,13 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,32 +50,42 @@ public final class ExposedLaunchers {
      * distribution, and the terminal translates it to the distribution's path.
      */
     public static @Nullable String prepare(@NotNull Project project) {
-        final List<ExposedCommands.Launcher> launchers = ExposedCommands.launchers(project);
-        final State state = DdevStateManager.getInstance(project).getState();
         final String projectRoot = project.getBasePath();
-
-        if (launchers.isEmpty() || !state.isConfigured() || state.getDdevBinary() == null || projectRoot == null) {
+        if (projectRoot == null) {
             return null;
         }
 
-        final Description description = state.getDescription();
-        final String projectName = description == null || description.getName() == null ? "" : description.getName();
+        final List<ExposedCommands.Launcher> launchers = ExposedCommands.launchers(project);
+        final State state = DdevStateManager.getInstance(project).getState();
+        final WslPath wslProject = SystemInfo.isWindows ? WslPath.parseWindowsUncPath(projectRoot) : null;
+        final String directoryPath = resolveLauncherDirectory(project, wslProject);
+        if (directoryPath == null) {
+            return null;
+        }
+
+        final boolean configured = state.isConfigured() || DdevConfigLoader.getInstance(project).exists();
+        final String ddevBinary = resolveDdevBinary(project, state);
+        if (launchers.isEmpty() || !configured || ddevBinary == null) {
+            clearStaleLaunchers(directoryPath);
+            return null;
+        }
+
+        final String projectName = resolveProjectName(state, projectRoot);
         final Version version = state.getDdevVersion();
         final boolean quietFlag = version != null && version.compareTo(QUIET_EXEC_VERSION) >= 0;
 
         try {
-            final WslPath wslProject = SystemInfo.isWindows ? WslPath.parseWindowsUncPath(projectRoot) : null;
             if (wslProject != null) {
-                final String directory = wslProject.getWslRoot() + "\\tmp\\ddev-intellij-plugin\\exposed\\" + project.getLocationHash();
-                final LauncherWriter.WriteResult result = LauncherWriter.write(Path.of(directory), LauncherWriter.Target.WSL, projectName,
-                        wslProject.getLinuxPath(), state.getDdevBinary(), launchers, quietFlag);
-                ensureWslExecutable(directory, projectRoot, result);
-                return directory;
+                final Path wslDir = Path.of(directoryPath);
+                final LauncherWriter.WriteResult result = LauncherWriter.write(wslDir, LauncherWriter.Target.WSL, projectName,
+                        wslProject.getLinuxPath(), ddevBinary, launchers, quietFlag);
+                ensureWslExecutable(directoryPath, wslDir, projectRoot, result);
+                return directoryPath;
             }
 
-            final Path directory = Path.of(PathManager.getSystemPath(), "ddev-integration", "exposed", project.getLocationHash());
+            final Path directory = Path.of(directoryPath);
             LauncherWriter.write(directory, SystemInfo.isWindows ? LauncherWriter.Target.WINDOWS : LauncherWriter.Target.UNIX,
-                    projectName, projectRoot, state.getDdevBinary(), launchers, quietFlag);
+                    projectName, projectRoot, ddevBinary, launchers, quietFlag);
             return directory.toString();
         } catch (IOException exception) {
             LOG.info("Could not write the exposed DDEV commands", exception);
@@ -75,11 +93,142 @@ public final class ExposedLaunchers {
         }
     }
 
-    private static void ensureWslExecutable(@NotNull String directory, @NotNull String projectRoot,
+    static @Nullable String resolveLauncherDirectory(@NotNull Project project, @Nullable WslPath wslProject) {
+        if (wslProject != null) {
+            final WSLDistribution distribution = wslProject.getDistribution();
+            final String userHome = distribution.getUserHome();
+            if (userHome == null || userHome.isBlank()) {
+                return null;
+            }
+            final String trimmedHome = userHome.endsWith("/") ? userHome.substring(0, userHome.length() - 1) : userHome;
+            final String linuxDir = trimmedHome + "/.cache/ddev-intellij-plugin/exposed/" + project.getLocationHash();
+            return distribution.getWindowsPath(linuxDir);
+        }
+
+        return Path.of(PathManager.getSystemPath(), "ddev-integration", "exposed", project.getLocationHash()).toString();
+    }
+
+    private static @Nullable String resolveDdevBinary(@NotNull Project project, @NotNull State state) {
+        final String stateBinary = state.getDdevBinary();
+        if (stateBinary != null && !stateBinary.isBlank()) {
+            return stateBinary;
+        }
+        // Before DdevStateManager.initialize() finishes, state.getDdevBinary() is still null.
+        // Fall back to the configured override or "ddev" on PATH so terminals restored at startup
+        // still receive launchers; once initialize() finishes, listeners rewrite them with the exact path.
+        if (stateBinary == null) {
+            final String configured = DdevSettingsState.getInstance(project).ddevBinary.trim();
+            return configured.isEmpty() ? "ddev" : configured;
+        }
+        // Empty string means initialization ran and confirmed DDEV is not installed.
+        return null;
+    }
+
+    static @NotNull String resolveProjectName(@NotNull State state, @NotNull String projectRoot) {
+        final Description description = state.getDescription();
+        if (description != null && description.getName() != null && !description.getName().isBlank()) {
+            return description.getName();
+        }
+        final String fromConfig = readProjectNameFromConfig(projectRoot);
+        if (fromConfig != null && !fromConfig.isBlank()) {
+            return fromConfig;
+        }
+        try {
+            final Path fileName = Path.of(projectRoot).getFileName();
+            return fileName != null ? fileName.toString() : "";
+        } catch (InvalidPathException ignored) {
+            return "";
+        }
+    }
+
+    static @Nullable String readProjectNameFromConfig(@NotNull String projectRoot) {
+        final Path ddevDir;
+        try {
+            ddevDir = Path.of(projectRoot, ".ddev");
+        } catch (InvalidPathException ignored) {
+            return null;
+        }
+        if (!Files.isDirectory(ddevDir)) {
+            return null;
+        }
+        final List<Path> configFiles = new ArrayList<>();
+        final Path baseConfig = ddevDir.resolve("config.yaml");
+        if (Files.isRegularFile(baseConfig)) {
+            configFiles.add(baseConfig);
+        }
+        final List<Path> overrides = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(ddevDir, "config.*.yaml")) {
+            for (Path file : stream) {
+                if (Files.isRegularFile(file)) {
+                    overrides.add(file);
+                }
+            }
+        } catch (IOException ignored) {
+            // Best-effort override scan.
+        }
+        overrides.sort(Comparator.comparing(path -> path.getFileName().toString()));
+        configFiles.addAll(overrides);
+
+        String resolved = null;
+        for (Path configFile : configFiles) {
+            final String parsed = parseTopLevelName(configFile);
+            if (parsed != null && !parsed.isBlank()) {
+                resolved = parsed;
+            }
+        }
+        return resolved;
+    }
+
+    private static @Nullable String parseTopLevelName(@NotNull Path configFile) {
+        try {
+            for (String line : Files.readAllLines(configFile, StandardCharsets.UTF_8)) {
+                if (line.startsWith(" ") || line.startsWith("\t") || !line.startsWith("name:")) {
+                    continue;
+                }
+                String value = line.substring("name:".length()).trim();
+                if (value.isEmpty() || value.startsWith("#")) {
+                    continue;
+                }
+                if ((value.startsWith("\"") && value.length() >= 2) || (value.startsWith("'") && value.length() >= 2)) {
+                    final char quote = value.charAt(0);
+                    final int end = value.indexOf(quote, 1);
+                    if (end > 1) {
+                        return value.substring(1, end).trim();
+                    }
+                }
+                final int commentIndex = value.indexOf('#');
+                if (commentIndex >= 0) {
+                    value = value.substring(0, commentIndex).trim();
+                }
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        } catch (IOException ignored) {
+            // Fall through to default project name.
+        }
+        return null;
+    }
+
+    private static void clearStaleLaunchers(@NotNull String directoryPath) {
+        try {
+            LauncherWriter.clear(Path.of(directoryPath));
+            WSL_CHMOD_VERIFIED.remove(directoryPath);
+        } catch (IOException | InvalidPathException exception) {
+            LOG.debug("Could not clear stale exposed DDEV commands", exception);
+        }
+    }
+
+    private static void ensureWslExecutable(@NotNull String directory, @NotNull Path directoryPath,
+                                            @NotNull String projectRoot,
                                             @NotNull LauncherWriter.WriteResult result) {
-        final List<Path> toChmod = WSL_CHMOD_VERIFIED.contains(directory)
-                ? result.writtenBashLaunchers()
-                : result.allBashLaunchers();
+        final List<Path> toChmod = new ArrayList<>();
+        if (!WSL_CHMOD_VERIFIED.contains(directory)) {
+            toChmod.add(directoryPath);
+            toChmod.addAll(result.allBashLaunchers());
+        } else {
+            toChmod.addAll(result.writtenBashLaunchers());
+        }
         if (toChmod.isEmpty()) {
             return;
         }

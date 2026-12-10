@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.expose;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -10,12 +11,15 @@ import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
+import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
+import de.php_perfect.intellij.ddev.state.MockDdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -31,15 +35,17 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>();
         DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>();
+        ((MockDdevConfigLoader) DdevConfigLoader.getInstance(getProject())).setExists(false);
     }
 
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>();
         DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>();
+        ((MockDdevConfigLoader) DdevConfigLoader.getInstance(getProject())).setExists(false);
         super.tearDown();
     }
 
@@ -52,24 +58,43 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
 
     @Test
     void returnsNullWhenProjectIsNotConfigured() {
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, false, null);
 
         assertThat(ExposedLaunchers.prepare(getProject())).isNull();
     }
 
     @Test
-    void returnsNullWhenDdevBinaryIsMissing() {
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+    void returnsNullWhenDdevBinaryIsMissingAfterInitialization() {
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
         final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), false, true, null).getState();
-        Mockito.when(state.getDdevBinary()).thenReturn(null);
+        Mockito.when(state.isBinaryConfigured()).thenReturn(false);
+        Mockito.when(state.getDdevBinary()).thenReturn("");
 
         assertThat(ExposedLaunchers.prepare(getProject())).isNull();
     }
 
     @Test
+    void preparesLaunchersDuringColdStartBeforeStateInitializes() throws Exception {
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        ((MockDdevConfigLoader) DdevConfigLoader.getInstance(getProject())).setExists(true);
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null).getState();
+        Mockito.when(state.isBinaryConfigured()).thenReturn(false);
+        Mockito.when(state.getDdevBinary()).thenReturn(null);
+
+        final String dir = ExposedLaunchers.prepare(getProject());
+
+        assertThat(dir).isNotNull();
+        final Path launcher = Path.of(dir, "wp");
+        assertThat(launcher).exists();
+        final String content = Files.readString(launcher);
+        assertThat(content).contains("ddev='ddev'");
+        assertThat(content).doesNotContain("project=''");
+    }
+
+    @Test
     void preparesLaunchersWithQuietFlagForModernDdev() throws Exception {
-        DdevSettingsState.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
         final Description description = Description.builder().name("my-site").build();
         final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(state.getDescription()).thenReturn(description);
@@ -83,6 +108,35 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         assertThat(launcher).exists();
         assertThat(Files.readString(launcher))
                 .contains("project='my-site'", "exec --quiet --raw", "ddev='/usr/local/bin/ddev'");
+
+        // Clearing all exposed commands removes stale launchers from disk.
+        DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>();
+        assertThat(ExposedLaunchers.prepare(getProject())).isNull();
+        assertThat(launcher).doesNotExist();
+    }
+
+    @Test
+    void resolvesWslLauncherDirectoryUnderUserHomeCacheNotTmp() {
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
+        Mockito.when(distribution.getUserHome()).thenReturn("/home/alice");
+        final String expectedLinuxDir = "/home/alice/.cache/ddev-intellij-plugin/exposed/" + getProject().getLocationHash();
+        Mockito.when(distribution.getWindowsPath(expectedLinuxDir))
+                .thenReturn("\\\\wsl.localhost\\Ubuntu\\home\\alice\\.cache\\ddev-intellij-plugin\\exposed\\" + getProject().getLocationHash());
+        final WslPath wslProject = Mockito.mock(WslPath.class);
+        Mockito.when(wslProject.getDistribution()).thenReturn(distribution);
+
+        final String dir = ExposedLaunchers.resolveLauncherDirectory(getProject(), wslProject);
+
+        assertThat(dir).isNotNull().doesNotContain("\\tmp\\").contains("\\.cache\\ddev-intellij-plugin\\exposed\\");
+    }
+
+    @Test
+    void readsProjectNameFromDdevConfigAndOverrides(@TempDir Path root) throws Exception {
+        final Path ddevDir = Files.createDirectories(root.resolve(".ddev"));
+        Files.writeString(ddevDir.resolve("config.yaml"), "name: base-site # comment\ntype: php\n");
+        Files.writeString(ddevDir.resolve("config.local.yaml"), "name: \"override-site\"\n");
+
+        assertThat(ExposedLaunchers.readProjectNameFromConfig(root.toString())).isEqualTo("override-site");
     }
 
     @Test

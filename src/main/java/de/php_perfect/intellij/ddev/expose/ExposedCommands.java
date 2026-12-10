@@ -2,7 +2,7 @@ package de.php_perfect.intellij.ddev.expose;
 
 import com.intellij.openapi.project.Project;
 import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -97,6 +97,6 @@ public final class ExposedCommands {
 
     public static @NotNull List<Launcher> launchers(@NotNull Project project) {
         return launchers(DdevApplicationSettings.getInstance().exposedCommands,
-                DdevSettingsState.getInstance(project).exposedCommands);
+                DdevWorkspaceSettings.getInstance(project).exposedCommands);
     }
 }

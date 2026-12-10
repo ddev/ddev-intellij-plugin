@@ -1,5 +1,7 @@
 package de.php_perfect.intellij.ddev.expose;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -12,7 +14,7 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -40,16 +42,18 @@ public final class ExposeCommandsDialog extends DialogWrapper {
     final @NotNull JBTextField custom = new JBTextField();
     private final @NotNull List<String> projectEntries;
     private final @NotNull List<String> globalEntries;
+    private @NotNull List<String> discoveredVendorBinaries = List.of();
     private int shownScope = 0;
 
     public ExposeCommandsDialog(@NotNull Project project) {
         super(project);
         this.project = project;
-        this.projectEntries = new ArrayList<>(DdevSettingsState.getInstance(project).exposedCommands);
+        this.projectEntries = new ArrayList<>(DdevWorkspaceSettings.getInstance(project).exposedCommands);
         this.globalEntries = new ArrayList<>(DdevApplicationSettings.getInstance().exposedCommands);
         this.setTitle(DdevIntegrationBundle.message("expose.title"));
         this.init();
         this.showScope(0);
+        this.loadVendorBinariesAsync();
         this.scope.addActionListener(event -> {
             this.entries(this.shownScope).clear();
             this.entries(this.shownScope).addAll(this.checked());
@@ -81,8 +85,13 @@ public final class ExposeCommandsDialog extends DialogWrapper {
     protected void doOKAction() {
         this.entries(this.shownScope).clear();
         this.entries(this.shownScope).addAll(this.checked());
-        DdevSettingsState.getInstance(this.project).exposedCommands = new ArrayList<>(this.projectEntries);
+        DdevWorkspaceSettings.getInstance(this.project).exposedCommands = new ArrayList<>(this.projectEntries);
         DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>(this.globalEntries);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (!this.project.isDisposed()) {
+                ExposedLaunchers.prepare(this.project);
+            }
+        });
         super.doOKAction();
     }
 
@@ -106,12 +115,31 @@ public final class ExposeCommandsDialog extends DialogWrapper {
 
     private void fill(@NotNull List<String> checked) {
         final Set<String> offered = new LinkedHashSet<>(ExposedCommands.SUGGESTED);
-        offered.addAll(this.vendorBinaries());
+        offered.addAll(this.discoveredVendorBinaries);
         offered.addAll(checked);
         this.commands.clear();
         for (String entry : offered.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList()) {
             this.commands.addItem(entry, entry, checked.contains(entry));
         }
+    }
+
+    private void loadVendorBinariesAsync() {
+        final String basePath = this.project.getBasePath();
+        if (basePath == null) {
+            return;
+        }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            final List<String> binaries = vendorBinaries(basePath);
+            if (binaries.isEmpty()) {
+                return;
+            }
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (!this.isDisposed()) {
+                    this.discoveredVendorBinaries = binaries;
+                    this.fill(this.checked());
+                }
+            }, ModalityState.stateForComponent(this.commands));
+        });
     }
 
     private @NotNull List<String> checked() {
