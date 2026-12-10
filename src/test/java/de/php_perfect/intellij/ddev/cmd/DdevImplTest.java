@@ -200,6 +200,17 @@ final class DdevImplTest extends BasePlatformTestCase {
         Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
     }
 
+    @Test
+    void describeWithInvalidJsonDoesNotLeakPayloadInCause() {
+        this.executor().addProcessOutput("ddev describe --json-output",
+                new ProcessOutput("not-json {\"password\":\"leaked-secret\"}", "", 0, false, false));
+
+        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
+        Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
+        Assertions.assertNotNull(exception.getCause());
+        Assertions.assertFalse(exception.getCause().getMessage().contains("leaked-secret"));
+    }
+
     private MockProcessExecutor executor() {
         return (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
     }

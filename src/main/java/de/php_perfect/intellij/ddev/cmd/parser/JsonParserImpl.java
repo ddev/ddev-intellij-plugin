@@ -35,7 +35,7 @@ public final class JsonParserImpl implements JsonParser {
         try {
             return gson.fromJson(json, typeToken);
         } catch (JsonSyntaxException exception) {
-            throw new JsonParserException(String.format("Encountered invalid JSON '%s'", json), exception);
+            throw new JsonParserException("Encountered invalid JSON output", exception);
         }
     }
 }

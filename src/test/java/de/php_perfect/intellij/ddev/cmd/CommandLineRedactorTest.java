@@ -65,4 +65,51 @@ final class CommandLineRedactorTest {
                 "10.11", "127.0.0.1", 32770, "db", "db", "super-secret");
         assertThat(dataSource.toString()).contains("password='<redacted>'").doesNotContain("super-secret");
     }
+
+    @Test
+    void redactsCredentialsInsideDdevExecPosixCommand() {
+        final GeneralCommandLine exec = new GeneralCommandLine("ddev", "exec", "-s", "web", "-d", "/var/www/html",
+                "--json-output=false", "-q", "--",
+                "PATH='/custom/bin':\"$PATH\" exec env 'APP_ENV=local' 'DB_PASSWORD=db-super-secret' 'API_TOKEN=tok-999' "
+                        + "'php' 'script.php' '--password=flag-secret' '--token' 'next-secret' '-p' 'short-secret' "
+                        + "'https://user:url-secret@example.com/repo'");
+
+        final String description = CommandLineRedactor.describe(exec);
+
+        assertThat(description)
+                .contains("APP_ENV=local")
+                .contains("DB_PASSWORD=<redacted>")
+                .contains("API_TOKEN=<redacted>")
+                .contains("--password=<redacted>")
+                .contains("--token <redacted>")
+                .contains("-p <redacted>")
+                .contains("https://user:<redacted>@example.com/repo")
+                .doesNotContain("db-super-secret", "tok-999", "flag-secret", "next-secret", "short-secret", "url-secret");
+    }
+
+    @Test
+    void redactsCredentialsInsideWslWrappedBashCommand() {
+        final GeneralCommandLine wslWrapped = new GeneralCommandLine("wsl.exe", "-d", "Ubuntu", "--", "/bin/bash", "-c",
+                "cd /home/user/site && ddev exec -s web -q -- 'exec env '\"'\"'DB_PASSWORD=wsl-secret'\"'\"' '\"'\"'php'\"'\"' '\"'\"'--token'\"'\"' '\"'\"'wsl-tok'\"'\"''");
+
+        final String description = CommandLineRedactor.describe(wslWrapped);
+
+        assertThat(description)
+                .contains("DB_PASSWORD=<redacted>")
+                .contains("--token <redacted>")
+                .doesNotContain("wsl-secret", "wsl-tok");
+    }
+
+    @Test
+    void stopsUrlAuthorityAtQuotesAndDelimiters() {
+        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "exec",
+                "'https://user:pass@host','other@bar'");
+
+        final String description = CommandLineRedactor.describe(commandLine);
+
+        assertThat(description)
+                .contains("https://user:<redacted>@host")
+                .contains("other@bar")
+                .doesNotContain("pass");
+    }
 }
