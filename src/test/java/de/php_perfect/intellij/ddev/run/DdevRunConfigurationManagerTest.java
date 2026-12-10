@@ -1,0 +1,138 @@
+package de.php_perfect.intellij.ddev.run;
+
+import com.intellij.execution.RunManager;
+import com.intellij.execution.RunnerAndConfigurationSettings;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.state.State;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
+    private boolean originalAutoConfigure;
+    private Path commandsDir;
+
+    @Override
+    @BeforeEach
+    protected void setUp() throws Exception {
+        super.setUp();
+        final DdevSettingsState settings = DdevSettingsState.getInstance(this.getProject());
+        this.originalAutoConfigure = settings.autoConfigureRunConfigurations;
+        settings.autoConfigureRunConfigurations = true;
+
+        final Path basePath = Path.of(Objects.requireNonNull(this.getProject().getBasePath()));
+        this.commandsDir = basePath.resolve(".ddev/commands");
+        cleanUpRunConfigurations();
+    }
+
+    @Override
+    @AfterEach
+    protected void tearDown() throws Exception {
+        try {
+            cleanUpRunConfigurations();
+            deleteRecursively(this.commandsDir);
+            Files.deleteIfExists(this.commandsDir.getParent().resolve("config.yaml"));
+            DdevSettingsState.getInstance(this.getProject()).autoConfigureRunConfigurations = this.originalAutoConfigure;
+        } finally {
+            super.tearDown();
+        }
+    }
+
+    @Test
+    void syncRegistersUpdatesAndRemovesManagedCustomCommandConfigurations() throws Exception {
+        final Path hostDir = Files.createDirectories(this.commandsDir.resolve("host"));
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(hostDir.resolve("deploy"), "#!/bin/bash\n");
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+
+        // User-created unmanaged configuration with same command should not be overwritten or duplicated.
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
+        final RunnerAndConfigurationSettings userSettings = runManager.createConfiguration("My Deploy", type.getConfigurationFactories()[0]);
+        final DdevCommandRunConfiguration userConfig = (DdevCommandRunConfiguration) userSettings.getConfiguration();
+        userConfig.setCommand("deploy");
+        userConfig.setArguments("--custom");
+        runManager.addConfiguration(userSettings);
+
+        final State state = configuredState("php");
+        final AutoConfigureRunConfigurationsListener listener = new AutoConfigureRunConfigurationsListener(this.getProject());
+        listener.onStateInitialized(state);
+
+        List<RunnerAndConfigurationSettings> configs = runManager.getConfigurationSettingsList(type);
+        assertThat(configs).hasSize(2);
+        final RunnerAndConfigurationSettings managedLint = configs.stream()
+                .filter(s -> ((DdevCommandRunConfiguration) s.getConfiguration()).isManaged())
+                .findFirst().orElseThrow();
+        assertThat(managedLint.getName()).isEqualTo("DDEV: lint");
+        assertThat(managedLint.getFolderName()).isEqualTo("DDEV");
+        final DdevCommandRunConfiguration lintCfg = (DdevCommandRunConfiguration) managedLint.getConfiguration();
+        assertThat(lintCfg.getCommand()).isEqualTo("lint");
+        assertThat(lintCfg.getContainer()).isEqualTo("web");
+
+        // User edits arguments on managed config -> preserved on re-sync.
+        lintCfg.setArguments("--fix");
+        listener.onDdevChanged(state);
+        assertThat(lintCfg.getArguments()).isEqualTo("--fix");
+
+        // Deleting the script removes the managed config while leaving the user config intact.
+        Files.deleteIfExists(webDir.resolve("lint"));
+        listener.onDdevChanged(state);
+
+        configs = runManager.getConfigurationSettingsList(type);
+        assertThat(configs).containsExactly(userSettings);
+    }
+
+    @Test
+    void syncSkipsWhenDisabledOrUnconfigured() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+
+        final DdevRunConfigurationManager manager = DdevRunConfigurationManager.getInstance(this.getProject());
+        final State unconfigured = Mockito.mock(State.class);
+        Mockito.when(unconfigured.isConfigured()).thenReturn(false);
+        manager.sync(unconfigured);
+
+        DdevSettingsState.getInstance(this.getProject()).autoConfigureRunConfigurations = false;
+        manager.sync(configuredState("php"));
+
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        assertThat(runManager.getConfigurationSettingsList(DdevCommandConfigurationType.getInstance())).isEmpty();
+    }
+
+    private State configuredState(String projectType) throws Exception {
+        final Path configPath = this.commandsDir.getParent().resolve("config.yaml");
+        Files.createDirectories(configPath.getParent());
+        Files.writeString(configPath, "name: site\ntype: '" + projectType + "' # comment\n");
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.isConfigured()).thenReturn(true);
+        return state;
+    }
+
+    private void cleanUpRunConfigurations() {
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
+        for (final RunnerAndConfigurationSettings settings : List.copyOf(runManager.getConfigurationSettingsList(type))) {
+            runManager.removeConfiguration(settings);
+        }
+    }
+
+    private static void deleteRecursively(Path root) throws Exception {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (var stream = Files.walk(root)) {
+            for (final Path path : stream.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
+    }
+}

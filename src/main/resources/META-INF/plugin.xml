@@ -45,6 +45,10 @@
                   topic="de.php_perfect.intellij.ddev.StateChangedListener" activeInTestMode="false"/>
         <listener class="de.php_perfect.intellij.ddev.remote.DdevUploadCacheResetListener"
                   topic="de.php_perfect.intellij.ddev.DescriptionChangedListener" activeInTestMode="false"/>
+        <listener class="de.php_perfect.intellij.ddev.run.AutoConfigureRunConfigurationsListener"
+                  topic="de.php_perfect.intellij.ddev.StateInitializedListener" activeInTestMode="false"/>
+        <listener class="de.php_perfect.intellij.ddev.run.AutoConfigureRunConfigurationsListener"
+                  topic="de.php_perfect.intellij.ddev.StateChangedListener" activeInTestMode="false"/>
     </projectListeners>
 
     <extensionPoints>
@@ -93,6 +97,10 @@
                         serviceInterface="de.php_perfect.intellij.ddev.version.VersionChecker"/>
         <projectService serviceImplementation="de.php_perfect.intellij.ddev.remote.DdevContainerExecutorImpl"
                         serviceInterface="de.php_perfect.intellij.ddev.remote.DdevContainerExecutor"/>
+        <projectService serviceImplementation="de.php_perfect.intellij.ddev.run.DdevRunConfigurationManagerImpl"
+                        serviceInterface="de.php_perfect.intellij.ddev.run.DdevRunConfigurationManager"/>
+
+        <configurationType implementation="de.php_perfect.intellij.ddev.run.DdevCommandConfigurationType"/>
 
         <remote.credentialsType implementation="de.php_perfect.intellij.ddev.remote.DdevCredentialsType"/>
         <remote.pathMappingProvider implementation="de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider"/>

@@ -1,0 +1,191 @@
+package de.php_perfect.intellij.ddev.run;
+
+import com.intellij.openapi.diagnostic.Logger;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Discovers project-local custom DDEV commands under {@code .ddev/commands/<container>/}.
+ */
+public final class DdevCustomCommands {
+    private static final Logger LOG = Logger.getInstance(DdevCustomCommands.class);
+    private static final int MAX_HEADER_LINES = 40;
+    private static final String DESCRIPTION_PREFIX = "## Description:";
+    private static final String USAGE_PREFIX = "## Usage:";
+    private static final String PROJECT_TYPES_PREFIX = "## ProjectTypes:";
+
+    private DdevCustomCommands() {
+    }
+
+    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot, @Nullable String projectType) {
+        final Path commandsRoot = projectRoot.resolve(".ddev").resolve("commands");
+        if (!Files.isDirectory(commandsRoot)) {
+            return List.of();
+        }
+
+        final List<Path> containerDirs = listSortedDirectories(commandsRoot);
+        final Map<String, DdevCustomCommand> commandsByName = new LinkedHashMap<>();
+
+        for (final Path containerDir : containerDirs) {
+            final String container = containerDir.getFileName().toString();
+            for (final Path script : listSortedCommandFiles(containerDir)) {
+                final DdevCustomCommand command = parseCommand(script, container, projectType);
+                if (command != null) {
+                    commandsByName.putIfAbsent(command.name(), command);
+                }
+            }
+        }
+
+        return commandsByName.values().stream()
+                .sorted(Comparator.comparing(DdevCustomCommand::name))
+                .toList();
+    }
+
+    private static @NotNull List<Path> listSortedDirectories(@NotNull Path root) {
+        final List<Path> dirs = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+            for (final Path entry : stream) {
+                final String name = entry.getFileName().toString();
+                if (!name.startsWith(".") && Files.isDirectory(entry)) {
+                    dirs.add(entry);
+                }
+            }
+        } catch (IOException exception) {
+            LOG.debug("Could not scan DDEV commands directory " + root, exception);
+        }
+        dirs.sort(Comparator.comparing(p -> p.getFileName().toString()));
+        return dirs;
+    }
+
+    private static @NotNull List<Path> listSortedCommandFiles(@NotNull Path containerDir) {
+        final List<Path> files = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(containerDir)) {
+            for (final Path entry : stream) {
+                if (isCommandCandidate(entry)) {
+                    files.add(entry);
+                }
+            }
+        } catch (IOException exception) {
+            LOG.debug("Could not scan DDEV container commands directory " + containerDir, exception);
+        }
+        files.sort(Comparator.comparing(p -> p.getFileName().toString()));
+        return files;
+    }
+
+    static boolean isCommandCandidate(@NotNull Path entry) {
+        if (!Files.isRegularFile(entry)) {
+            return false;
+        }
+        final String name = entry.getFileName().toString();
+        final String lower = name.toLowerCase(Locale.ROOT);
+        return !name.startsWith(".")
+                && !lower.endsWith(".example")
+                && !lower.endsWith(".md")
+                && !lower.endsWith(".txt")
+                && !lower.startsWith("readme");
+    }
+
+    private static @Nullable DdevCustomCommand parseCommand(@NotNull Path script, @NotNull String container,
+                                                            @Nullable String projectType) {
+        String description = null;
+        String usage = null;
+        List<String> allowedTypes = List.of();
+
+        try (BufferedReader reader = Files.newBufferedReader(script, StandardCharsets.UTF_8)) {
+            for (int lineNumber = 0; lineNumber < MAX_HEADER_LINES; lineNumber++) {
+                final String line = reader.readLine();
+                if (line == null) {
+                    break;
+                }
+                final String trimmed = line.trim();
+                if (trimmed.startsWith(DESCRIPTION_PREFIX)) {
+                    description = trimmed.substring(DESCRIPTION_PREFIX.length()).trim();
+                } else if (trimmed.startsWith(USAGE_PREFIX)) {
+                    usage = trimmed.substring(USAGE_PREFIX.length()).trim();
+                } else if (trimmed.startsWith(PROJECT_TYPES_PREFIX)) {
+                    allowedTypes = parseProjectTypes(trimmed.substring(PROJECT_TYPES_PREFIX.length()));
+                }
+            }
+        } catch (IOException exception) {
+            LOG.debug("Could not read custom DDEV command header from " + script, exception);
+        }
+
+        if (!matchesProjectType(allowedTypes, projectType)) {
+            return null;
+        }
+
+        return new DdevCustomCommand(
+                script.getFileName().toString(),
+                container,
+                emptyToNull(description),
+                emptyToNull(usage),
+                script
+        );
+    }
+
+    private static @NotNull List<String> parseProjectTypes(@NotNull String raw) {
+        final List<String> types = new ArrayList<>();
+        for (final String part : raw.split(",")) {
+            final String trimmed = part.trim().toLowerCase(Locale.ROOT);
+            if (!trimmed.isEmpty()) {
+                types.add(trimmed);
+            }
+        }
+        return types;
+    }
+
+    private static boolean matchesProjectType(@NotNull List<String> allowedTypes, @Nullable String projectType) {
+        if (allowedTypes.isEmpty() || projectType == null || projectType.isBlank()) {
+            return true;
+        }
+        return allowedTypes.contains(projectType.trim().toLowerCase(Locale.ROOT));
+    }
+
+    public static @Nullable String readProjectType(@NotNull Path projectRoot) {
+        final Path configPath = projectRoot.resolve(".ddev").resolve("config.yaml");
+        if (!Files.isRegularFile(configPath)) {
+            return null;
+        }
+        try (BufferedReader reader = Files.newBufferedReader(configPath, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                final String trimmed = line.trim();
+                if (trimmed.startsWith("type:")) {
+                    final String value = trimmed.substring("type:".length()).trim();
+                    final int commentIdx = value.indexOf('#');
+                    final String withoutComment = (commentIdx >= 0 ? value.substring(0, commentIdx) : value).trim();
+                    return stripQuotes(withoutComment);
+                }
+            }
+        } catch (IOException exception) {
+            LOG.debug("Could not read project type from " + configPath, exception);
+        }
+        return null;
+    }
+
+    private static @Nullable String stripQuotes(@NotNull String value) {
+        String result = value;
+        if (result.length() >= 2 && ((result.startsWith("\"") && result.endsWith("\""))
+                || (result.startsWith("'") && result.endsWith("'")))) {
+            result = result.substring(1, result.length() - 1).trim();
+        }
+        return emptyToNull(result);
+    }
+
+    private static @Nullable String emptyToNull(@Nullable String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+}
