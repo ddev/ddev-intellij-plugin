@@ -3,8 +3,8 @@ package de.php_perfect.intellij.ddev.php.server;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.jetbrains.php.config.servers.PhpServer;
 import com.jetbrains.php.config.servers.PhpServersWorkspaceStateComponent;
-import org.junit.Assert;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -43,22 +43,38 @@ final class ServerConfigManagerImplTest extends BasePlatformTestCase {
         this.assertServerConfigMatches(serverConfig);
     }
 
-    private void assertServerConfigMatches(ServerConfig serverConfig) {
-        final List<PhpServer> servers = PhpServersWorkspaceStateComponent.getInstance(this.getProject()).getServers();
+    @Test
+    void skipsWhenPrimaryUrlHasNoHostname() throws URISyntaxException {
+        final PhpServersWorkspaceStateComponent stateComponent = PhpServersWorkspaceStateComponent.getInstance(this.getProject());
+        final int initialCount = stateComponent.getServers().size();
+        final ServerConfig serverConfig = new ServerConfig(
+                Objects.requireNonNull(this.getProject().getBasePath()),
+                "/var/www/html",
+                new URI("")
+        );
 
-        Assert.assertEquals(1, servers.size());
+        ServerConfigManager.getInstance(this.getProject()).configure(serverConfig);
+
+        Assertions.assertEquals(initialCount, stateComponent.getServers().size());
+    }
+
+    private void assertServerConfigMatches(ServerConfig serverConfig) {
+        final List<PhpServer> servers = PhpServersWorkspaceStateComponent.getInstance(this.getProject()).getServers()
+                .stream().filter(server -> "test.ddev.site".equals(server.getName())).toList();
+
+        Assertions.assertEquals(1, servers.size());
 
         final PhpServer server = servers.get(0);
-        Assert.assertEquals("test.ddev.site", server.getName());
-        Assert.assertEquals("test.ddev.site", server.getHost());
+        Assertions.assertEquals("test.ddev.site", server.getName());
+        Assertions.assertEquals("test.ddev.site", server.getHost());
 
         var mappings = server.getMappings();
 
-        Assert.assertEquals(1, mappings.size());
+        Assertions.assertEquals(1, mappings.size());
 
         var mapping = mappings.get(0);
 
-        Assert.assertEquals(serverConfig.localPath(), mapping.getLocalRoot());
-        Assert.assertEquals(serverConfig.remotePathPath(), mapping.getRemoteRoot());
+        Assertions.assertEquals(serverConfig.localPath(), mapping.getLocalRoot());
+        Assertions.assertEquals(serverConfig.remotePathPath(), mapping.getRemoteRoot());
     }
 }
