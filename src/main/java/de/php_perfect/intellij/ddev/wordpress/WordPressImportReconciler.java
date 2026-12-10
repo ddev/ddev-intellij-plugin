@@ -50,8 +50,10 @@ public final class WordPressImportReconciler {
 
     public static void reconcile(@NotNull Project project, @NotNull String workingDirectory,
                                  @NotNull String projectName) {
-        final String binary = Objects.requireNonNull(
-                DdevStateManager.getInstance(project).getState().getDdevBinary());
+        final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
+        if (binary == null || binary.isBlank()) {
+            return;
+        }
 
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
@@ -74,11 +76,11 @@ public final class WordPressImportReconciler {
 
                 final Target target = new Target(project, binary, workingDirectory);
                 ApplicationManager.getApplication().invokeLater(() -> reconcileOnEdt(
-                        target, tables, prefix, targetPrefix, siteUrl.trim(), targetUrl));
+                        target, tables, prefix, targetPrefix, siteUrl.trim(), targetUrl), project.getDisposed());
             } catch (CommandFailedException | ExecutionException exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
                         DdevIntegrationBundle.message("wordpress.import.inspect.failed"),
-                        DdevIntegrationBundle.message("wordpress.import.failed.title")));
+                        DdevIntegrationBundle.message("wordpress.import.failed.title")), project.getDisposed());
             }
         });
     }
@@ -128,7 +130,7 @@ public final class WordPressImportReconciler {
                                      @NotNull String targetUrl) {
         final Runnable flushRewrites = () -> runOnSuccess(project, binary, workingDirectory,
                 "Flush WordPress rewrite rules", List.of("wp", "rewrite", "flush"), null);
-        if (siteUrl.isBlank() || normalizeUrl(siteUrl).equals(normalizeUrl(targetUrl))) {
+        if (siteUrl.isBlank() || stripTrailingSlashes(siteUrl).equalsIgnoreCase(stripTrailingSlashes(targetUrl))) {
             flushRewrites.run();
             return;
         }
@@ -221,12 +223,15 @@ public final class WordPressImportReconciler {
         statements.add("UPDATE `" + to + TABLE_OPTIONS + "` SET option_name='" + to
                 + "user_roles' WHERE option_name='" + from + "user_roles'");
 
-        final String metaKeyList = PREFIXED_USERMETA_KEYS.stream()
-                .map(suffix -> "'" + from + suffix + "'")
-                .collect(Collectors.joining(", "));
-        statements.add("UPDATE `" + to + "usermeta` SET meta_key=CONCAT('" + to
-                + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE meta_key IN ("
-                + metaKeyList + ")");
+        final Set<String> normalizedTables = tables.stream().map(String::trim).collect(Collectors.toSet());
+        if (normalizedTables.contains(from + "usermeta")) {
+            final String metaKeyList = PREFIXED_USERMETA_KEYS.stream()
+                    .map(suffix -> "'" + from + suffix + "'")
+                    .collect(Collectors.joining(", "));
+            statements.add("UPDATE `" + to + "usermeta` SET meta_key=CONCAT('" + to
+                    + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE meta_key IN ("
+                    + metaKeyList + ")");
+        }
         statements.add("COMMIT");
         return String.join(";", statements) + ";";
     }

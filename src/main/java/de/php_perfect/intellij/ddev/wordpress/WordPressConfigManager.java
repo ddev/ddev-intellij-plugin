@@ -20,6 +20,7 @@ public final class WordPressConfigManager {
     private static final String CONST_WP_DEBUG_LOG = "WP_DEBUG_LOG";
     private static final String CONST_WP_DEBUG_DISPLAY = "WP_DEBUG_DISPLAY";
     private static final String GROUP_VALUE = "value";
+    private static final String MANAGED_MARKER = "// ddev-intellij-managed";
     /**
      * DDEV may overwrite any file that still carries this signature, so wp-config.php loses it once
      * the plugin writes settings into it. wp-config-ddev.php keeps it: DDEV has to keep regenerating
@@ -132,18 +133,35 @@ public final class WordPressConfigManager {
         }
 
         String content = takeOwnership(Files.readString(config));
-        content = setBoolean(content, "WP_DEBUG", mode != DebugMode.DISABLED);
+        content = setBoolean(content, "WP_DEBUG", mode != DebugMode.DISABLED, false);
 
         if (mode == DebugMode.SILENT) {
-            content = setBoolean(content, CONST_WP_DEBUG_LOG, true);
-            content = setBoolean(content, CONST_WP_DEBUG_DISPLAY, false);
+            content = enableDebugLog(content);
+            content = setBoolean(content, CONST_WP_DEBUG_DISPLAY, false, true);
         } else {
-            content = removeConstant(content, CONST_WP_DEBUG_LOG);
-            content = removeConstant(content, CONST_WP_DEBUG_DISPLAY);
+            content = removeManagedConstant(content, CONST_WP_DEBUG_LOG);
+            content = removeManagedConstant(content, CONST_WP_DEBUG_DISPLAY);
+            if (mode == DebugMode.ENABLED && isFalse(List.of(content), CONST_WP_DEBUG_DISPLAY)) {
+                // Keep user-authored WP_DEBUG_DISPLAY intact while ensuring display is enabled.
+                content = setBoolean(content, CONST_WP_DEBUG_DISPLAY, true, false);
+            }
         }
 
         Files.writeString(config, content);
         return config;
+    }
+
+    private static @NotNull String enableDebugLog(@NotNull String content) {
+        final Matcher matcher = constantPattern(CONST_WP_DEBUG_LOG).matcher(content);
+        if (matcher.find()) {
+            final String existing = matcher.group(GROUP_VALUE).trim();
+            // Preserve custom log paths (e.g. '/var/log/wp.log') or already-truthy definitions.
+            if (!"false".equalsIgnoreCase(existing) && !"0".equals(existing) && !"''".equals(existing) && !"\"\"".equals(existing)) {
+                return content;
+            }
+            return content.substring(0, matcher.start(GROUP_VALUE)) + "true" + content.substring(matcher.end(GROUP_VALUE));
+        }
+        return insertDefinition(content, "define( '" + CONST_WP_DEBUG_LOG + "', true ); " + MANAGED_MARKER);
     }
 
     private static @NotNull String takeOwnership(@NotNull String content) {
@@ -163,6 +181,11 @@ public final class WordPressConfigManager {
         }
         final String trimmed = value.trim();
         if ("true".equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        // In WordPress, WP_DEBUG_LOG accepts a non-empty file path string as a truthy value.
+        if (CONST_WP_DEBUG_LOG.equals(name) && trimmed.length() > 2
+                && ((trimmed.startsWith("'") && trimmed.endsWith("'")) || (trimmed.startsWith("\"") && trimmed.endsWith("\"")))) {
             return true;
         }
         // DDEV's stock wp-config-ddev.php defaults WP_DEBUG to true via:
@@ -189,41 +212,61 @@ public final class WordPressConfigManager {
      * Rewrites only the value of an existing definition, so a {@code defined( 'X' ) ||} guard and
      * the surrounding formatting are kept.
      */
-    private static @NotNull String setBoolean(@NotNull String content, @NotNull String name, boolean value) {
+    private static @NotNull String setBoolean(@NotNull String content, @NotNull String name, boolean value, boolean markManaged) {
         final Matcher matcher = constantPattern(name).matcher(content);
 
         if (matcher.find()) {
             return content.substring(0, matcher.start(GROUP_VALUE)) + value + content.substring(matcher.end(GROUP_VALUE));
         }
 
-        return insertDefinition(content, "define( '" + name + "', " + value + " );");
+        final String suffix = markManaged ? " " + MANAGED_MARKER : "";
+        return insertDefinition(content, "define( '" + name + "', " + value + " );" + suffix);
     }
 
-    private static @NotNull String removeConstant(@NotNull String content, @NotNull String name) {
-        return constantPattern(name).matcher(content).replaceAll("")
-                .replaceFirst("\\R[\\t ]*\\R[\\t ]*\\R[\\t \\r\\n]*", System.lineSeparator() + System.lineSeparator());
+    /**
+     * Removes only definitions previously inserted by this plugin (carrying {@link #MANAGED_MARKER}),
+     * leaving all user-authored constants untouched.
+     */
+    private static @NotNull String removeManagedConstant(@NotNull String content, @NotNull String name) {
+        final Matcher matcher = managedConstantLinePattern(name).matcher(content);
+        if (!matcher.find()) {
+            return content;
+        }
+        return matcher.replaceAll("");
+    }
+
+    private static @NotNull Pattern managedConstantLinePattern(@NotNull String name) {
+        final String quotedName = Pattern.quote(name);
+        return Pattern.compile("(?m)^[\\t ]*"
+                + "(?:defined\\s*\\(\\s*(['\"])" + quotedName + "\\1\\s*\\)\\s*\\|\\|\\s*)?"
+                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\2\\s*,\\s*[^;\\r\\n]+?\\s*\\)\\s*;[\\t ]*"
+                + Pattern.quote(MANAGED_MARKER) + "[\\t ]*\\R?");
     }
 
     /**
      * Matches a whole-line definition of the constant, either plain or guarded the way DDEV writes
-     * it ({@code defined( 'X' ) || define( 'X', ... );}). The match ends before the line break;
-     * the {@code indent} group holds the leading whitespace and {@code value} the defined value.
+     * it ({@code defined( 'X' ) || define( 'X', ... );}), with optional trailing inline comments.
+     * The match ends before the line break; the {@code indent} group holds the leading whitespace
+     * and {@code value} the defined value.
      */
     static @NotNull Pattern constantPattern(@NotNull String name) {
         final String quotedName = Pattern.quote(name);
         return Pattern.compile("(?m)^(?<indent>[\\t ]*)"
                 + "(?:defined\\s*\\(\\s*(['\"])" + quotedName + "\\2\\s*\\)\\s*\\|\\|\\s*)?"
-                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;[\\t ]*(?=\\R|$)");
+                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;"
+                + "(?:[\\t ]*(?://[^\\r\\n]*|/\\*[^*\\r\\n]*\\*/))?[\\t ]*(?=\\R|$)");
     }
 
     private static @NotNull String insertDefinition(@NotNull String content, @NotNull String definition) {
         final String newline = content.contains("\r\n") ? "\r\n" : "\n";
-        // Definitions must precede the wp-config-ddev.php include, which follows the "stop editing" line.
-        for (Pattern anchor : List.of(Pattern.compile("(?m)^[\\t ]*/\\*\\s+That's all"),
-                Pattern.compile("(?m)^[\\t ]*/\\*\\*"))) {
+        // Definitions must precede the wp-config-ddev.php include (after "stop editing") and wp-settings.php,
+        // and must never be inserted before a leading declare(...) statement.
+        for (Pattern anchor : List.of(
+                Pattern.compile("(?m)^[\\t ]*/\\*\\s+That's all"),
+                Pattern.compile("(?m)^[\\t ]*(?:\\$\\w+\\s*=.*wp-config-ddev\\.php|require(?:_once)?\\b.*wp-(?:config-ddev|settings)\\.php)"))) {
             final Matcher matcher = anchor.matcher(content);
             if (matcher.find()) {
-                return content.substring(0, matcher.start()) + definition + newline + newline + content.substring(matcher.start());
+                return content.substring(0, matcher.start()) + definition + newline + content.substring(matcher.start());
             }
         }
 

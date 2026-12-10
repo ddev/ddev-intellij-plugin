@@ -29,15 +29,19 @@ final class WordPressImportReconcilerTest {
     @Test
     void buildsAtomicPrefixMigrationTouchingOnlyPrefixScopedKeys() {
         final String sql = WordPressImportReconciler.buildPrefixRenameSql(
-                List.of("client_posts", "client_options", "unrelated"), "client_", "wp_");
+                List.of("client_posts", "client_options", "client_usermeta", "unrelated"), "client_", "wp_");
         assertThat(sql)
-                .contains("RENAME TABLE `client_options` TO `wp_options`, `client_posts` TO `wp_posts`;")
+                .contains("RENAME TABLE `client_options` TO `wp_options`, `client_posts` TO `wp_posts`, `client_usermeta` TO `wp_usermeta`;")
                 .doesNotContain("unrelated")
                 .contains("START TRANSACTION;")
                 .contains("UPDATE `wp_options` SET option_name='wp_user_roles' WHERE option_name='client_user_roles';")
                 .doesNotContain("LEFT(option_name")
                 .contains("WHERE meta_key IN ('client_capabilities'")
                 .contains("COMMIT;");
+
+        final String withoutUsermeta = WordPressImportReconciler.buildPrefixRenameSql(
+                List.of("client_posts", "client_options"), "client_", "wp_");
+        assertThat(withoutUsermeta).doesNotContain("usermeta");
     }
 
     @Test

@@ -65,18 +65,20 @@ final class WordPressConfigManagerTest {
     }
 
     @Test
-    void regularDebugRemovesSilentDebugOverrides() throws Exception {
+    void regularDebugRemovesManagedSilentDebugOverridesWithoutDeletingUserAuthoredConstants() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config.php");
         Files.writeString(config, """
                 <?php
-                define( 'WP_DEBUG', true );
-                define( 'WP_DEBUG_LOG', true );
-                define( 'WP_DEBUG_DISPLAY', false );
+                define( 'WP_DEBUG', false );
                 /* That's all, stop editing! */
                 """);
 
-        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        // Plugin adds managed WP_DEBUG_LOG and WP_DEBUG_DISPLAY for silent debug, then removes them for regular debug.
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.SILENT);
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, true));
 
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
         assertThat(Files.readString(config))
                 .contains("define( 'WP_DEBUG', true );")
                 .doesNotContain("WP_DEBUG_LOG", "WP_DEBUG_DISPLAY");
@@ -85,21 +87,64 @@ final class WordPressConfigManagerTest {
     }
 
     @Test
-    void disablesDebugAndPreservesUnrelatedConfiguration() throws Exception {
+    void debugTogglePreservesUserAuthoredConstantsAndInlineComments() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config.php");
         Files.writeString(config, """
                 <?php
-                define('WP_DEBUG',true);
-                define( 'WP_DEBUG_LOG', true );
+                define('WP_DEBUG', true); // local debug
+                define( 'WP_DEBUG_LOG', '/var/log/wp.log' );
                 define( 'WP_DEBUG_DISPLAY', false );
                 define( 'DB_NAME', 'db' );
                 """);
 
-        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.DISABLED);
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, true));
 
+        // Disabling debug flips WP_DEBUG to false but NEVER deletes user-authored WP_DEBUG_LOG / WP_DEBUG_DISPLAY.
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.DISABLED);
         assertThat(Files.readString(config))
-                .contains("define('WP_DEBUG',false);", "define( 'DB_NAME', 'db' );")
-                .doesNotContain("WP_DEBUG_LOG", "WP_DEBUG_DISPLAY");
+                .contains("define('WP_DEBUG', false); // local debug")
+                .contains("define( 'WP_DEBUG_LOG', '/var/log/wp.log' );")
+                .contains("define( 'WP_DEBUG_DISPLAY', false );")
+                .contains("define( 'DB_NAME', 'db' );");
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(false, false));
+
+        // Switching to regular debug flips user-authored WP_DEBUG_DISPLAY to true in place rather than deleting it.
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config))
+                .contains("define('WP_DEBUG', true); // local debug")
+                .contains("define( 'WP_DEBUG_LOG', '/var/log/wp.log' );")
+                .contains("define( 'WP_DEBUG_DISPLAY', true );");
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, false));
+
+        // Switching back to silent debug preserves the custom log path string.
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.SILENT);
+        assertThat(Files.readString(config))
+                .contains("define( 'WP_DEBUG_LOG', '/var/log/wp.log' );")
+                .contains("define( 'WP_DEBUG_DISPLAY', false );");
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, true));
+    }
+
+    @Test
+    void doesNotInsertDefinitionsBeforeDeclareStrictTypes() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        Files.writeString(config, """
+                <?php
+                /** Header docblock */
+                declare(strict_types=1);
+                require_once __DIR__ . '/wp-settings.php';
+                """);
+
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+
+        final String updated = Files.readString(config);
+        assertThat(updated.indexOf("declare(strict_types=1);"))
+                .isLessThan(updated.indexOf("define( 'WP_DEBUG', true );"));
+        assertThat(updated.indexOf("define( 'WP_DEBUG', true );"))
+                .isLessThan(updated.indexOf("wp-settings.php"));
     }
 
     @Test

@@ -36,7 +36,7 @@ abstract class DdevWordPressDebugAction extends DdevRunAction {
                         project,
                         DdevIntegrationBundle.message("wordpress.debug.failed.message", exception.getMessage()),
                         DdevIntegrationBundle.message("wordpress.debug.failed.title")
-                ));
+                ), project.getDisposed());
             }
         });
     }
@@ -49,8 +49,12 @@ abstract class DdevWordPressDebugAction extends DdevRunAction {
         }
 
         try {
-            final WordPressConfigManager.DebugState state = WordPressConfigManager.readDebugState(
-                    Path.of(basePath), WordPressConfigManager.docroot(project));
+            final Path root = Path.of(basePath);
+            final String docroot = WordPressConfigManager.docroot(project);
+            if (WordPressConfigManager.findFile(root, docroot, "wp-config.php") == null) {
+                return false;
+            }
+            final WordPressConfigManager.DebugState state = WordPressConfigManager.readDebugState(root, docroot);
             return state != null && this.isApplicable(state);
         } catch (IOException exception) {
             return false;

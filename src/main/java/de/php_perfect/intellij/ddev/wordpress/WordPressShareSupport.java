@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.wordpress;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonSyntaxException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -106,8 +107,25 @@ public final class WordPressShareSupport {
             Files.createDirectories(plugin.getParent());
             Files.writeString(plugin, SHARE_PLUGIN, StandardCharsets.UTF_8);
         } catch (IOException exception) {
-            Files.writeString(config, originalConfig, StandardCharsets.UTF_8);
-            Files.deleteIfExists(stateFile);
+            try {
+                Files.writeString(config, originalConfig, StandardCharsets.UTF_8);
+            } catch (IOException rollback) {
+                exception.addSuppressed(rollback);
+            }
+            try {
+                if (!pluginExisted) {
+                    Files.deleteIfExists(plugin);
+                } else if (originalPlugin != null) {
+                    Files.write(plugin, originalPlugin);
+                }
+            } catch (IOException rollback) {
+                exception.addSuppressed(rollback);
+            }
+            try {
+                Files.deleteIfExists(stateFile);
+            } catch (IOException rollback) {
+                exception.addSuppressed(rollback);
+            }
             throw exception;
         }
 
@@ -122,15 +140,24 @@ public final class WordPressShareSupport {
         if (!Files.isRegularFile(stateFile)) {
             return;
         }
-        final PersistedState persisted = GSON.fromJson(Files.readString(stateFile, StandardCharsets.UTF_8),
-                PersistedState.class);
+        final PersistedState persisted;
+        try {
+            persisted = GSON.fromJson(Files.readString(stateFile, StandardCharsets.UTF_8), PersistedState.class);
+        } catch (JsonSyntaxException exception) {
+            Files.deleteIfExists(stateFile);
+            return;
+        }
         if (persisted != null && persisted.configPath() != null && persisted.pluginPath() != null) {
-            final byte[] pluginBytes = persisted.originalPluginBase64() == null
-                    ? null
-                    : Base64.getDecoder().decode(persisted.originalPluginBase64());
-            restoreFiles(Path.of(persisted.configPath()),
-                    persisted.replacements() != null ? persisted.replacements() : Map.of(),
-                    Path.of(persisted.pluginPath()), persisted.pluginExisted(), pluginBytes);
+            try {
+                final byte[] pluginBytes = persisted.originalPluginBase64() == null
+                        ? null
+                        : Base64.getDecoder().decode(persisted.originalPluginBase64());
+                restoreFiles(Path.of(persisted.configPath()),
+                        persisted.replacements() != null ? persisted.replacements() : Map.of(),
+                        Path.of(persisted.pluginPath()), persisted.pluginExisted(), pluginBytes);
+            } catch (IllegalArgumentException ignored) {
+                // Corrupt base64 or path in state file; discard stale state so future shares are unblocked.
+            }
         }
         Files.deleteIfExists(stateFile);
     }
