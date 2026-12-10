@@ -93,6 +93,33 @@ final class DdevProjectRootTest {
         final String expectedRoot = FileUtil.toSystemIndependentName(projectRoot.toString());
         assertThat(DdevProjectRoot.refresh(project)).isEqualTo(expectedRoot);
         assertThat(DdevProjectRoot.of(project)).isEqualTo(expectedRoot);
+        // Second refresh hits the fast path when cached config.yaml still exists
+        assertThat(DdevProjectRoot.refresh(project)).isEqualTo(expectedRoot);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void handlesNullBlankInvalidAndChangedProjectBasePaths() {
+        final Project project = Mockito.mock(Project.class);
+        final Map<Key<?>, Object> userData = new HashMap<>();
+        Mockito.when(project.getUserData(Mockito.any(Key.class)))
+                .thenAnswer(inv -> userData.get(inv.getArgument(0)));
+        Mockito.doAnswer(inv -> {
+            userData.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(project).putUserData(Mockito.any(Key.class), Mockito.any());
+
+        Mockito.when(project.getBasePath()).thenReturn(null);
+        assertThat(DdevProjectRoot.of(project)).isNull();
+        assertThat(DdevProjectRoot.refresh(project)).isNull();
+
+        Mockito.when(project.getBasePath()).thenReturn("");
+        assertThat(DdevProjectRoot.refresh(project)).isEmpty();
+        assertThat(DdevProjectRoot.refresh(project)).isEmpty();
+
+        Mockito.when(project.getBasePath()).thenReturn("bad\0path");
+        assertThat(DdevProjectRoot.of(project)).isEqualTo("bad\0path");
+        assertThat(DdevProjectRoot.refresh(project)).isEqualTo("bad\0path");
     }
 
     @Test
