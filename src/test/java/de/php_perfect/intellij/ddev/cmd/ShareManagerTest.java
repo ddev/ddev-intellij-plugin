@@ -88,16 +88,45 @@ final class ShareManagerTest extends BasePlatformTestCase {
         verify(this.notifier, times(1)).notifyShareUrl("https://demo.example.net");
 
         final ProcessHandler missingToolHandler = mock(ProcessHandler.class);
-        shareManager.setShareProcessHandler(missingToolHandler);
+        shareManager.setShareProcessHandler(missingToolHandler, "/project");
         captureListener(missingToolHandler).onTextAvailable(
                 new ProcessEvent(missingToolHandler, "Error: cloudflared not found in PATH\n"), ProcessOutputTypes.STDERR);
-        verify(this.notifier).notifyShareToolMissing("cloudflared");
+        verify(this.notifier).notifyShareToolMissing("cloudflared", "/project");
 
         final ProcessHandler errorHandler = mock(ProcessHandler.class);
         shareManager.setShareProcessHandler(errorHandler);
         captureListener(errorHandler).onTextAvailable(
                 new ProcessEvent(errorHandler, "ERROR: authentication failed: ERR_NGROK_4018\n"), ProcessOutputTypes.STDERR);
         verify(this.notifier).notifyShareFailed("ERR_NGROK_4018");
+    }
+
+    @Test
+    void expiresShareUrlNotificationOnStopReplacementAndTerminationAndHandlesChunkedAnsiOutput() {
+        final ShareManager shareManager = ShareManager.getInstance(getProject());
+
+        final ProcessHandler first = mock(ProcessHandler.class);
+        shareManager.setShareProcessHandler(first, "/project");
+        final ProcessListener firstListener = captureListener(first);
+
+        // Chunked PTY output with ANSI escape codes does not emit a truncated URL.
+        firstListener.onTextAvailable(new ProcessEvent(first, "Tunnel URL: \u001B[32mhttps://abc"), ProcessOutputTypes.STDOUT);
+        verify(this.notifier, never()).notifyShareUrl(anyString());
+        firstListener.onTextAvailable(new ProcessEvent(first, "def.trycloudflare.com\u001B[0m\n"), ProcessOutputTypes.STDOUT);
+        verify(this.notifier).notifyShareUrl("https://abcdef.trycloudflare.com");
+
+        // Process termination expires the sticky notification and clears share state.
+        firstListener.processTerminated(new ProcessEvent(first, 0));
+        verify(this.notifier).expireShareUrl();
+        assertThat(shareManager.isSharing()).isFalse();
+
+        // Superseded handler output is ignored.
+        final ProcessHandler second = mock(ProcessHandler.class);
+        final ProcessHandler third = mock(ProcessHandler.class);
+        shareManager.setShareProcessHandler(second, "/project");
+        final ProcessListener secondListener = captureListener(second);
+        shareManager.setShareProcessHandler(third, "/project");
+        secondListener.onTextAvailable(new ProcessEvent(second, "Tunnel URL: https://stale.example.net\n"), ProcessOutputTypes.STDOUT);
+        verify(this.notifier, never()).notifyShareUrl("https://stale.example.net");
     }
 
     private static ProcessListener captureListener(ProcessHandler handler) {

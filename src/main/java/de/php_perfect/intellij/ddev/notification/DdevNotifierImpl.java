@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.notification;
 
 import com.intellij.ide.BrowserUtil;
+import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
@@ -12,15 +13,20 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
+import de.php_perfect.intellij.ddev.cmd.DdevRunnerImpl;
 import de.php_perfect.intellij.ddev.cmd.ShareProviders;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.awt.datatransfer.StringSelection;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class DdevNotifierImpl implements DdevNotifier {
     public static final String STICKY = "DdevIntegration.Sticky";
     public static final String NON_STICKY = "DdevIntegration.NonSticky";
     private final @NotNull Project project;
+    private final @NotNull AtomicLong shareUrlGeneration = new AtomicLong();
+    private @Nullable Notification activeShareUrlNotification;
 
     public DdevNotifierImpl(final @NotNull Project project) {
         this.project = project;
@@ -158,45 +164,80 @@ public final class DdevNotifierImpl implements DdevNotifier {
 
     @Override
     public void notifyShareUrl(final @NotNull String url) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ShareUrl.title"),
-                        DdevIntegrationBundle.message("notification.ShareUrl.text", url),
-                        NotificationType.INFORMATION
-                )
-                .addAction(NotificationAction.createSimple(
-                        DdevIntegrationBundle.message("notification.ShareUrl.open"),
-                        () -> BrowserUtil.browse(url)))
-                .addAction(NotificationAction.createSimple(
-                        DdevIntegrationBundle.message("notification.ShareUrl.copy"),
-                        () -> CopyPasteManager.getInstance().setContents(new StringSelection(url))))
-                .notify(this.project), ModalityState.nonModal());
+        final long generation = this.shareUrlGeneration.incrementAndGet();
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed() || this.shareUrlGeneration.get() != generation) {
+                return;
+            }
+            this.expireActiveShareUrlOnEdt();
+            final Notification notification = NotificationGroupManager.getInstance()
+                    .getNotificationGroup(STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ShareUrl.title"),
+                            DdevIntegrationBundle.message("notification.ShareUrl.text", url),
+                            NotificationType.INFORMATION
+                    )
+                    .addAction(NotificationAction.createSimple(
+                            DdevIntegrationBundle.message("notification.ShareUrl.open"),
+                            () -> BrowserUtil.browse(url)))
+                    .addAction(NotificationAction.createSimple(
+                            DdevIntegrationBundle.message("notification.ShareUrl.copy"),
+                            () -> CopyPasteManager.getInstance().setContents(new StringSelection(url))));
+            this.activeShareUrlNotification = notification;
+            notification.notify(this.project);
+        }, ModalityState.nonModal());
+    }
+
+    @Override
+    public void expireShareUrl() {
+        this.shareUrlGeneration.incrementAndGet();
+        ApplicationManager.getApplication().invokeLater(this::expireActiveShareUrlOnEdt, ModalityState.nonModal());
+    }
+
+    private void expireActiveShareUrlOnEdt() {
+        final Notification current = this.activeShareUrlNotification;
+        this.activeShareUrlNotification = null;
+        if (current != null && !current.isExpired()) {
+            current.expire();
+        }
     }
 
     @Override
     public void notifyShareFailed(final @NotNull String errorCode) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ShareFailed.title"),
-                        DdevIntegrationBundle.message("notification.ShareFailed.text", errorCode),
-                        NotificationType.WARNING
-                )
-                .addAction(NotificationAction.createSimple(
-                        DdevIntegrationBundle.message("notification.ShareFailed.getToken"),
-                        () -> BrowserUtil.browse("https://dashboard.ngrok.com/get-started/your-authtoken")))
-                .addAction(NotificationAction.createSimple(
-                        DdevIntegrationBundle.message("notification.ShareFailed.docs"),
-                        () -> BrowserUtil.browse("https://ddev.readthedocs.io/en/stable/users/topics/sharing/")))
-                .notify(this.project), ModalityState.nonModal());
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
+            NotificationGroupManager.getInstance()
+                    .getNotificationGroup(STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ShareFailed.title"),
+                            DdevIntegrationBundle.message("notification.ShareFailed.text", errorCode),
+                            NotificationType.WARNING
+                    )
+                    .addAction(NotificationAction.createSimple(
+                            DdevIntegrationBundle.message("notification.ShareFailed.getToken"),
+                            () -> BrowserUtil.browse("https://dashboard.ngrok.com/get-started/your-authtoken")))
+                    .addAction(NotificationAction.createSimple(
+                            DdevIntegrationBundle.message("notification.ShareFailed.docs"),
+                            () -> BrowserUtil.browse("https://ddev.readthedocs.io/en/stable/users/topics/sharing/")))
+                    .notify(this.project);
+        }, ModalityState.nonModal());
     }
 
     @Override
     public void notifyShareToolMissing(final @NotNull String tool) {
+        this.notifyShareToolMissing(tool, null);
+    }
+
+    @Override
+    public void notifyShareToolMissing(final @NotNull String tool, final @Nullable String workingDirectory) {
         final String installUrl = ShareProviders.installUrl(tool);
 
         ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
             final var notification = NotificationGroupManager.getInstance()
                     .getNotificationGroup(STICKY)
                     .createNotification(
@@ -209,9 +250,11 @@ public final class DdevNotifierImpl implements DdevNotifier {
                         DdevIntegrationBundle.message("notification.ShareToolMissing.instructions"),
                         () -> BrowserUtil.browse(installUrl)));
             }
-            notification.addAction(NotificationAction.createSimpleExpiring(
-                    DdevIntegrationBundle.message("action.DdevIntegration.Run.ShareWith.MainMenu.text"),
-                    () -> ShareProviderChooser.share(this.project, null)));
+            if (DdevRunnerImpl.supportsShareProvider(this.project)) {
+                notification.addAction(NotificationAction.createSimpleExpiring(
+                        DdevIntegrationBundle.message("action.DdevIntegration.Run.ShareWith.MainMenu.text"),
+                        () -> ShareProviderChooser.share(this.project, workingDirectory)));
+            }
             notification.notify(this.project);
         }, ModalityState.nonModal());
     }

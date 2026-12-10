@@ -194,6 +194,26 @@ final class DdevNotifierTest extends BasePlatformTestCase {
 
         Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(4, notifications);
+
+        // Expiring share URL removes the sticky share notification.
+        notifier.expireShareUrl();
+        this.waitForEventQueue();
+        notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(3, notifications);
+    }
+
+    @Test
+    void expireShareUrlCancelsQueuedNotificationBeforeEdtRuns() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        DdevNotifierImpl notifier = new DdevNotifierImpl(project);
+
+        notifier.notifyShareUrl("https://ephemeral.ddev.site");
+        notifier.expireShareUrl();
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertEmpty(notifications);
     }
 
     private void waitForEventQueue() {
