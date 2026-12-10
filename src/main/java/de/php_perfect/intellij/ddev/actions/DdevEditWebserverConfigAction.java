@@ -27,21 +27,30 @@ public final class DdevEditWebserverConfigAction extends DdevRunAction {
             return;
         }
 
-        final Path config = DdevConfigFiles.findWebserverConfig(Path.of(basePath));
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            final Path config = DdevConfigFiles.findWebserverConfig(Path.of(basePath));
 
-        if (config == null) {
-            Messages.showInfoMessage(project,
-                    DdevIntegrationBundle.message("editWebserverConfig.missing.message"),
-                    DdevIntegrationBundle.message("editWebserverConfig.missing.title"));
-            return;
-        }
-
-        ApplicationManager.getApplication().invokeLater(() -> {
-            final VirtualFile virtualFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(config);
-
-            if (virtualFile != null) {
-                FileEditorManager.getInstance(project).openFile(virtualFile, true);
+            if (config == null) {
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (!project.isDisposed()) {
+                        Messages.showInfoMessage(project,
+                                DdevIntegrationBundle.message("editWebserverConfig.missing.message"),
+                                DdevIntegrationBundle.message("editWebserverConfig.missing.title"));
+                    }
+                }, project.getDisposed());
+                return;
             }
+
+            final VirtualFile virtualFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(config);
+            if (virtualFile == null) {
+                return;
+            }
+
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (!project.isDisposed()) {
+                    FileEditorManager.getInstance(project).openFile(virtualFile, true);
+                }
+            }, project.getDisposed());
         });
     }
 

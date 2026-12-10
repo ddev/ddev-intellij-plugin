@@ -4,6 +4,7 @@ import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.popup.PopupChooserBuilder;
 import com.intellij.openapi.util.SystemInfo;
@@ -49,7 +50,7 @@ public final class AddOnChooser {
 
             @Override
             public void onSuccess() {
-                if (this.addOns == null || this.addOns.isEmpty()) {
+                if (project.isDisposed() || this.addOns == null || this.addOns.isEmpty()) {
                     return;
                 }
 
@@ -70,7 +71,13 @@ public final class AddOnChooser {
 
             @Override
             public void onSuccess() {
-                if (this.addOns == null || this.addOns.isEmpty()) {
+                if (project.isDisposed() || this.addOns == null) {
+                    return;
+                }
+                if (this.addOns.isEmpty()) {
+                    Messages.showInfoMessage(project,
+                            DdevIntegrationBundle.message("addOn.remove.none"),
+                            DdevIntegrationBundle.message("addOn.remove.popupTitle"));
                     return;
                 }
 
@@ -80,10 +87,13 @@ public final class AddOnChooser {
                         .setRenderer(new SimpleListCellRenderer<InstalledAddOn>() {
                             @Override
                             public void customize(@NotNull JList<? extends InstalledAddOn> list, InstalledAddOn addOn, int index, boolean selected, boolean hasFocus) {
-                                this.setText(addOn.getName() + " (" + addOn.getVersion() + ")");
+                                final String name = Objects.requireNonNullElse(addOn.getName(), "");
+                                final String version = addOn.getVersion();
+                                this.setText(version != null && !version.isBlank() ? name + " (" + version + ")" : name);
                             }
                         })
-                        .setNamerForFiltering(addOn -> addOn.getName() + " " + addOn.getRepository())
+                        .setNamerForFiltering(addOn -> Objects.requireNonNullElse(addOn.getName(), "")
+                                + " " + Objects.requireNonNullElse(addOn.getRepository(), ""))
                         .setFilterAlwaysVisible(true)
                         .setItemChosenCallback(addOn -> {
                             if (addOn.getName() != null) {
@@ -150,7 +160,8 @@ public final class AddOnChooser {
                         }
                     }
                 })
-                .setNamerForFiltering(addOn -> addOn.getTitle() + " " + addOn.getDescription())
+                .setNamerForFiltering(addOn -> Objects.requireNonNullElse(addOn.getTitle(), "")
+                        + " " + Objects.requireNonNullElse(addOn.getDescription(), ""))
                 .setFilterAlwaysVisible(true)
                 .setItemChosenCallback(addOn -> {
                     if (addOn.getTitle() != null) {

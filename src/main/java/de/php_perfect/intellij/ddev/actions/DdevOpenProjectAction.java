@@ -12,6 +12,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevProject;
+import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.util.DdevProjectOpener;
 import org.jetbrains.annotations.NotNull;
@@ -20,6 +21,7 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.*;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Lists all DDEV projects and opens the chosen one as an IDE project.
@@ -48,12 +50,14 @@ public abstract class DdevOpenProjectAction extends DumbAwareAction {
                             .toList();
                 } catch (CommandFailedException exception) {
                     this.projects = null;
+                    final String reason = Objects.requireNonNullElse(exception.getDdevMessage(), exception.getMessage());
+                    DdevNotifier.getInstance(project).notifyDdevCommandFailed("list", Objects.requireNonNullElse(reason, ""));
                 }
             }
 
             @Override
             public void onSuccess() {
-                if (this.projects == null || this.projects.isEmpty()) {
+                if (project.isDisposed() || this.projects == null || this.projects.isEmpty()) {
                     return;
                 }
                 JBPopupFactory.getInstance()

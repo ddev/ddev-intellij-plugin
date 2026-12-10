@@ -39,13 +39,16 @@ public final class DdevEditPhpConfigAction extends DdevRunAction {
                 return;
             }
 
-            ApplicationManager.getApplication().invokeLater(() -> {
-                final VirtualFile virtualFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(iniPath);
+            final VirtualFile virtualFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(iniPath);
+            if (virtualFile == null) {
+                return;
+            }
 
-                if (virtualFile != null) {
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (!project.isDisposed()) {
                     FileEditorManager.getInstance(project).openFile(virtualFile, true);
                 }
-            });
+            }, project.getDisposed());
         });
     }
 

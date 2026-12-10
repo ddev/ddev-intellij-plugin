@@ -311,6 +311,76 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void renameProjectReportsFailedRestoreAndPreservesSnapshot() throws Exception {
+        final Path tempRoot = Files.createTempDirectory("ddev-rename-fail-restore");
+        final Path snapshotDir = Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
+        try {
+            final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", "db", 3306);
+            Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                    .thenReturn(Description.builder().name("old-site").databaseInfo(dbInfo).build());
+            final java.util.concurrent.atomic.AtomicReference<Path> snapshotFile = new java.util.concurrent.atomic.AtomicReference<>();
+            final java.util.concurrent.atomic.AtomicReference<String> errorMessage = new java.util.concurrent.atomic.AtomicReference<>();
+            final CountDownLatch done = new CountDownLatch(1);
+            final CountDownLatch dialogShown = new CountDownLatch(1);
+            TestDialogManager.setTestDialog(msg -> {
+                errorMessage.set(msg);
+                dialogShown.countDown();
+                return 0;
+            });
+
+            Mockito.doAnswer(inv -> {
+                final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+                if (cmd.startsWith("ddev snapshot --name ")) {
+                    final String snapName = cmd.substring("ddev snapshot --name ".length());
+                    snapshotFile.set(Files.createFile(snapshotDir.resolve(snapName + "-mariadb_10.11.gz")));
+                    inv.getArgument(2, Runnable.class).run();
+                } else if (cmd.startsWith("ddev snapshot restore ")) {
+                    inv.getArgument(3, Runnable.class).run();
+                } else {
+                    inv.getArgument(2, Runnable.class).run();
+                }
+                return null;
+            }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+
+            new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", done::countDown);
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+                ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+                return done.getCount() == 0 && dialogShown.getCount() == 0;
+            });
+
+            Assertions.assertNotNull(snapshotFile.get());
+            Assertions.assertTrue(Files.exists(snapshotFile.get()), "Snapshot must be preserved when restore fails");
+            Assertions.assertNotNull(errorMessage.get());
+            Assertions.assertTrue(errorMessage.get().contains("new-site"));
+            Assertions.assertTrue(errorMessage.get().contains("rename__"));
+        } finally {
+            DdevProjectFiles.deleteDdevConfig(tempRoot);
+            Files.deleteIfExists(tempRoot);
+        }
+    }
+
+    @Test
+    void hasDatabaseIgnoresCommentedOmitContainersAndUnrelatedDbListItems() throws Exception {
+        final Path tempRoot = Files.createTempDirectory("ddev-omit-db-check");
+        final Path ddevDir = Files.createDirectories(tempRoot.resolve(".ddev"));
+        try {
+            // Commented-out example + unrelated `- db` entry in another list must NOT count as omitted.
+            Files.writeString(ddevDir.resolve("config.yaml"),
+                    "name: demo\n# omit_containers: [db, ddev-ssh-agent]\nadditional_hostnames:\n  - db\n");
+            final Description stopped = Description.builder().name("demo").status(Description.Status.STOPPED).build();
+            Assertions.assertTrue(DdevRunnerImpl.hasDatabase(stopped, tempRoot.toString()));
+
+            // Real block omit_containers with db DOES count as omitted.
+            Files.writeString(ddevDir.resolve("config.yaml"),
+                    "name: demo\nomit_containers:\n  - ddev-ssh-agent\n  - db\n");
+            Assertions.assertFalse(DdevRunnerImpl.hasDatabase(stopped, tempRoot.toString()));
+        } finally {
+            DdevProjectFiles.deleteDdevConfig(tempRoot);
+            Files.deleteIfExists(tempRoot);
+        }
+    }
+
+    @Test
     void renameProjectSnapshotsStoppedProjectAndSkipsRunningWithoutDbAndValidatesName() throws Exception {
         // Running project with no dbinfo skips snapshots
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "no-db"))

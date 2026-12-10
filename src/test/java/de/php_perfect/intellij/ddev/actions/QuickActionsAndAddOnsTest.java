@@ -181,9 +181,11 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
         Files.writeString(nginxConf, "server {}\n");
         try {
             webserverAction.actionPerformed(event(webserverAction));
-            dispatchEvents();
-            assertThat(FileEditorManager.getInstance(getProject()).getOpenFiles())
-                    .anyMatch(file -> file.getName().equals("nginx-site.conf"));
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+                dispatchEvents();
+                return java.util.Arrays.stream(FileEditorManager.getInstance(getProject()).getOpenFiles())
+                        .anyMatch(file -> file.getName().equals("nginx-site.conf"));
+            });
         } finally {
             Files.deleteIfExists(nginxConf);
         }

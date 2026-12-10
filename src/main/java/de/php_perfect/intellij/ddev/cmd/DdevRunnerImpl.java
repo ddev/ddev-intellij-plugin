@@ -40,8 +40,8 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final String CMD_SNAPSHOT = "snapshot";
     // Valid DDEV project name: valid DNS hostname chars, no leading/trailing hyphen or dot.
     private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
-    private static final Pattern OMIT_DB_PATTERN = Pattern.compile("(?m)^\\s*-\\s*[\"']?db[\"']?\\s*$");
-    private static final Pattern OMIT_DB_INLINE_PATTERN = Pattern.compile("(?m)^omit_containers\\s*:\\s*\\[[^\\]]*\\bdb\\b[^\\]]*]");
+    private static final Pattern OMIT_DB_LIST_ITEM_PATTERN = Pattern.compile("^\\s+-\\s*[\"']?db[\"']?(?:\\s+#.*)?\\s*$");
+    private static final Pattern OMIT_DB_INLINE_PATTERN = Pattern.compile("^omit_containers\\s*:\\s*\\[[^\\]]*\\bdb\\b[^\\]]*\\](?:\\s+#.*)?\\s*$");
     private static final String FLAG_YES = "--yes";
     private static final String KEY_RUN_START = "ddev.run.start";
     private static final String KEY_RUN_RESTART = "ddev.run.restart";
@@ -157,9 +157,13 @@ public final class DdevRunnerImpl implements DdevRunner {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             final List<String> restart = listRunningProjects(binary, project);
             if (restart == null) {
-                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
-                        DdevIntegrationBundle.message("freeUpDiskSpace.listFailed"),
-                        DdevIntegrationBundle.message("ddev.run.freeUpDiskSpace")));
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (!project.isDisposed()) {
+                        Messages.showErrorDialog(project,
+                                DdevIntegrationBundle.message("freeUpDiskSpace.listFailed"),
+                                DdevIntegrationBundle.message("ddev.run.freeUpDiskSpace"));
+                    }
+                }, project.getDisposed());
                 return;
             }
             final Runner runner = Runner.getInstance(project);
@@ -215,9 +219,13 @@ public final class DdevRunnerImpl implements DdevRunner {
                               @NotNull String currentName, @NotNull String newName,
                               @Nullable Runnable afterCompletion) {
         if (!isValidProjectName(newName)) {
-            ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
-                    DdevIntegrationBundle.message("renameProject.invalidName", newName),
-                    DdevIntegrationBundle.message(KEY_RENAME_TITLE)));
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (!project.isDisposed()) {
+                    Messages.showErrorDialog(project,
+                            DdevIntegrationBundle.message("renameProject.invalidName", newName),
+                            DdevIntegrationBundle.message(KEY_RENAME_TITLE));
+                }
+            }, project.getDisposed());
             return;
         }
         final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
@@ -230,12 +238,19 @@ public final class DdevRunnerImpl implements DdevRunner {
             try {
                 final Description description = Ddev.getInstance().describeProject(binary, project, currentName);
                 final boolean hasDatabase = hasDatabase(description, targetDir);
-                ApplicationManager.getApplication().invokeLater(() -> this.runRenameProject(project,
-                        workingDirectory, currentName, newName, hasDatabase, afterCompletion));
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (!project.isDisposed()) {
+                        this.runRenameProject(project, workingDirectory, currentName, newName, hasDatabase, afterCompletion);
+                    }
+                }, project.getDisposed());
             } catch (CommandFailedException exception) {
-                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
-                        DdevIntegrationBundle.message("renameProject.inspectFailed", currentName),
-                        DdevIntegrationBundle.message(KEY_RENAME_TITLE)));
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (!project.isDisposed()) {
+                        Messages.showErrorDialog(project,
+                                DdevIntegrationBundle.message("renameProject.inspectFailed", currentName),
+                                DdevIntegrationBundle.message(KEY_RENAME_TITLE));
+                    }
+                }, project.getDisposed());
             }
         });
     }
@@ -260,9 +275,23 @@ public final class DdevRunnerImpl implements DdevRunner {
             return false;
         }
         try {
-            final String content = Files.readString(config);
-            return OMIT_DB_INLINE_PATTERN.matcher(content).find()
-                    || (content.contains("omit_containers:") && OMIT_DB_PATTERN.matcher(content).find());
+            boolean inOmitContainersBlock = false;
+            for (String line : Files.readAllLines(config, StandardCharsets.UTF_8)) {
+                final String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                    continue;
+                }
+                final boolean isTopLevel = !line.startsWith(" ") && !line.startsWith("\t");
+                if (isTopLevel) {
+                    if (OMIT_DB_INLINE_PATTERN.matcher(line).matches()) {
+                        return true;
+                    }
+                    inOmitContainersBlock = line.matches("^omit_containers\\s*:\\s*(?:#.*)?$");
+                } else if (inOmitContainersBlock && OMIT_DB_LIST_ITEM_PATTERN.matcher(line).matches()) {
+                    return true;
+                }
+            }
+            return false;
         } catch (IOException ignored) {
             return false;
         }
@@ -298,7 +327,9 @@ public final class DdevRunnerImpl implements DdevRunner {
             }
 
             if (!wasRunning) {
-                this.runAfterTargetCommand(project, workingDirectory, afterCompletion);
+                if (afterCompletion != null) {
+                    afterCompletion.run();
+                }
                 return;
             }
 
@@ -338,9 +369,13 @@ public final class DdevRunnerImpl implements DdevRunner {
                                   @Nullable Runnable afterCompletion) {
         final Runner runner = Runner.getInstance(project);
         final String snapshotName = "rename__" + System.currentTimeMillis();
-        final Runnable notifyFailed = () -> Messages.showErrorDialog(project,
-                DdevIntegrationBundle.message("renameProject.failed", newName),
-                DdevIntegrationBundle.message(KEY_RENAME_TITLE));
+        final Runnable notifyFailed = () -> {
+            if (!project.isDisposed()) {
+                Messages.showErrorDialog(project,
+                        DdevIntegrationBundle.message("renameProject.failed", newName),
+                        DdevIntegrationBundle.message(KEY_RENAME_TITLE));
+            }
+        };
         final Runnable stopOldProject = () -> runner.runWithOutcome(
                 this.createCommandLine(CMD_STOP, project).withParameters("--unlist", currentName),
                 DdevIntegrationBundle.message("ddev.run.renameProject.stop", currentName),
@@ -349,7 +384,7 @@ public final class DdevRunnerImpl implements DdevRunner {
                         DdevIntegrationBundle.message("ddev.run.renameProject", newName),
                         () -> runner.runWithOutcome(this.createCommandLine(CMD_START, project, workingDirectory),
                                 DdevIntegrationBundle.message(KEY_RUN_START),
-                                () -> finishRenameProject(project, workingDirectory, snapshotName, hasDatabase,
+                                () -> finishRenameProject(project, workingDirectory, newName, snapshotName, hasDatabase,
                                         afterCompletion),
                                 notifyFailed),
                         notifyFailed),
@@ -365,13 +400,15 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     private void finishRenameProject(@NotNull Project project, @Nullable String workingDirectory,
-                                     @NotNull String snapshotName, boolean hasDatabase,
+                                     @NotNull String newName, @NotNull String snapshotName, boolean hasDatabase,
                                      @Nullable Runnable afterCompletion) {
         final Runnable complete = () -> {
             if (targetsIdeProject(project, workingDirectory)) {
                 this.updateConfiguration(project);
             }
-            this.runAfterTargetCommand(project, workingDirectory, afterCompletion);
+            if (afterCompletion != null) {
+                afterCompletion.run();
+            }
         };
 
         if (!hasDatabase) {
@@ -379,14 +416,25 @@ public final class DdevRunnerImpl implements DdevRunner {
             return;
         }
 
-        Runner.getInstance(project).runOnSuccess(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)
-                        .withParameters("restore", snapshotName),
-                DdevIntegrationBundle.message("ddev.run.renameProject.restore"), () -> {
+        Runner.getInstance(project).runWithOutcome(
+                this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters("restore", snapshotName),
+                DdevIntegrationBundle.message("ddev.run.renameProject.restore"),
+                () -> {
                     final String projectRoot = workingDirectory != null ? workingDirectory : project.getBasePath();
                     if (projectRoot != null) {
-                        deleteTemporarySnapshot(Path.of(projectRoot), snapshotName);
+                        ApplicationManager.getApplication().executeOnPooledThread(
+                                () -> deleteTemporarySnapshot(Path.of(projectRoot), snapshotName));
                     }
                     complete.run();
+                },
+                () -> {
+                    // Keep the temporary snapshot so the user can restore it manually, but refresh state for the rename.
+                    complete.run();
+                    if (!project.isDisposed()) {
+                        Messages.showErrorDialog(project,
+                                DdevIntegrationBundle.message("renameProject.restoreFailed", newName, snapshotName),
+                                DdevIntegrationBundle.message(KEY_RENAME_TITLE));
+                    }
                 });
     }
 
