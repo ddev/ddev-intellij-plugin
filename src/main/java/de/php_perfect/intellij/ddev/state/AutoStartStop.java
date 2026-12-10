@@ -9,6 +9,7 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectCloseListener;
 import com.intellij.openapi.util.Key;
+import com.intellij.openapi.util.ShutDownTracker;
 import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -18,16 +19,23 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Starts the DDEV project when its IDE window opens and stops it when the last window using it
- * closes, if the user enabled that.
+ * Starts the DDEV project when its IDE window opens and stops it when the last window using an
+ * IDE-auto-started session closes, if the user enabled that. Projects started manually by the user
+ * are left running on close.
  */
 public final class AutoStartStop {
     private static final Logger LOG = Logger.getInstance(AutoStartStop.class);
     static final Key<Boolean> START_CHECKED = Key.create("de.php_perfect.intellij.ddev.autoStartChecked");
+    static final Key<String> ACQUIRED_LOCK_KEY = Key.create("de.php_perfect.intellij.ddev.autoStartLockKey");
 
     @FunctionalInterface
     interface ProcessLauncher {
@@ -82,23 +90,37 @@ public final class AutoStartStop {
             }
 
             final Description description = state.getDescription();
-            this.locks.acquire(lockKey(description, projectRoot), this.project);
+            // Do not latch START_CHECKED on a transient describe failure so Reload Plugin can retry.
+            if (description == null) {
+                return;
+            }
 
-            // The state is initialized again on every reload; only the first one may start the project.
+            // The state is initialized again on every reload; only the first one may start or join.
             if (this.project.getUserData(START_CHECKED) != null) {
                 return;
             }
             this.project.putUserData(START_CHECKED, Boolean.TRUE);
 
-            if (description == null || description.getStatus() == Description.Status.RUNNING) {
-                return;
+            final Description.Status status = description.getStatus();
+            final String key = lockKey(description, projectRoot);
+            if (status == Description.Status.STOPPED || status == Description.Status.PAUSED) {
+                this.locks.acquire(key, this.project);
+                this.project.putUserData(ACQUIRED_LOCK_KEY, key);
+                DdevRunner.getInstance().start(this.project);
+            } else if (status == Description.Status.RUNNING || status == Description.Status.STARTING) {
+                // Only join if another live IDE window auto-started this project; leave manually started projects alone.
+                if (this.locks.joinIfActive(key, this.project)) {
+                    this.project.putUserData(ACQUIRED_LOCK_KEY, key);
+                }
             }
-
-            DdevRunner.getInstance().start(this.project);
         }
     }
 
     public static final class StopListener implements ProjectCloseListener {
+        private static final long SHUTDOWN_WAIT_SECONDS = 5L;
+        private static final Set<CompletableFuture<?>> PENDING_STOPS = ConcurrentHashMap.newKeySet();
+        private static final AtomicBoolean SHUTDOWN_HOOK_REGISTERED = new AtomicBoolean(false);
+
         private final @NotNull ProjectLocks locks;
         private final @NotNull ProcessLauncher launcher;
         private final @NotNull Executor backgroundExecutor;
@@ -118,37 +140,68 @@ public final class AutoStartStop {
             this.backgroundExecutor = backgroundExecutor;
         }
 
+        private static void ensureShutdownHookRegistered() {
+            if (SHUTDOWN_HOOK_REGISTERED.compareAndSet(false, true)) {
+                ShutDownTracker.getInstance().registerShutdownTask(() -> {
+                    final CompletableFuture<?>[] pending = PENDING_STOPS.toArray(new CompletableFuture<?>[0]);
+                    if (pending.length == 0) {
+                        return;
+                    }
+                    try {
+                        CompletableFuture.allOf(pending).get(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
+                    } catch (Exception ignored) {
+                        // Best-effort wait so detached `ddev stop` can be spawned before JVM exit.
+                    }
+                });
+            }
+        }
+
         @Override
         public void projectClosing(@NotNull Project project) {
-            final String projectRoot = project.getBasePath();
-
-            if (!DdevSettingsState.getInstance(project).automaticallyStartProject || projectRoot == null) {
+            final String lockKey = project.getUserData(ACQUIRED_LOCK_KEY);
+            if (lockKey == null) {
                 return;
             }
+            project.putUserData(ACQUIRED_LOCK_KEY, null);
 
+            final String projectRoot = project.getBasePath();
+            final boolean autoStopEnabled = DdevSettingsState.getInstance(project).automaticallyStartProject;
             final State state = DdevStateManager.getInstance(project).getState();
             final Description description = state.getDescription();
             final String ddevBinary = state.getDdevBinary();
             final String projectName = description == null ? null : description.getName();
-            final boolean isRunning = description != null && description.getStatus() == Description.Status.RUNNING;
-            final String lockKey = lockKey(description, projectRoot);
+            final Description.Status status = description == null ? null : description.getStatus();
+            final boolean shouldStop = autoStopEnabled
+                    && projectRoot != null
+                    && ddevBinary != null && !ddevBinary.isBlank()
+                    && projectName != null && !projectName.isBlank()
+                    && (status == Description.Status.RUNNING || status == Description.Status.STARTING);
             final String window = project.getLocationHash();
 
+            ensureShutdownHookRegistered();
+            final CompletableFuture<Void> stopTask = new CompletableFuture<>();
+            PENDING_STOPS.add(stopTask);
+
             this.backgroundExecutor.execute(() -> {
-                final boolean inUse = this.locks.releaseAndCheckInUse(lockKey, window);
-                if (inUse || ddevBinary == null || projectName == null || !isRunning) {
-                    return;
-                }
-
-                final GeneralCommandLine commandLine = new GeneralCommandLine(ddevBinary, "stop", projectName)
-                        .withWorkDirectory(projectRoot)
-                        .withEnvironment("DDEV_NONINTERACTIVE", "true");
-
-                // The stop outlives the IDE window, so it runs without a console or process handler.
                 try {
-                    this.launcher.launch(commandLine);
-                } catch (ExecutionException exception) {
-                    LOG.info("Could not stop the DDEV project " + projectName, exception);
+                    final boolean inUse = this.locks.releaseAndCheckInUse(lockKey, window);
+                    if (inUse || !shouldStop) {
+                        return;
+                    }
+
+                    final GeneralCommandLine commandLine = new GeneralCommandLine(ddevBinary, "stop", projectName)
+                            .withWorkDirectory(projectRoot)
+                            .withEnvironment("DDEV_NONINTERACTIVE", "true");
+
+                    // The stop outlives the IDE window, so it runs without a console or process handler.
+                    try {
+                        this.launcher.launch(commandLine);
+                    } catch (ExecutionException exception) {
+                        LOG.info("Could not stop the DDEV project " + projectName, exception);
+                    }
+                } finally {
+                    stopTask.complete(null);
+                    PENDING_STOPS.remove(stopTask);
                 }
             });
         }

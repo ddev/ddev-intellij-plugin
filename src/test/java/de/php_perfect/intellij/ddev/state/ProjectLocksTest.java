@@ -46,6 +46,25 @@ final class ProjectLocksTest {
             Files.writeString(projectDir.resolve("bad-lock.lock"), "corrupt");
         }
         assertThat(projectLocks.releaseAndCheckInUse("/work/malformed", "window-a", LIVE_PID)).isFalse();
-        assertThat(ProjectLocks.shared()).isNotNull();
+        assertThat(ProjectLocks.shared().getLocksDirectory()
+                .startsWith(Path.of(System.getProperty("user.home"), ".ddev"))).isFalse();
+    }
+
+    @Test
+    void joinIfActiveOnlyJoinsLiveSessions() {
+        final ProjectLocks projectLocks = new ProjectLocks(this.locks);
+
+        // No lock yet (manually started outside IDE) -> does not join.
+        assertThat(projectLocks.joinIfActive("/work/site", "window-b", LIVE_PID)).isFalse();
+
+        // Stale crashed lock -> pruned and does not join.
+        projectLocks.acquire("/work/site", "crashed", Long.MAX_VALUE);
+        assertThat(projectLocks.joinIfActive("/work/site", "window-b", LIVE_PID)).isFalse();
+
+        // Live lock held by window-a -> window-b joins, so closing window-a leaves it in use.
+        projectLocks.acquire("/work/site", "window-a", LIVE_PID);
+        assertThat(projectLocks.joinIfActive("/work/site", "window-b", LIVE_PID)).isTrue();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID)).isTrue();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-b", LIVE_PID)).isFalse();
     }
 }

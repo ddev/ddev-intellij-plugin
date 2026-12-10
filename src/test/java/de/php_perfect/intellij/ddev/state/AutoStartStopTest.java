@@ -42,6 +42,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     @AfterEach
     protected void tearDown() throws Exception {
         getProject().putUserData(AutoStartStop.START_CHECKED, null);
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, null);
         DdevSettingsState.getInstance(getProject()).automaticallyStartProject = false;
         super.tearDown();
     }
@@ -70,13 +71,43 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     }
 
     @Test
-    void startListenerDoesNotStartWhenAlreadyRunningOrUnknown() {
+    void startListenerDoesNotStartOrStopManuallyStartedProject() {
         DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
         final ProjectLocks locks = new ProjectLocks(this.locksDir);
-        final AutoStartStop.StartListener listener = new AutoStartStop.StartListener(getProject(), locks);
+        final AutoStartStop.StartListener startListener = new AutoStartStop.StartListener(getProject(), locks);
 
-        listener.onStateInitialized(stateWith(true, true, Description.Status.RUNNING));
+        // Transient null description does not latch START_CHECKED.
+        startListener.onStateInitialized(stateWith(true, true, null));
+        assertThat(getProject().getUserData(AutoStartStop.START_CHECKED)).isNull();
+
+        // Already running (started manually by user) -> no start and no acquired lock.
+        startListener.onStateInitialized(stateWith(true, true, Description.Status.RUNNING));
         Mockito.verifyNoInteractions(this.runner);
+        assertThat(getProject().getUserData(AutoStartStop.ACQUIRED_LOCK_KEY)).isNull();
+
+        final State running = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(running.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        Mockito.when(running.getDescription()).thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
+
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        new AutoStartStop.StopListener(locks, launched::add).projectClosing(getProject());
+        assertThat(launched).isEmpty();
+    }
+
+    @Test
+    void startListenerDoesNotStartUnhealthyOrMissingConfigStatuses() {
+        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        final AutoStartStop.StartListener startListener = new AutoStartStop.StartListener(getProject(), locks);
+
+        for (Description.Status status : List.of(Description.Status.STARTING, Description.Status.UNHEALTHY,
+                Description.Status.DIR_MISSING, Description.Status.CONFIG_MISSING)) {
+            getProject().putUserData(AutoStartStop.START_CHECKED, null);
+            startListener.onStateInitialized(stateWith(true, true, status));
+        }
+
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(getProject().getUserData(AutoStartStop.ACQUIRED_LOCK_KEY)).isNull();
     }
 
     @Test
@@ -98,12 +129,14 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         // Another window still holds a lock -> do not stop.
         final String key = AutoStartStop.lockKey(running.getDescription(), basePath);
         locks.acquire(key, getProject());
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, key);
         locks.acquire(key, "other-window", ProcessHandle.current().pid());
         assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
         assertThat(launched).isEmpty();
 
         // Release the other window -> now closing stops the project.
         locks.acquire(key, getProject());
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, key);
         locks.releaseAndCheckInUse(key, "other-window", ProcessHandle.current().pid());
         assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
 
@@ -114,14 +147,35 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     }
 
     @Test
+    void stopListenerReleasesLockEvenIfSettingWasDisabledBeforeClose() {
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        final AutoStartStop.StopListener stopListener = new AutoStartStop.StopListener(locks, launched::add);
+        final String key = "ddev:my-site";
+
+        locks.acquire(key, getProject());
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, key);
+        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = false;
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+
+        stopListener.projectClosing(getProject());
+
+        assertThat(launched).isEmpty();
+        assertThat(locks.joinIfActive(key, "other-window", ProcessHandle.current().pid())).isFalse();
+    }
+
+    @Test
     void stopListenerHandlesExecutionFailureGracefully() {
         DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
         final State running = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(running.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
         Mockito.when(running.getDescription()).thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        locks.acquire("ddev:my-site", getProject());
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, "ddev:my-site");
 
         final AutoStartStop.StopListener stopListener = new AutoStartStop.StopListener(
-                new ProjectLocks(this.locksDir),
+                locks,
                 cmd -> {
                     throw new ExecutionException("cannot stop");
                 }
@@ -141,11 +195,13 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         final AutoStartStop.StopListener stopListener = new AutoStartStop.StopListener(new ProjectLocks(this.locksDir), launched::add);
 
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, "ddev:site");
         stopListener.projectClosing(getProject());
         assertThat(launched).isEmpty();
 
         final State noBinary = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(noBinary.getDdevBinary()).thenReturn(null);
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, "ddev:site");
         stopListener.projectClosing(getProject());
         assertThat(launched).isEmpty();
     }

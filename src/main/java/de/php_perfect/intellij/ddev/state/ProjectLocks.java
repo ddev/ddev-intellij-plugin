@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -14,8 +15,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
 /**
- * Records which IDE windows use a DDEV project, across all JetBrains IDE processes of the user, so
- * a project is only stopped automatically once the last window using it closes.
+ * Records which IDE windows share an IDE-auto-started DDEV project session, across all JetBrains
+ * IDE processes of the user, so the project is only stopped once the last participating window closes.
  */
 final class ProjectLocks {
     private static final Logger LOG = Logger.getInstance(ProjectLocks.class);
@@ -27,13 +28,70 @@ final class ProjectLocks {
     }
 
     static @NotNull ProjectLocks shared() {
-        // Stored under the user's global ~/.ddev directory so all JetBrains IDEs (PhpStorm, WebStorm, ...)
-        // share locks for the same DDEV project without using a world-writable temp directory.
-        return new ProjectLocks(Path.of(System.getProperty("user.home"), ".ddev", ".intellij-locks"));
+        // Store locks in the OS-standard user-private cache directory so all JetBrains IDEs share them
+        // without creating ~/.ddev (which would switch DDEV's global config directory away from XDG on Linux).
+        return new ProjectLocks(defaultLocksDirectory());
+    }
+
+    static @NotNull Path defaultLocksDirectory() {
+        final String home = System.getProperty("user.home");
+        if (SystemInfo.isWindows) {
+            final String localAppData = System.getenv("LOCALAPPDATA");
+            final Path base = (localAppData != null && !localAppData.isBlank())
+                    ? Path.of(localAppData)
+                    : Path.of(home, "AppData", "Local");
+            return base.resolve("ddev-intellij-plugin").resolve("locks");
+        }
+        if (SystemInfo.isMac) {
+            return Path.of(home, "Library", "Caches", "ddev-intellij-plugin", "locks");
+        }
+        final String xdgCache = System.getenv("XDG_CACHE_HOME");
+        final Path base = (xdgCache != null && !xdgCache.isBlank())
+                ? Path.of(xdgCache)
+                : Path.of(home, ".cache");
+        return base.resolve("ddev-intellij-plugin").resolve("locks");
+    }
+
+    @NotNull Path getLocksDirectory() {
+        return this.locksDirectory;
     }
 
     void acquire(@NotNull String projectKey, @NotNull Project project) {
         this.acquire(projectKey, project.getLocationHash(), ProcessHandle.current().pid());
+    }
+
+    /**
+     * Joins an existing IDE-auto-started session if at least one live IDE window already holds a lock
+     * for {@code projectKey}. Returns {@code false} without creating a lock if no live session exists
+     * (e.g. the user started DDEV manually outside the IDE).
+     */
+    boolean joinIfActive(@NotNull String projectKey, @NotNull Project project) {
+        return this.joinIfActive(projectKey, project.getLocationHash(), ProcessHandle.current().pid());
+    }
+
+    boolean joinIfActive(@NotNull String projectKey, @NotNull String window, long pid) {
+        final Path directory = this.directory(projectKey);
+        if (!Files.isDirectory(directory)) {
+            return false;
+        }
+        boolean hasLiveLock = false;
+        try (DirectoryStream<Path> locks = Files.newDirectoryStream(directory, "*.lock")) {
+            for (Path lock : locks) {
+                if (isAlive(lock)) {
+                    hasLiveLock = true;
+                } else {
+                    Files.deleteIfExists(lock);
+                }
+            }
+        } catch (IOException exception) {
+            LOG.info("Could not inspect existing DDEV project locks", exception);
+            return false;
+        }
+        if (!hasLiveLock) {
+            return false;
+        }
+        this.acquire(projectKey, window, pid);
+        return true;
     }
 
     /**
@@ -69,6 +127,13 @@ final class ProjectLocks {
                     } else {
                         Files.deleteIfExists(lock);
                     }
+                }
+            }
+            if (!inUse) {
+                try {
+                    Files.deleteIfExists(directory);
+                } catch (IOException ignored) {
+                    // Directory may have received a concurrent lock; leave it intact.
                 }
             }
         } catch (IOException exception) {
