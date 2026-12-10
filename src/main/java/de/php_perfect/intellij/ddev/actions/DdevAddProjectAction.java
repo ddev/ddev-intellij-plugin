@@ -46,6 +46,7 @@ import java.util.regex.Pattern;
 public final class DdevAddProjectAction extends DdevRunAction {
     static final String AUTODETECT = DdevIntegrationBundle.message("addProject.type.autodetect");
     static final String INSTALL_CMS = DdevIntegrationBundle.message("addProject.type.installCms");
+    private static final String KEY_NAME_TITLE = "addProject.name.title";
     private static final String KEY_CREDENTIALS_TITLE = "cms.install.credentials.title";
     private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
     // IDE, VCS, DDEV, and OS metadata entries do not prevent CMS scaffolding in an already-opened folder.
@@ -69,7 +70,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
         final String projectName = Messages.showInputDialog(
                 project,
                 DdevIntegrationBundle.message("addProject.name.message"),
-                DdevIntegrationBundle.message("addProject.name.title"),
+                DdevIntegrationBundle.message(KEY_NAME_TITLE),
                 null,
                 defaultName,
                 null
@@ -82,15 +83,15 @@ public final class DdevAddProjectAction extends DdevRunAction {
         if (!isValidProjectName(trimmedName)) {
             Messages.showErrorDialog(project,
                     DdevIntegrationBundle.message("addProject.name.invalid", trimmedName),
-                    DdevIntegrationBundle.message("addProject.name.title"));
+                    DdevIntegrationBundle.message(KEY_NAME_TITLE));
             return;
         }
 
         chooseProjectType(project, directory.getPath(), trimmedName);
     }
 
-    static boolean isValidProjectName(@Nullable String name) {
-        return name != null && !name.contains("..") && VALID_PROJECT_NAME.matcher(name).matches();
+    static boolean isValidProjectName(@NotNull String name) {
+        return !name.contains("..") && VALID_PROJECT_NAME.matcher(name).matches();
     }
 
     static void chooseProjectType(@NotNull Project project, @NotNull String directory, @NotNull String projectName) {
@@ -156,7 +157,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
         if (!isValidProjectName(projectName)) {
             Messages.showErrorDialog(project,
                     DdevIntegrationBundle.message("addProject.name.invalid", projectName),
-                    DdevIntegrationBundle.message("addProject.name.title"));
+                    DdevIntegrationBundle.message(KEY_NAME_TITLE));
             return;
         }
 
