@@ -152,13 +152,14 @@ final class AutoStartStopTest extends BasePlatformTestCase {
 
     @Test
     void launchDetachedRunsCommandAndWrapsMissingExecutable() {
+        final Path workDir = Path.of(System.getProperty("java.io.tmpdir"));
         final String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         assertThatCode(() -> AutoStartStop.launchDetached(
-                new GeneralCommandLine(javaBin, "-version").withWorkDirectory(this.locksDir.toFile())))
+                new GeneralCommandLine(javaBin, "-version").withWorkDirectory(workDir.toFile())))
                 .doesNotThrowAnyException();
 
         assertThatThrownBy(() -> AutoStartStop.launchDetached(
-                new GeneralCommandLine("/nonexistent-ddev-binary-for-test-12345").withWorkDirectory(this.locksDir.toFile())))
+                new GeneralCommandLine("/nonexistent-ddev-binary-for-test-12345").withWorkDirectory(workDir.toFile())))
                 .isInstanceOf(ExecutionException.class);
     }
 
