@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -30,13 +32,15 @@ public final class DdevCustomCommands {
     private DdevCustomCommands() {
     }
 
-    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot, @Nullable String projectType) {
+    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot, @Nullable String projectType)
+            throws IOException {
         final Path commandsRoot = projectRoot.resolve(".ddev").resolve("commands");
-        if (!Files.isDirectory(commandsRoot)) {
+        final List<Path> containerDirs;
+        try {
+            containerDirs = listSortedDirectories(commandsRoot);
+        } catch (NoSuchFileException | NotDirectoryException ignored) {
             return List.of();
         }
-
-        final List<Path> containerDirs = listSortedDirectories(commandsRoot);
         final Map<String, DdevCustomCommand> commandsByName = new LinkedHashMap<>();
 
         for (final Path containerDir : containerDirs) {
@@ -54,7 +58,7 @@ public final class DdevCustomCommands {
                 .toList();
     }
 
-    private static @NotNull List<Path> listSortedDirectories(@NotNull Path root) {
+    private static @NotNull List<Path> listSortedDirectories(@NotNull Path root) throws IOException {
         final List<Path> dirs = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
             for (final Path entry : stream) {
@@ -63,14 +67,12 @@ public final class DdevCustomCommands {
                     dirs.add(entry);
                 }
             }
-        } catch (IOException exception) {
-            LOG.debug("Could not scan DDEV commands directory " + root, exception);
         }
         dirs.sort(Comparator.comparing(p -> p.getFileName().toString()));
         return dirs;
     }
 
-    private static @NotNull List<Path> listSortedCommandFiles(@NotNull Path containerDir) {
+    private static @NotNull List<Path> listSortedCommandFiles(@NotNull Path containerDir) throws IOException {
         final List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(containerDir)) {
             for (final Path entry : stream) {
@@ -78,8 +80,6 @@ public final class DdevCustomCommands {
                     files.add(entry);
                 }
             }
-        } catch (IOException exception) {
-            LOG.debug("Could not scan DDEV container commands directory " + containerDir, exception);
         }
         files.sort(Comparator.comparing(p -> p.getFileName().toString()));
         return files;
@@ -162,9 +162,8 @@ public final class DdevCustomCommands {
         try (BufferedReader reader = Files.newBufferedReader(configPath, StandardCharsets.UTF_8)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                final String trimmed = line.trim();
-                if (trimmed.startsWith("type:")) {
-                    final String value = trimmed.substring("type:".length()).trim();
+                if (!line.startsWith(" ") && !line.startsWith("\t") && line.startsWith("type:")) {
+                    final String value = line.substring("type:".length()).trim();
                     final int commentIdx = value.indexOf('#');
                     final String withoutComment = (commentIdx >= 0 ? value.substring(0, commentIdx) : value).trim();
                     return stripQuotes(withoutComment);

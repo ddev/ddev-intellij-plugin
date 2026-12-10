@@ -1,20 +1,26 @@
 package de.php_perfect.intellij.ddev.run;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class DdevCustomCommandsTest {
     @TempDir
     private Path projectRoot;
 
     @Test
-    void returnsEmptyWhenCommandsDirectoryMissing() {
+    void returnsEmptyWhenCommandsDirectoryMissing() throws Exception {
         assertThat(DdevCustomCommands.discover(this.projectRoot, "php")).isEmpty();
     }
 
@@ -103,5 +109,26 @@ final class DdevCustomCommandsTest {
 
         Files.writeString(configPath, "name: demo\ntype: php\n");
         assertThat(DdevCustomCommands.readProjectType(this.projectRoot)).isEqualTo("php");
+
+        // Nested database.type must not be mistaken for the top-level project type.
+        Files.writeString(configPath, "name: demo\ndatabase:\n  type: mariadb\n  version: \"10.11\"\ntype: drupal11\n");
+        assertThat(DdevCustomCommands.readProjectType(this.projectRoot)).isEqualTo("drupal11");
+
+        Files.writeString(configPath, "name: demo\ndatabase:\n  type: mariadb\n");
+        assertThat(DdevCustomCommands.readProjectType(this.projectRoot)).isNull();
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void throwsIoExceptionWhenCommandsDirectoryCannotBeRead() throws Exception {
+        final Path commandsDir = Files.createDirectories(this.projectRoot.resolve(".ddev/commands"));
+        Files.setPosixFilePermissions(commandsDir, PosixFilePermissions.fromString("---------"));
+        try {
+            Assumptions.assumeFalse(Files.isReadable(commandsDir), "Running with elevated privileges that bypass chmod 000");
+            assertThatThrownBy(() -> DdevCustomCommands.discover(this.projectRoot, "php"))
+                    .isInstanceOf(IOException.class);
+        } finally {
+            Files.setPosixFilePermissions(commandsDir, PosixFilePermissions.fromString("rwx------"));
+        }
     }
 }

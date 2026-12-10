@@ -6,12 +6,16 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.State;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.mockito.Mockito;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Objects;
 
@@ -106,6 +110,32 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
 
         final RunManager runManager = RunManager.getInstance(this.getProject());
         assertThat(runManager.getConfigurationSettingsList(DdevCommandConfigurationType.getInstance())).isEmpty();
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void syncPreservesManagedConfigurationsWhenScanFails() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+
+        final State state = configuredState("php");
+        final DdevRunConfigurationManager manager = DdevRunConfigurationManager.getInstance(this.getProject());
+        manager.sync(state);
+
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
+        assertThat(runManager.getConfigurationSettingsList(type)).hasSize(1);
+
+        Files.setPosixFilePermissions(webDir, PosixFilePermissions.fromString("---------"));
+        try {
+            Assumptions.assumeFalse(Files.isReadable(webDir), "Running with elevated privileges that bypass chmod 000");
+            manager.sync(state);
+            assertThat(runManager.getConfigurationSettingsList(type))
+                    .extracting(RunnerAndConfigurationSettings::getName)
+                    .containsExactly("DDEV: lint");
+        } finally {
+            Files.setPosixFilePermissions(webDir, PosixFilePermissions.fromString("rwx------"));
+        }
     }
 
     private State configuredState(String projectType) throws Exception {

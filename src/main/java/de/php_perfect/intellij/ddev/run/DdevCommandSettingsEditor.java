@@ -42,7 +42,12 @@ public final class DdevCommandSettingsEditor extends SettingsEditor<DdevCommandR
 
     @Override
     protected void applyEditorTo(@NotNull DdevCommandRunConfiguration configuration) {
-        configuration.setCommand(this.commandField.getText().trim());
+        final String updatedCommand = this.commandField.getText().trim();
+        if (configuration.isManaged() && !updatedCommand.equals(configuration.getCommand().trim())) {
+            // Once the user retargets a managed configuration to a different command, treat it as user-owned.
+            configuration.setManaged(false);
+        }
+        configuration.setCommand(updatedCommand);
         configuration.setArguments(this.argumentsField.getText().trim());
         configuration.setWorkingDirectory(this.workingDirectoryField.getText().trim());
     }

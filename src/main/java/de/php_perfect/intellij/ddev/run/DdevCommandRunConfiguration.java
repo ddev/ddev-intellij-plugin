@@ -16,6 +16,8 @@ import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessTerminatedListener;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.options.SettingsEditor;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.execution.ParametersListUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
@@ -24,6 +26,7 @@ import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -130,6 +133,7 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
         }
 
         final GeneralCommandLine commandLine = new GeneralCommandLine(parts)
+                .withCharset(StandardCharsets.UTF_8)
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
 
         final String workDir = this.getWorkingDirectory().isBlank()
@@ -139,6 +143,11 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
             commandLine.withWorkDirectory(workDir);
         }
 
-        return WslAware.patchCommandLine(commandLine);
+        final GeneralCommandLine[] patched = new GeneralCommandLine[1];
+        ProgressManager.getInstance().runProcess(
+                () -> patched[0] = WslAware.patchCommandLine(commandLine),
+                new EmptyProgressIndicator()
+        );
+        return patched[0];
     }
 }
