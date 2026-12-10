@@ -70,7 +70,8 @@ public final class DdevImpl implements Ddev {
     @Override
     public @NotNull List<AddOn> listAddOns(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
         final Type type = TypeToken.getParameterized(List.class, AddOn.class).getType();
-        return execute(binary, List.of("add-on", "list", "--all"), type, project, ADD_ON_LIST_COMMAND_TIMEOUT);
+        final List<AddOn> addOns = executeNullable(binary, List.of("add-on", "list", "--all"), type, project, ADD_ON_LIST_COMMAND_TIMEOUT, null);
+        return Objects.requireNonNullElse(addOns, List.of());
     }
 
     @Override
@@ -82,13 +83,16 @@ public final class DdevImpl implements Ddev {
     public @NotNull List<InstalledAddOn> listInstalledAddOns(final @NotNull String binary, final @NotNull Project project,
                                                              final @Nullable String workingDirectory) throws CommandFailedException {
         final Type type = TypeToken.getParameterized(List.class, InstalledAddOn.class).getType();
-        return execute(binary, List.of("add-on", "list", "--installed"), type, project, ADD_ON_LIST_COMMAND_TIMEOUT, workingDirectory);
+        final List<InstalledAddOn> addOns = executeNullable(binary, List.of("add-on", "list", "--installed"), type, project, ADD_ON_LIST_COMMAND_TIMEOUT, workingDirectory);
+        return Objects.requireNonNullElse(addOns, List.of());
     }
 
     @Override
     public @NotNull List<DdevProject> listProjects(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
         final Type type = TypeToken.getParameterized(List.class, DdevProject.class).getType();
-        final List<DdevProject> projects = execute(binary, List.of("list"), type, project, STATUS_COMMAND_TIMEOUT);
+        final List<DdevProject> projects = Objects.requireNonNullElse(
+                executeNullable(binary, List.of("list"), type, project, STATUS_COMMAND_TIMEOUT, null),
+                List.of());
         return projects.stream()
                 .map(item -> item.withAppRoot(WslAware.toHostPath(item.getAppRoot(), project.getBasePath())))
                 .toList();
@@ -104,7 +108,9 @@ public final class DdevImpl implements Ddev {
         // The raw payload maps each project name to its snapshot list (null when there are none).
         final Type listType = TypeToken.getParameterized(List.class, Snapshot.class).getType();
         final Type type = TypeToken.getParameterized(Map.class, String.class, listType).getType();
-        final Map<String, List<Snapshot>> snapshotsByProject = execute(binary, List.of("snapshot", "--list"), type, project, STATUS_COMMAND_TIMEOUT, workingDirectory);
+        final Map<String, List<Snapshot>> snapshotsByProject = Objects.requireNonNullElse(
+                executeNullable(binary, List.of("snapshot", "--list"), type, project, STATUS_COMMAND_TIMEOUT, workingDirectory),
+                Map.of());
 
         return snapshotsByProject.values().stream()
                 .filter(Objects::nonNull)
@@ -119,9 +125,9 @@ public final class DdevImpl implements Ddev {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, VERSION_COMMAND_TIMEOUT, false);
 
             if (processOutput.isTimeout()) {
+                final String workDir = commandLine.getWorkDirectory() != null ? commandLine.getWorkDirectory().getPath() : "<unknown>";
                 throw new CommandFailedException("Command timed out after " + (VERSION_COMMAND_TIMEOUT / 1000)
-                        + " seconds: " + commandLine.getCommandLineString() + " in "
-                        + commandLine.getWorkDirectory().getPath());
+                        + " seconds: " + commandLine.getCommandLineString() + " in " + workDir);
             }
 
             if (processOutput.getExitCode() != 0) {
@@ -154,6 +160,15 @@ public final class DdevImpl implements Ddev {
         }
     }
 
+    private @Nullable <T> T executeNullable(final @NotNull String binary, final @NotNull List<String> actionArguments, final @NotNull Type type, final @NotNull Project project, int timeout, final @Nullable String workingDirectory) throws CommandFailedException {
+        final String output = executeOutput(binary, actionArguments, project, timeout, workingDirectory);
+        try {
+            return JsonParser.getInstance().parseNullable(output, type);
+        } catch (JsonParserException exception) {
+            throw new CommandFailedException("Failed to parse DDEV JSON output: " + output, exception);
+        }
+    }
+
     private @NotNull String executeOutput(final @NotNull String binary,
                                           final @NotNull List<String> actionArguments,
                                           final @NotNull Project project, int timeout,
@@ -164,9 +179,9 @@ public final class DdevImpl implements Ddev {
             final ProcessOutput processOutput = ProcessExecutor.getInstance()
                     .executeCommandLine(commandLine, timeout, false);
             if (processOutput.isTimeout()) {
+                final String workDir = commandLine.getWorkDirectory() != null ? commandLine.getWorkDirectory().getPath() : "<unknown>";
                 throw new CommandFailedException("Command timed out after " + (timeout / 1000)
-                        + " seconds: " + commandLine.getCommandLineString() + " in "
-                        + commandLine.getWorkDirectory().getPath());
+                        + " seconds: " + commandLine.getCommandLineString() + " in " + workDir);
             }
             if (processOutput.getExitCode() != 0) {
                 throw new CommandFailedException("Command '" + commandLine.getCommandLineString()

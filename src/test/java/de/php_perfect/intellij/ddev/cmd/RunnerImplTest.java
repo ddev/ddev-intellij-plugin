@@ -2,8 +2,10 @@ package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ColoredProcessHandler;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.junit.jupiter.api.AfterEach;
@@ -117,13 +119,36 @@ final class RunnerImplTest extends BasePlatformTestCase {
     void destroyQuietlyDestroysOnlyRunningProcess() {
         final ProcessHandler running = Mockito.mock(ProcessHandler.class);
         Mockito.when(running.isProcessTerminated()).thenReturn(false);
+        Mockito.when(running.isStartNotified()).thenReturn(false);
         RunnerImpl.destroyQuietly(running);
+        Mockito.verify(running).startNotify();
         Mockito.verify(running).destroyProcess();
 
         final ProcessHandler terminated = Mockito.mock(ProcessHandler.class);
         Mockito.when(terminated.isProcessTerminated()).thenReturn(true);
         RunnerImpl.destroyQuietly(terminated);
         Mockito.verify(terminated, Mockito.never()).destroyProcess();
+    }
+
+    @Test
+    void destroyQuietlyKillsRealProcessBeforeStartNotify() throws Exception {
+        final GeneralCommandLine sleep = SystemInfo.isWindows
+                ? new GeneralCommandLine("cmd", "/c", "ping", "-n", "30", "127.0.0.1")
+                : new GeneralCommandLine("sleep", "30");
+        final ColoredProcessHandler handler = new ColoredProcessHandler(sleep);
+        try {
+            assertThat(handler.isStartNotified()).isFalse();
+            assertThat(handler.getProcess().isAlive()).isTrue();
+
+            RunnerImpl.destroyQuietly(handler);
+
+            assertThat(handler.waitFor(5_000)).isTrue();
+            assertThat(handler.getProcess().isAlive()).isFalse();
+        } finally {
+            if (handler.getProcess().isAlive()) {
+                handler.getProcess().destroyForcibly();
+            }
+        }
     }
 
     @Test

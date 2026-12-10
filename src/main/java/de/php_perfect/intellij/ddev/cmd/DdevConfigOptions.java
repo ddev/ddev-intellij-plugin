@@ -30,6 +30,9 @@ public record DdevConfigOptions(
 
     static @NotNull DdevConfigOptions parse(@NotNull String json) {
         final JsonObject properties = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject(PROPERTIES_KEY);
+        if (properties == null) {
+            throw new IllegalArgumentException("Missing 'properties' in DDEV configuration schema");
+        }
         final List<String> projectTypes = enumValues(properties.getAsJsonObject("type"));
         final List<String> phpVersions = enumValues(properties.getAsJsonObject("php_version")).reversed();
         final List<String> webserverTypes = enumValues(properties.getAsJsonObject("webserver_type"));
@@ -122,7 +125,9 @@ public record DdevConfigOptions(
         final List<String> result = new ArrayList<>(values.size());
 
         for (final JsonElement value : values) {
-            result.add(value.getAsString());
+            if (value.isJsonPrimitive()) {
+                result.add(value.getAsString());
+            }
         }
 
         return result;
@@ -133,7 +138,9 @@ public record DdevConfigOptions(
         final List<String> result = new ArrayList<>(values.size());
 
         for (final JsonElement value : values) {
-            result.add(value.getAsString());
+            if (value.isJsonPrimitive()) {
+                result.add(value.getAsString());
+            }
         }
 
         return result;

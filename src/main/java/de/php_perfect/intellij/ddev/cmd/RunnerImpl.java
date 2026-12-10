@@ -139,8 +139,9 @@ public final class RunnerImpl implements Runner, Disposable {
                 destroyQuietly(processHandler);
             }
             LOG.warn("An error occurred running " + request.commandLine.getCommandLineString(), exception);
-            if (request.afterFailedCompletion != null) {
-                ApplicationManager.getApplication().invokeLater(request.afterFailedCompletion, ModalityState.nonModal());
+            if (request.afterFailedCompletion != null && !this.project.isDisposed()) {
+                ApplicationManager.getApplication().invokeLater(
+                        request.afterFailedCompletion, ModalityState.nonModal(), this.project.getDisposed());
             }
         }
     }
@@ -165,6 +166,9 @@ public final class RunnerImpl implements Runner, Disposable {
             this.consoleLauncher.launch(handler, request.title, completionCallback);
         } catch (RuntimeException exception) {
             destroyQuietly(handler);
+            if (request.afterFailedCompletion != null && !this.project.isDisposed()) {
+                request.afterFailedCompletion.run();
+            }
             throw exception;
         }
     }
@@ -181,9 +185,14 @@ public final class RunnerImpl implements Runner, Disposable {
     }
 
     static void destroyQuietly(@NotNull ProcessHandler processHandler) {
-        if (!processHandler.isProcessTerminated()) {
-            processHandler.destroyProcess();
+        if (processHandler.isProcessTerminated()) {
+            return;
         }
+        // ProcessHandler.destroyProcess() only queues destruction until startNotify() has run.
+        if (!processHandler.isStartNotified()) {
+            processHandler.startNotify();
+        }
+        processHandler.destroyProcess();
     }
 
     static void writeStandardInput(@NotNull ProcessHandler processHandler, byte @Nullable [] standardInput)

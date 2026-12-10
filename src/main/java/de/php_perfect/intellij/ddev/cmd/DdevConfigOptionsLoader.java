@@ -36,6 +36,7 @@ public final class DdevConfigOptionsLoader {
 
     private final @NotNull Map<String, DdevConfigOptions> cachedByTag = new ConcurrentHashMap<>();
     private final @NotNull SchemaFetcher fetcher;
+    private volatile @Nullable DdevConfigOptions bundledFallback;
 
     public DdevConfigOptionsLoader() {
         this((url, indicator) -> HttpRequests.request(url).accept("application/json").readString(indicator));
@@ -58,7 +59,7 @@ public final class DdevConfigOptionsLoader {
         indicator.checkCanceled();
         final String tag = releaseTag(version);
         if (tag == null) {
-            return loadBundledFallback();
+            return getBundledFallback();
         }
 
         final DdevConfigOptions existing = this.cachedByTag.get(tag);
@@ -67,18 +68,25 @@ public final class DdevConfigOptionsLoader {
         }
 
         final String url = String.format(SCHEMA_URL_TEMPLATE, tag);
-        DdevConfigOptions loaded;
         try {
-            loaded = DdevConfigOptions.parse(this.fetcher.fetch(url, indicator));
+            final DdevConfigOptions loaded = DdevConfigOptions.parse(this.fetcher.fetch(url, indicator));
+            final DdevConfigOptions previous = this.cachedByTag.putIfAbsent(tag, loaded);
+            return previous != null ? previous : loaded;
         } catch (ProcessCanceledException exception) {
             throw exception;
         } catch (IOException | RuntimeException exception) {
             LOG.warn("Unable to load DDEV configuration schema for " + tag + "; using bundled choices", exception);
-            loaded = loadBundledFallback();
+            return getBundledFallback();
         }
+    }
 
-        this.cachedByTag.putIfAbsent(tag, loaded);
-        return this.cachedByTag.get(tag);
+    private @NotNull DdevConfigOptions getBundledFallback() {
+        DdevConfigOptions fallback = this.bundledFallback;
+        if (fallback == null) {
+            fallback = loadBundledFallback();
+            this.bundledFallback = fallback;
+        }
+        return fallback;
     }
 
     static @Nullable String releaseTag(@Nullable Version version) {

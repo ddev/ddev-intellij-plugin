@@ -87,15 +87,23 @@ final class DdevConfigOptionsLoaderTest extends BasePlatformTestCase {
     }
 
     @Test
-    void fallsBackToBundledOptionsWhenFetchFails() {
+    void fallsBackToBundledOptionsWhenFetchFailsAndRetriesLater() {
+        final AtomicInteger calls = new AtomicInteger();
         final DdevConfigOptionsLoader loader = new DdevConfigOptionsLoader((url, indicator) -> {
-            throw new IOException("offline");
+            if (calls.incrementAndGet() == 1) {
+                throw new IOException("offline");
+            }
+            return MINIMAL_SCHEMA;
         });
 
-        final DdevConfigOptions options = loader.load(new Version("v1.24.7"), new EmptyProgressIndicator());
+        final DdevConfigOptions fallback = loader.load(new Version("v1.24.7"), new EmptyProgressIndicator());
 
-        assertThat(options.projectTypes()).contains("wordpress", "drupal11");
-        assertThat(options.phpVersions()).isNotEmpty();
+        assertThat(fallback.projectTypes()).contains("wordpress", "drupal11");
+        assertThat(fallback.phpVersions()).isNotEmpty();
+
+        final DdevConfigOptions recovered = loader.load(new Version("v1.24.7"), new EmptyProgressIndicator());
+        assertThat(calls).hasValue(2);
+        assertThat(recovered.projectTypes()).containsExactly("php", "wordpress");
     }
 
     @Test

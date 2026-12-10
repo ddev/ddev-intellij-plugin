@@ -14,15 +14,33 @@ import java.util.Scanner;
 public final class JsonParserImpl implements JsonParser {
 
     public <T> @NotNull T parse(final String json, final Type typeOfT) throws JsonParserException {
+        final T result = parseNullable(json, typeOfT);
+        if (result != null) {
+            return result;
+        }
+
+        throw new JsonParserException("Could not parse the ddev describe output");
+    }
+
+    @Override
+    public <T> @Nullable T parseNullable(final String json, final Type typeOfT) throws JsonParserException {
+        boolean foundLogLine = false;
         try (Scanner scanner = new Scanner(json)) {
             while (scanner.hasNextLine()) {
                 final String line = scanner.nextLine();
                 final LogLine<T> logLine = parseJson(line, typeOfT);
 
-                if (logLine != null && logLine.raw() != null) {
-                    return logLine.raw();
+                if (logLine != null) {
+                    foundLogLine = true;
+                    if (logLine.raw() != null) {
+                        return logLine.raw();
+                    }
                 }
             }
+        }
+
+        if (foundLogLine) {
+            return null;
         }
 
         throw new JsonParserException("Could not parse the ddev describe output");

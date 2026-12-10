@@ -100,6 +100,26 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void listInstalledAddOnsReturnsEmptyListWhenNoAddOnsInstalled() throws CommandFailedException {
+        final String output = "{\"level\":\"info\",\"msg\":\"No registered add-ons were found.\",\"raw\":null,\"time\":\"2026-07-06T08:15:32+02:00\"}\n";
+        final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
+        mockProcessExecutor.addProcessOutput("ddev add-on list --installed --json-output",
+                new ProcessOutput(output, "", 0, false, false));
+
+        Assertions.assertEquals(List.of(), new DdevImpl().listInstalledAddOns("ddev", getProject()));
+    }
+
+    @Test
+    void listProjectsReturnsEmptyListWhenRawIsNull() throws CommandFailedException {
+        final String output = "{\"level\":\"info\",\"msg\":\"There are no active DDEV projects.\",\"raw\":null,\"time\":\"2026-07-06T08:15:32+02:00\"}\n";
+        final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
+        mockProcessExecutor.addProcessOutput("ddev list --json-output",
+                new ProcessOutput(output, "", 0, false, false));
+
+        Assertions.assertEquals(List.of(), new DdevImpl().listProjects("ddev", getProject()));
+    }
+
+    @Test
     void listProjects() throws CommandFailedException, IOException {
         final List<DdevProject> expected = List.of(
                 DdevProject.builder().name("alpha").appRoot("/home/user/Projects/alpha").shortRoot("~/Projects/alpha")
