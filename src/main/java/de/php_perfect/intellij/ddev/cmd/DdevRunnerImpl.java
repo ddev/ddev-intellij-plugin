@@ -13,6 +13,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.version.Version;
 import de.php_perfect.intellij.ddev.state.State;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -23,6 +24,13 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class DdevRunnerImpl implements DdevRunner {
+    // `ddev share --provider=<name>` was introduced in DDEV v1.25.0.
+    public static final @NotNull Version SHARE_PROVIDER_MIN_VERSION = new Version("1.25.0");
+
+    public static boolean supportsShareProvider(@NotNull Project project) {
+        final Version version = DdevStateManager.getInstance(project).getState().getDdevVersion();
+        return version != null && version.compareTo(SHARE_PROVIDER_MIN_VERSION) >= 0;
+    }
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
 
     @Override
@@ -74,7 +82,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         final String configuredProvider = DdevSettingsState.getInstance(project).defaultShareProvider;
         final String effectiveProvider = resolveShareProvider(provider, configuredProvider);
         final GeneralCommandLine commandLine = this.createCommandLine("share", project, workingDirectory);
-        if (effectiveProvider != null) {
+        if (effectiveProvider != null && supportsShareProvider(project)) {
             commandLine.addParameter("--provider=" + effectiveProvider);
         }
         runner.run(commandLine, title, () -> {

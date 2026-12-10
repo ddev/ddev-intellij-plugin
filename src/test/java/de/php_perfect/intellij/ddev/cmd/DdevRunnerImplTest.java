@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,7 +111,9 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     void shareUsesConfiguredOrExplicitProviderAndStopsShare() {
         final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
         settings.defaultShareProvider = "cloudflared";
+        final State state = DdevStateManager.getInstance(getProject()).getState();
         try {
+            Mockito.when(state.getDdevVersion()).thenReturn(new Version("1.25.0"));
             final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
             new DdevRunnerImpl().share(getProject());
             Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.any(), Mockito.any());
@@ -120,6 +123,13 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             new DdevRunnerImpl().share(getProject(), "/other/project", "ngrok");
             Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.any(), Mockito.any());
             Assertions.assertEquals("ddev share --provider=ngrok", commandLine.getValue().getCommandLineString());
+
+            // Older DDEV versions do not accept --provider
+            Mockito.reset(this.runner);
+            Mockito.when(state.getDdevVersion()).thenReturn(new Version("1.24.10"));
+            new DdevRunnerImpl().share(getProject(), "/other/project", "ngrok");
+            Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.any(), Mockito.any());
+            Assertions.assertEquals("ddev share", commandLine.getValue().getCommandLineString());
 
             final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
             ShareManager.getInstance(getProject()).setShareProcessHandler(handler);
