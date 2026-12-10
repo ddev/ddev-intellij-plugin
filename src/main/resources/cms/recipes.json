@@ -97,8 +97,8 @@
     "configArguments": ["--project-type=drupal12", "--docroot=web"],
     "steps": [
       {"title": "Start DDEV", "arguments": ["start", "--skip-confirmation"]},
-      {"title": "Install Drupal", "arguments": ["composer", "create-project", "drupal/recommended-project"]},
-      {"title": "Install Drush", "arguments": ["composer", "require", "drush/drush"]},
+      {"title": "Install Drupal", "arguments": ["composer", "create-project", "drupal/recommended-project:main-dev@dev"]},
+      {"title": "Install Drush", "arguments": ["composer", "require", "drush/drush:^14@dev"]},
       {"title": "Configure Drupal", "arguments": ["./vendor/bin/drush", "site:install", "--account-name=${USERNAME}", "--account-pass=${PASSWORD}", "--site-name=${PROJECT_NAME}", "-y"], "sensitive": true}
     ],
     "requiresCredentials": true,
@@ -219,11 +219,11 @@
     "id": "moodle",
     "displayName": "Moodle",
     "projectType": "php",
-    "configArguments": ["--project-type=php", "--composer-root=public", "--docroot=public", "--webserver-type=apache-fpm", "--database=mariadb:10.11"],
+    "configArguments": ["--project-type=php", "--docroot=public", "--webserver-type=apache-fpm"],
     "steps": [
       {"title": "Start DDEV", "arguments": ["start", "--skip-confirmation"]},
       {"title": "Install Moodle", "arguments": ["composer", "create-project", "moodle/moodle"]},
-      {"title": "Configure Moodle", "arguments": ["php", "public/admin/cli/install.php", "--non-interactive", "--agree-license", "--wwwroot=${PRIMARY_URL}", "--dbtype=mariadb", "--dbhost=db", "--dbname=db", "--dbuser=db", "--dbpass=db", "--fullname=${PROJECT_NAME}", "--shortname=${PROJECT_NAME}", "--adminuser=${USERNAME}", "--adminpass=${PASSWORD}", "--adminemail=${EMAIL}"], "sensitive": true}
+      {"title": "Configure Moodle", "arguments": ["php", "admin/cli/install.php", "--non-interactive", "--agree-license", "--wwwroot=${PRIMARY_URL}", "--dbtype=mariadb", "--dbhost=db", "--dbname=db", "--dbuser=db", "--dbpass=db", "--fullname=${PROJECT_NAME}", "--shortname=${PROJECT_NAME}", "--adminuser=${USERNAME}", "--adminpass=${PASSWORD}", "--adminemail=${EMAIL}"], "sensitive": true}
     ],
     "requiresCredentials": true,
     "launch": {"path": "/login"}

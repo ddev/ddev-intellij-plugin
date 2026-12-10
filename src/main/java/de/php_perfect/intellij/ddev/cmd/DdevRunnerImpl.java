@@ -6,6 +6,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
@@ -81,7 +82,9 @@ public final class DdevRunnerImpl implements DdevRunner {
         final Runner runner = Runner.getInstance(project);
         final GeneralCommandLine commandLine = this.createCommandLine("config", project, workingDirectory)
                 .withParameters(configArguments);
-        runner.runOnSuccess(commandLine, title, afterCompletion);
+        runner.runWithOutcome(commandLine, title, afterCompletion, () -> Messages.showErrorDialog(project,
+                DdevIntegrationBundle.message("addProject.config.failed.message"),
+                DdevIntegrationBundle.message("addProject.config.failed.title")));
     }
 
     private void openConfig(@NotNull Project project) {

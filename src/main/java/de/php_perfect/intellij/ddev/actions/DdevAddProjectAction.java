@@ -36,6 +36,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Registers a directory as a new DDEV project by running {@code ddev config} in it,
@@ -45,6 +47,11 @@ public final class DdevAddProjectAction extends DdevRunAction {
     static final String AUTODETECT = DdevIntegrationBundle.message("addProject.type.autodetect");
     static final String INSTALL_CMS = DdevIntegrationBundle.message("addProject.type.installCms");
     private static final String KEY_CREDENTIALS_TITLE = "cms.install.credentials.title";
+    private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
+    // IDE, VCS, DDEV, and OS metadata entries do not prevent CMS scaffolding in an already-opened folder.
+    private static final Set<String> IGNORED_EMPTY_ENTRIES = Set.of(
+            ".idea", ".git", ".ddev", ".vscode", ".gitignore", ".DS_Store", "Thumbs.db"
+    );
 
     @Override
     protected void run(@NotNull Project project) {
@@ -71,8 +78,19 @@ public final class DdevAddProjectAction extends DdevRunAction {
         if (projectName == null || projectName.isBlank()) {
             return;
         }
+        final String trimmedName = projectName.trim();
+        if (!isValidProjectName(trimmedName)) {
+            Messages.showErrorDialog(project,
+                    DdevIntegrationBundle.message("addProject.name.invalid", trimmedName),
+                    DdevIntegrationBundle.message("addProject.name.title"));
+            return;
+        }
 
-        chooseProjectType(project, directory.getPath(), projectName.trim());
+        chooseProjectType(project, directory.getPath(), trimmedName);
+    }
+
+    static boolean isValidProjectName(@Nullable String name) {
+        return name != null && !name.contains("..") && VALID_PROJECT_NAME.matcher(name).matches();
     }
 
     static void chooseProjectType(@NotNull Project project, @NotNull String directory, @NotNull String projectName) {
@@ -81,7 +99,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                this.options = DdevConfigOptionsLoader.getInstance().load(indicator);
+                this.options = DdevConfigOptionsLoader.getInstance().load(project, indicator);
             }
 
             @Override
@@ -135,6 +153,20 @@ public final class DdevAddProjectAction extends DdevRunAction {
     static void createProject(@NotNull Project project, @NotNull String directory,
                               @NotNull String projectName, @NotNull String type,
                               @Nullable CmsInstallationRecipe requestedRecipe) {
+        if (!isValidProjectName(projectName)) {
+            Messages.showErrorDialog(project,
+                    DdevIntegrationBundle.message("addProject.name.invalid", projectName),
+                    DdevIntegrationBundle.message("addProject.name.title"));
+            return;
+        }
+
+        if (hasExistingConfig(directory) && !MessageDialogBuilder.yesNo(
+                DdevIntegrationBundle.message("addProject.existingConfig.title"),
+                DdevIntegrationBundle.message("addProject.existingConfig.message", projectName)
+        ).ask(project)) {
+            return;
+        }
+
         final List<String> arguments = new ArrayList<>();
         arguments.add("--project-name=" + projectName);
         CmsInstallationRecipe recipe = requestedRecipe;
@@ -170,6 +202,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
         DdevRunner.getInstance().createProject(project, directory, () -> {
             if (selectedRecipe != null) {
                 CmsProjectInstaller.install(project, directory, projectName, selectedRecipe, credentials,
+                        () -> requestCredentials(project),
                         () -> askAfterCmsInstall(project, directory, projectName, selectedRecipe, credentials));
             } else {
                 askToOpenProject(project, directory, projectName);
@@ -276,9 +309,15 @@ public final class DdevAddProjectAction extends DdevRunAction {
         return CmsProjectInstaller.Credentials.create(username.trim(), password, email.trim());
     }
 
+    static boolean hasExistingConfig(@NotNull String directory) {
+        return Files.isRegularFile(Path.of(directory, ".ddev", "config.yaml"));
+    }
+
     static boolean isEmptyDirectory(@NotNull String directory) {
         try (var entries = Files.list(Path.of(directory))) {
-            return entries.findAny().isEmpty();
+            return entries
+                    .map(entry -> entry.getFileName().toString())
+                    .noneMatch(name -> !IGNORED_EMPTY_ENTRIES.contains(name));
         } catch (IOException exception) {
             return false;
         }

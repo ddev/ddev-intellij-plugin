@@ -56,7 +56,7 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevRunner.class, this.runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, this.ddev, getTestRootDisposable());
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevConfigOptionsLoader.class, this.optionsLoader, getTestRootDisposable());
-        Mockito.when(this.optionsLoader.load(Mockito.any(ProgressIndicator.class))).thenReturn(
+        Mockito.when(this.optionsLoader.load(Mockito.eq(getProject()), Mockito.any(ProgressIndicator.class))).thenReturn(
                 new DdevConfigOptions(List.of("php", "laravel"), List.of("8.3"), List.of("22"), List.of("nginx-fpm"), List.of("mariadb:10.11")));
     }
 
@@ -83,12 +83,29 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
     }
 
     @Test
-    void detectsEmptyAndNonEmptyDirectories() throws Exception {
+    void detectsEmptyAndNonEmptyDirectoriesAndValidatesProjectNames() throws Exception {
+        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString())).isTrue();
+
+        // IDE/VCS/DDEV metadata directories still count as empty for CMS scaffolding
+        Files.createDirectories(this.tempDir.resolve(".idea"));
+        Files.createDirectories(this.tempDir.resolve(".git"));
+        Files.createDirectories(this.tempDir.resolve(".ddev"));
         assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString())).isTrue();
 
         Files.writeString(this.tempDir.resolve("README.md"), "hello");
         assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString())).isFalse();
         assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.resolve("does-not-exist").toString())).isFalse();
+
+        // Existing .ddev/config.yaml requires confirmation before reconfiguring
+        Files.writeString(this.tempDir.resolve(".ddev/config.yaml"), "name: existing\n");
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        DdevAddProjectAction.createProject(getProject(), this.tempDir.toString(), "demo", "php", null);
+        Mockito.verifyNoInteractions(this.runner);
+
+        // Invalid project names are rejected before running ddev config
+        TestDialogManager.setTestDialog(TestDialog.OK);
+        DdevAddProjectAction.createProject(getProject(), this.tempDir.toString(), "bad name!", "php", null);
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @Test

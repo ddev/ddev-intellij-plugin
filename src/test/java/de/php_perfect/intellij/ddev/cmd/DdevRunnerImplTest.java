@@ -151,7 +151,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
         new DdevRunnerImpl().createProject(getProject(), "/tmp/new-site", afterCompletion, "--project-name=demo", "--project-type=php");
 
-        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Config"), Mockito.eq(afterCompletion));
+        Mockito.verify(this.runner).runWithOutcome(commandLine.capture(), Mockito.eq("DDEV Config"),
+                Mockito.eq(afterCompletion), Mockito.any(Runnable.class));
         Assertions.assertEquals("ddev config --project-name=demo --project-type=php", commandLine.getValue().getCommandLineString());
         Assertions.assertEquals(Path.of("/tmp/new-site"), commandLine.getValue().getWorkDirectory().toPath());
     }

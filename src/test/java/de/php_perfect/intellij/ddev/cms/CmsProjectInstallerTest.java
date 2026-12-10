@@ -205,4 +205,49 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         assertThat(attempts.get()).isEqualTo(2);
     }
+
+    @Test
+    void sensitiveStepRetryCanChangeCredentials() {
+        final Runner runner = Mockito.mock(Runner.class);
+        ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+
+        final java.util.List<String> stdins = new java.util.ArrayList<>();
+        final AtomicInteger attempts = new AtomicInteger();
+        Mockito.doAnswer(invocation -> {
+            final byte[] stdin = invocation.getArgument(2);
+            stdins.add(new String(stdin, java.nio.charset.StandardCharsets.UTF_8));
+            final Runnable onSuccess = invocation.getArgument(3);
+            final Runnable onFailure = invocation.getArgument(4);
+            if (attempts.getAndIncrement() == 0) {
+                onFailure.run();
+            } else {
+                onSuccess.run();
+            }
+            return null;
+        }).when(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        TestDialogManager.setTestDialog(message -> 1); // 1 = Change Credentials & Retry
+
+        final CmsInstallationRecipe recipe = new CmsInstallationRecipe(
+                "custom", "Custom CMS", "php", List.of(),
+                List.of(new CmsInstallationRecipe.Step("Configure", List.of("install", "--pass=${PASSWORD}"), List.of(), null, true)),
+                true, false, CmsInstallationRecipe.Launch.DEFAULT
+        );
+
+        final CmsProjectInstaller.Credentials weak = CmsProjectInstaller.Credentials.create("admin", "weak", "a@b.c");
+        final CmsProjectInstaller.Credentials strong = CmsProjectInstaller.Credentials.create("admin", "Str0ng!Pass", "a@b.c");
+
+        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
+                weak, () -> strong, null);
+
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return attempts.get() >= 2;
+        });
+
+        assertThat(stdins).hasSize(2);
+        assertThat(stdins.get(0)).contains("--pass=weak");
+        assertThat(stdins.get(1)).contains("--pass=Str0ng!Pass");
+    }
 }

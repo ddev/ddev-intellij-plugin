@@ -23,6 +23,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public final class CmsProjectInstaller {
@@ -34,7 +35,16 @@ public final class CmsProjectInstaller {
     public static void install(@NotNull Project project, @NotNull String workingDirectory,
                                @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
                                @NotNull Credentials credentials, @Nullable Runnable afterCompletion) {
-        final InstallPlan plan = new InstallPlan(project, workingDirectory, projectName, recipe, credentials, afterCompletion);
+        install(project, workingDirectory, projectName, recipe, credentials, null, afterCompletion);
+    }
+
+    public static void install(@NotNull Project project, @NotNull String workingDirectory,
+                               @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
+                               @NotNull Credentials credentials,
+                               @Nullable Supplier<Credentials> credentialsPrompter,
+                               @Nullable Runnable afterCompletion) {
+        final InstallPlan plan = new InstallPlan(project, workingDirectory, projectName, recipe, credentials,
+                credentialsPrompter, afterCompletion);
         runStep(plan, 0, null);
     }
 
@@ -83,7 +93,7 @@ public final class CmsProjectInstaller {
             } else {
                 applyFileActions(plan, index, primaryUrl, fileActions);
             }
-        }, () -> showStepFailure(plan.project(), step, () -> runStep(plan, index, primaryUrl)));
+        }, () -> showStepFailure(plan, step, index, primaryUrl));
     }
 
     static @NotNull String shellQuote(@NotNull String value) {
@@ -113,21 +123,33 @@ public final class CmsProjectInstaller {
         });
     }
 
-    private static void showStepFailure(@NotNull Project project, @NotNull CmsInstallationRecipe.Step step,
-                                        @NotNull Runnable retry) {
+    private static void showStepFailure(@NotNull InstallPlan plan, @NotNull CmsInstallationRecipe.Step step,
+                                        int index, @Nullable String primaryUrl) {
+        final Project project = plan.project();
         ApplicationManager.getApplication().invokeLater(() -> {
             String message = DdevIntegrationBundle.message("cms.install.step.failed", step.title());
             if (step.failureHelp() != null && !step.failureHelp().isBlank()) {
                 message += "\n\n" + step.failureHelp();
             }
             message += "\n\n" + DdevIntegrationBundle.message("cms.install.partialState");
+            final boolean canChangeCredentials = step.sensitive() && plan.credentialsPrompter() != null;
+            final String[] options = canChangeCredentials
+                    ? new String[]{
+                            DdevIntegrationBundle.message("cms.install.retry"),
+                            DdevIntegrationBundle.message("cms.install.changeCredentials"),
+                            DdevIntegrationBundle.message("cms.install.stop")}
+                    : new String[]{
+                            DdevIntegrationBundle.message("cms.install.retry"),
+                            DdevIntegrationBundle.message("cms.install.stop")};
             final int choice = Messages.showDialog(project, message,
-                    DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE),
-                    new String[]{DdevIntegrationBundle.message("cms.install.retry"),
-                            DdevIntegrationBundle.message("cms.install.stop")},
-                    0, Messages.getErrorIcon());
+                    DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE), options, 0, Messages.getErrorIcon());
             if (choice == 0) {
-                retry.run();
+                runStep(plan, index, primaryUrl);
+            } else if (canChangeCredentials && choice == 1) {
+                final Credentials updated = plan.credentialsPrompter().get();
+                if (updated != null) {
+                    runStep(plan.withCredentials(updated), index, primaryUrl);
+                }
             }
         });
     }
@@ -185,8 +207,13 @@ public final class CmsProjectInstaller {
             @NotNull String projectName,
             @NotNull CmsInstallationRecipe recipe,
             @NotNull Credentials credentials,
+            @Nullable Supplier<Credentials> credentialsPrompter,
             @Nullable Runnable afterCompletion
     ) {
+        private InstallPlan withCredentials(@NotNull Credentials updated) {
+            return new InstallPlan(this.project, this.workingDirectory, this.projectName, this.recipe, updated,
+                    this.credentialsPrompter, this.afterCompletion);
+        }
     }
 
     private static void resolvePrimaryUrl(@NotNull Project project, @NotNull String binary,
