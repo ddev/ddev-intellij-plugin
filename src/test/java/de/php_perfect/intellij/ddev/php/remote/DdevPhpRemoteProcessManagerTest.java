@@ -226,6 +226,15 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         );
         Assertions.assertTrue(sanitizedPrefixFile.startsWith("/tmp/.phpstorm_ddev_tmp/PHP-CS_1.0bad-"));
         Assertions.assertTrue(sanitizedPrefixFile.endsWith("/a:b.php"));
+    }
+
+    @Test
+    void sdkFileTransferRejectsInvalidPathsAndCleansUpFailures() throws Exception {
+        final DdevContainerExecutor executor = Mockito.mock(DdevContainerExecutor.class);
+        ServiceContainerUtil.replaceService(this.getProject(), DdevContainerExecutor.class, executor, this.getTestRootDisposable());
+
+        final PhpRemoteSdkAdditionalData sdkData = createDdevPhpSdkData("my-project", "php8.3");
+        final DdevPhpSdkFileTransfer transfer = new DdevPhpSdkFileTransfer(sdkData);
 
         // Absolute, empty, and traversal paths are rejected before any remote call
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "/etc/passwd", "x", "phpstan", 5));
@@ -238,6 +247,7 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), ".", "x", "phpstan", 5));
 
         // ExecutionException is propagated regardless of deleteDir
+        transfer.createFile(this.getProject(), "probe.php", "y", "phpstan", 5);
         Mockito.doThrow(new ExecutionException("rm failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());
         Assertions.assertThrows(ExecutionException.class, () -> transfer.delete(this.getProject(), 5, false));
 
