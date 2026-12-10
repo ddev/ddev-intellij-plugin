@@ -46,8 +46,32 @@ final class ProjectLocksTest {
             Files.writeString(projectDir.resolve("bad-lock.lock"), "corrupt");
         }
         assertThat(projectLocks.releaseAndCheckInUse("/work/malformed", "window-a", LIVE_PID)).isFalse();
-        assertThat(ProjectLocks.shared().getLocksDirectory()
+        assertThat(ProjectLocks.shared().locksDirectory()
                 .startsWith(Path.of(System.getProperty("user.home"), ".ddev"))).isFalse();
+    }
+
+    @Test
+    void resolvesOsStandardCacheDirectoriesWithoutUsingDdevHome() {
+        final Path home = this.locks.resolve("home");
+        final Path customAppData = this.locks.resolve("appdata");
+        final Path customXdg = this.locks.resolve("xdg");
+
+        assertThat(ProjectLocks.resolveLocksDirectory(true, false, home.toString(), customAppData.toString(), null))
+                .isEqualTo(customAppData.resolve("ddev-intellij-plugin").resolve("locks"));
+        assertThat(ProjectLocks.resolveLocksDirectory(true, false, home.toString(), "  ", null))
+                .isEqualTo(home.resolve("AppData").resolve("Local").resolve("ddev-intellij-plugin").resolve("locks"));
+        assertThat(ProjectLocks.resolveLocksDirectory(true, false, home.toString(), null, null))
+                .isEqualTo(home.resolve("AppData").resolve("Local").resolve("ddev-intellij-plugin").resolve("locks"));
+        assertThat(ProjectLocks.resolveLocksDirectory(false, true, home.toString(), null, null))
+                .isEqualTo(home.resolve("Library").resolve("Caches").resolve("ddev-intellij-plugin").resolve("locks"));
+        assertThat(ProjectLocks.resolveLocksDirectory(false, false, home.toString(), null, customXdg.toString()))
+                .isEqualTo(customXdg.resolve("ddev-intellij-plugin").resolve("locks"));
+        assertThat(ProjectLocks.resolveLocksDirectory(false, false, home.toString(), null, ""))
+                .isEqualTo(home.resolve(".cache").resolve("ddev-intellij-plugin").resolve("locks"));
+        assertThat(ProjectLocks.resolveLocksDirectory(false, false, home.toString(), null, null))
+                .isEqualTo(home.resolve(".cache").resolve("ddev-intellij-plugin").resolve("locks"));
+
+        AutoStartStop.StopListener.awaitPendingStops();
     }
 
     @Test

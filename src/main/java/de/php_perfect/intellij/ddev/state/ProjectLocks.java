@@ -4,6 +4,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -18,14 +19,10 @@ import java.util.HexFormat;
  * Records which IDE windows share an IDE-auto-started DDEV project session, across all JetBrains
  * IDE processes of the user, so the project is only stopped once the last participating window closes.
  */
-final class ProjectLocks {
+record ProjectLocks(@NotNull Path locksDirectory) {
     private static final Logger LOG = Logger.getInstance(ProjectLocks.class);
-
-    private final @NotNull Path locksDirectory;
-
-    ProjectLocks(@NotNull Path locksDirectory) {
-        this.locksDirectory = locksDirectory;
-    }
+    private static final String PLUGIN_CACHE_DIR = "ddev-intellij-plugin";
+    private static final String LOCKS_DIR = "locks";
 
     static @NotNull ProjectLocks shared() {
         // Store locks in the OS-standard user-private cache directory so all JetBrains IDEs share them
@@ -34,26 +31,30 @@ final class ProjectLocks {
     }
 
     static @NotNull Path defaultLocksDirectory() {
-        final String home = System.getProperty("user.home");
-        if (SystemInfo.isWindows) {
-            final String localAppData = System.getenv("LOCALAPPDATA");
+        return resolveLocksDirectory(
+                SystemInfo.isWindows,
+                SystemInfo.isMac,
+                System.getProperty("user.home"),
+                System.getenv("LOCALAPPDATA"),
+                System.getenv("XDG_CACHE_HOME")
+        );
+    }
+
+    static @NotNull Path resolveLocksDirectory(boolean isWindows, boolean isMac, @NotNull String home,
+                                               @Nullable String localAppData, @Nullable String xdgCache) {
+        if (isWindows) {
             final Path base = (localAppData != null && !localAppData.isBlank())
                     ? Path.of(localAppData)
                     : Path.of(home, "AppData", "Local");
-            return base.resolve("ddev-intellij-plugin").resolve("locks");
+            return base.resolve(PLUGIN_CACHE_DIR).resolve(LOCKS_DIR);
         }
-        if (SystemInfo.isMac) {
-            return Path.of(home, "Library", "Caches", "ddev-intellij-plugin", "locks");
+        if (isMac) {
+            return Path.of(home, "Library", "Caches", PLUGIN_CACHE_DIR, LOCKS_DIR);
         }
-        final String xdgCache = System.getenv("XDG_CACHE_HOME");
         final Path base = (xdgCache != null && !xdgCache.isBlank())
                 ? Path.of(xdgCache)
                 : Path.of(home, ".cache");
-        return base.resolve("ddev-intellij-plugin").resolve("locks");
-    }
-
-    @NotNull Path getLocksDirectory() {
-        return this.locksDirectory;
+        return base.resolve(PLUGIN_CACHE_DIR).resolve(LOCKS_DIR);
     }
 
     void acquire(@NotNull String projectKey, @NotNull Project project) {
@@ -74,20 +75,12 @@ final class ProjectLocks {
         if (!Files.isDirectory(directory)) {
             return false;
         }
-        boolean hasLiveLock = false;
-        try (DirectoryStream<Path> locks = Files.newDirectoryStream(directory, "*.lock")) {
-            for (Path lock : locks) {
-                if (isAlive(lock)) {
-                    hasLiveLock = true;
-                } else {
-                    Files.deleteIfExists(lock);
-                }
+        try {
+            if (!hasAnyLiveLock(directory)) {
+                return false;
             }
         } catch (IOException exception) {
             LOG.info("Could not inspect existing DDEV project locks", exception);
-            return false;
-        }
-        if (!hasLiveLock) {
             return false;
         }
         this.acquire(projectKey, window, pid);
@@ -113,36 +106,43 @@ final class ProjectLocks {
 
     boolean releaseAndCheckInUse(@NotNull String projectKey, @NotNull String window, long pid) {
         final Path directory = this.directory(projectKey);
-        boolean inUse = false;
-
         try {
             Files.deleteIfExists(directory.resolve(lockName(window, pid)));
             if (!Files.isDirectory(directory)) {
                 return false;
             }
-            try (DirectoryStream<Path> locks = Files.newDirectoryStream(directory, "*.lock")) {
-                for (Path lock : locks) {
-                    if (isAlive(lock)) {
-                        inUse = true;
-                    } else {
-                        Files.deleteIfExists(lock);
-                    }
-                }
-            }
+            final boolean inUse = hasAnyLiveLock(directory);
             if (!inUse) {
-                try {
-                    Files.deleteIfExists(directory);
-                } catch (IOException ignored) {
-                    // Directory may have received a concurrent lock; leave it intact.
-                }
+                deleteEmptyDirectory(directory);
             }
+            return inUse;
         } catch (IOException exception) {
             LOG.info("Could not read the DDEV project locks", exception);
             // Keeping the project running is the safe outcome when other windows cannot be ruled out.
             return true;
         }
+    }
 
-        return inUse;
+    private static boolean hasAnyLiveLock(@NotNull Path directory) throws IOException {
+        boolean hasLiveLock = false;
+        try (DirectoryStream<Path> locks = Files.newDirectoryStream(directory, "*.lock")) {
+            for (Path lock : locks) {
+                if (isAlive(lock)) {
+                    hasLiveLock = true;
+                } else {
+                    Files.deleteIfExists(lock);
+                }
+            }
+        }
+        return hasLiveLock;
+    }
+
+    private static void deleteEmptyDirectory(@NotNull Path directory) {
+        try {
+            Files.deleteIfExists(directory);
+        } catch (IOException ignored) {
+            // Directory may have received a concurrent lock; leave it intact.
+        }
     }
 
     private static boolean isAlive(@NotNull Path lock) {

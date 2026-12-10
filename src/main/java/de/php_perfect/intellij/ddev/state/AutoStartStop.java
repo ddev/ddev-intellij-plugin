@@ -9,7 +9,6 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectCloseListener;
 import com.intellij.openapi.util.Key;
-import com.intellij.openapi.util.ShutDownTracker;
 import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -107,11 +106,10 @@ public final class AutoStartStop {
                 this.locks.acquire(key, this.project);
                 this.project.putUserData(ACQUIRED_LOCK_KEY, key);
                 DdevRunner.getInstance().start(this.project);
-            } else if (status == Description.Status.RUNNING || status == Description.Status.STARTING) {
+            } else if ((status == Description.Status.RUNNING || status == Description.Status.STARTING)
+                    && this.locks.joinIfActive(key, this.project)) {
                 // Only join if another live IDE window auto-started this project; leave manually started projects alone.
-                if (this.locks.joinIfActive(key, this.project)) {
-                    this.project.putUserData(ACQUIRED_LOCK_KEY, key);
-                }
+                this.project.putUserData(ACQUIRED_LOCK_KEY, key);
             }
         }
     }
@@ -142,17 +140,22 @@ public final class AutoStartStop {
 
         private static void ensureShutdownHookRegistered() {
             if (SHUTDOWN_HOOK_REGISTERED.compareAndSet(false, true)) {
-                ShutDownTracker.getInstance().registerShutdownTask(() -> {
-                    final CompletableFuture<?>[] pending = PENDING_STOPS.toArray(new CompletableFuture<?>[0]);
-                    if (pending.length == 0) {
-                        return;
-                    }
-                    try {
-                        CompletableFuture.allOf(pending).get(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
-                    } catch (Exception ignored) {
-                        // Best-effort wait so detached `ddev stop` can be spawned before JVM exit.
-                    }
-                });
+                Runtime.getRuntime().addShutdownHook(
+                        new Thread(StopListener::awaitPendingStops, "ddev-auto-stop-shutdown"));
+            }
+        }
+
+        static void awaitPendingStops() {
+            final CompletableFuture<?>[] pending = PENDING_STOPS.toArray(new CompletableFuture<?>[0]);
+            if (pending.length == 0) {
+                return;
+            }
+            try {
+                CompletableFuture.allOf(pending).get(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ignored) {
+                // Best-effort wait so detached `ddev stop` can be spawned before JVM exit.
             }
         }
 
