@@ -182,22 +182,19 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         Assertions.assertFalse(remoteFile.contains("<?php"));
         Mockito.verify(executor).uploadFile("web", phpSource.getBytes(StandardCharsets.UTF_8), remoteFile);
 
-        // deleteDir = false deletes only the uploaded file, keeping the temp dir for a follow-up deleteDir = true
+        // Both deleteDir = false (used by QualityToolAnnotator) and deleteDir = true remove the per-file UUID temp dir
         final String expectedTempDir = remoteFile.substring(0, remoteFile.indexOf("/src/LeadTableAbstractController.php"));
         transfer.delete(this.getProject(), 5, false);
-        Mockito.verify(executor).deleteRemotePath("web", remoteFile);
-
-        transfer.delete(this.getProject(), 5, true);
         Mockito.verify(executor).deleteRemotePath("web", expectedTempDir);
 
         // Second delete after temp dir removal is a no-op
         transfer.delete(this.getProject(), 5, true);
         Mockito.verifyNoMoreInteractions(executor);
 
-        // Windows separators, leading slashes, dot segments, and tmpDirName sanitization
+        // Windows separators, dot segments, and tmpDirName sanitization
         final String normalizedFile = transfer.createFile(
                 this.getProject(),
-                "\\src\\./Controller\\Foo.php",
+                "src\\./Controller\\Foo.php",
                 "<?php echo 1;",
                 "phpcs_temp.tmp",
                 5
@@ -205,6 +202,10 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         Assertions.assertTrue(normalizedFile.startsWith("/tmp/.phpstorm_ddev_tmp/phpcs_temp.tmp-"));
         Assertions.assertTrue(normalizedFile.endsWith("/src/Controller/Foo.php"));
         Mockito.verify(executor).uploadFile("web", "<?php echo 1;".getBytes(StandardCharsets.UTF_8), normalizedFile);
+
+        final String normalizedTempDir = normalizedFile.substring(0, normalizedFile.indexOf("/src/Controller/Foo.php"));
+        transfer.delete(this.getProject(), 5, true);
+        Mockito.verify(executor).deleteRemotePath("web", normalizedTempDir);
 
         final String fallbackPrefixFile = transfer.createFile(
                 this.getProject(),
@@ -225,11 +226,14 @@ final class DdevPhpRemoteProcessManagerTest extends BasePlatformTestCase {
         );
         Assertions.assertTrue(sanitizedPrefixFile.startsWith("/tmp/.phpstorm_ddev_tmp/PHP-CS_1.0bad-"));
 
-        // Invalid or traversal paths are rejected before any remote call
+        // Absolute, empty, and traversal paths are rejected before any remote call
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "/etc/passwd", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "\\src\\Foo.php", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "C:\\src\\Foo.php", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "../secret.php", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "src/../../etc/passwd", "x", "phpstan", 5));
         Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "", "x", "phpstan", 5));
-        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), "/./", "x", "phpstan", 5));
+        Assertions.assertThrows(IOException.class, () -> transfer.createFile(this.getProject(), ".", "x", "phpstan", 5));
 
         // ExecutionException is propagated regardless of deleteDir
         Mockito.doThrow(new ExecutionException("rm failed")).when(executor).deleteRemotePath(Mockito.anyString(), Mockito.anyString());

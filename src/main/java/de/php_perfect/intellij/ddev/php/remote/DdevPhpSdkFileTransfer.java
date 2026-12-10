@@ -20,7 +20,6 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
 
     private final @NotNull PhpRemoteSdkAdditionalData sdkData;
     private @Nullable String remoteTempDir;
-    private @Nullable String remoteFilePath;
 
     public DdevPhpSdkFileTransfer(@NotNull PhpRemoteSdkAdditionalData sdkData) {
         this.sdkData = sdkData;
@@ -48,30 +47,31 @@ public final class DdevPhpSdkFileTransfer extends PhpSdkFileTransfer {
                 .append(normalizedPath)
                 .toString();
 
-        this.remoteTempDir = tempDir;
-        this.remoteFilePath = filePath;
-
         DdevContainerExecutor.getInstance(project).uploadFile(service, content.getBytes(StandardCharsets.UTF_8), filePath);
+        this.remoteTempDir = tempDir;
         return filePath;
     }
 
     @Override
     public void delete(@NotNull Project project, int timeout, boolean deleteDir) throws ExecutionException {
-        final String pathToDelete = deleteDir ? this.remoteTempDir : this.remoteFilePath;
-        if (pathToDelete == null) {
+        final String dirToDelete = this.remoteTempDir;
+        if (dirToDelete == null) {
             return;
         }
-        this.remoteFilePath = null;
-        if (deleteDir) {
-            this.remoteTempDir = null;
-        }
+        this.remoteTempDir = null;
 
         final String service = DdevPhpRemoteProcessManager.resolveServiceName(this.sdkData);
-        DdevContainerExecutor.getInstance(project).deleteRemotePath(service, pathToDelete);
+        // Each createFile() allocates a dedicated UUID directory for this single file, so always
+        // remove the whole temp directory even when callers (such as QualityToolAnnotator) pass deleteDir = false.
+        DdevContainerExecutor.getInstance(project).deleteRemotePath(service, dirToDelete);
     }
 
     static @NotNull String normalizeRelativePath(@NotNull String path) throws IOException {
         final String unixPath = path.replace('\\', '/');
+        if ((!unixPath.isEmpty() && unixPath.charAt(0) == '/')
+                || (unixPath.length() >= 2 && unixPath.charAt(1) == ':')) {
+            throw new IOException("Path must be relative: " + path);
+        }
         final String[] rawSegments = unixPath.split("/");
         final List<String> segments = new ArrayList<>();
         for (String segment : rawSegments) {
