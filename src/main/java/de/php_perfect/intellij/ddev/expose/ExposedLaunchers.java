@@ -61,16 +61,7 @@ public final class ExposedLaunchers {
                 final String directory = wslProject.getWslRoot() + "\\tmp\\ddev-intellij-plugin\\exposed\\" + project.getLocationHash();
                 final LauncherWriter.WriteResult result = LauncherWriter.write(Path.of(directory), LauncherWriter.Target.WSL, projectName,
                         wslProject.getLinuxPath(), state.getDdevBinary(), launchers, quietFlag);
-                final List<Path> toChmod = WSL_CHMOD_VERIFIED.contains(directory)
-                        ? result.writtenBashLaunchers()
-                        : result.allBashLaunchers();
-                if (!toChmod.isEmpty()) {
-                    if (makeExecutableInWsl(projectRoot, toChmod)) {
-                        WSL_CHMOD_VERIFIED.add(directory);
-                    } else {
-                        WSL_CHMOD_VERIFIED.remove(directory);
-                    }
-                }
+                ensureWslExecutable(directory, projectRoot, result);
                 return directory;
             }
 
@@ -81,6 +72,21 @@ public final class ExposedLaunchers {
         } catch (IOException exception) {
             LOG.info("Could not write the exposed DDEV commands", exception);
             return null;
+        }
+    }
+
+    private static void ensureWslExecutable(@NotNull String directory, @NotNull String projectRoot,
+                                            @NotNull LauncherWriter.WriteResult result) {
+        final List<Path> toChmod = WSL_CHMOD_VERIFIED.contains(directory)
+                ? result.writtenBashLaunchers()
+                : result.allBashLaunchers();
+        if (toChmod.isEmpty()) {
+            return;
+        }
+        if (makeExecutableInWsl(projectRoot, toChmod)) {
+            WSL_CHMOD_VERIFIED.add(directory);
+        } else {
+            WSL_CHMOD_VERIFIED.remove(directory);
         }
     }
 
