@@ -82,9 +82,11 @@ public final class DdevRunnerImpl implements DdevRunner {
         final Runner runner = Runner.getInstance(project);
         final GeneralCommandLine commandLine = this.createCommandLine("config", project, workingDirectory)
                 .withParameters(configArguments);
-        runner.runWithOutcome(commandLine, title, afterCompletion, () -> Messages.showErrorDialog(project,
-                DdevIntegrationBundle.message("addProject.config.failed.message"),
-                DdevIntegrationBundle.message("addProject.config.failed.title")));
+        runner.runWithOutcome(commandLine, title, afterCompletion, () -> ApplicationManager.getApplication().invokeLater(
+                () -> Messages.showErrorDialog(project,
+                        DdevIntegrationBundle.message("addProject.config.failed.message"),
+                        DdevIntegrationBundle.message("addProject.config.failed.title")),
+                project.getDisposed()));
     }
 
     private void openConfig(@NotNull Project project) {

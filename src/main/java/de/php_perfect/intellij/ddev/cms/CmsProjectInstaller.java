@@ -35,23 +35,27 @@ public final class CmsProjectInstaller {
     public static void install(@NotNull Project project, @NotNull String workingDirectory,
                                @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
                                @NotNull Credentials credentials, @Nullable Runnable afterCompletion) {
-        install(project, workingDirectory, projectName, recipe, credentials, null, afterCompletion);
+        install(project, workingDirectory, projectName, recipe, credentials, null,
+                afterCompletion != null ? ignored -> afterCompletion.run() : null);
     }
 
     public static void install(@NotNull Project project, @NotNull String workingDirectory,
                                @NotNull String projectName, @NotNull CmsInstallationRecipe recipe,
                                @NotNull Credentials credentials,
                                @Nullable Supplier<Credentials> credentialsPrompter,
-                               @Nullable Runnable afterCompletion) {
+                               @Nullable Consumer<Credentials> afterCompletion) {
         final InstallPlan plan = new InstallPlan(project, workingDirectory, projectName, recipe, credentials,
                 credentialsPrompter, afterCompletion);
         runStep(plan, 0, null);
     }
 
     private static void runStep(@NotNull InstallPlan plan, int index, @Nullable String primaryUrl) {
+        if (plan.project().isDisposed()) {
+            return;
+        }
         if (index >= plan.recipe().steps().size()) {
             if (plan.afterCompletion() != null) {
-                plan.afterCompletion().run();
+                plan.afterCompletion().accept(plan.credentials());
             }
             return;
         }
@@ -113,12 +117,13 @@ public final class CmsProjectInstaller {
                                 moveProjectContents(projectRoot, relativeDirectory);
                     }
                 }
-                ApplicationManager.getApplication().invokeLater(() -> continueAfterStep(plan, index, primaryUrl));
+                ApplicationManager.getApplication().invokeLater(
+                        () -> continueAfterStep(plan, index, primaryUrl), plan.project().getDisposed());
             } catch (Exception exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(plan.project(),
                         DdevIntegrationBundle.message("cms.install.files.failed", exception.getMessage()) + "\n\n"
                                 + DdevIntegrationBundle.message("cms.install.partialState"),
-                        DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)));
+                        DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)), plan.project().getDisposed());
             }
         });
     }
@@ -151,7 +156,7 @@ public final class CmsProjectInstaller {
                     runStep(plan.withCredentials(updated), index, primaryUrl);
                 }
             }
-        });
+        }, project.getDisposed());
     }
 
     static void writeProjectFile(@NotNull Path projectRoot,
@@ -208,7 +213,7 @@ public final class CmsProjectInstaller {
             @NotNull CmsInstallationRecipe recipe,
             @NotNull Credentials credentials,
             @Nullable Supplier<Credentials> credentialsPrompter,
-            @Nullable Runnable afterCompletion
+            @Nullable Consumer<Credentials> afterCompletion
     ) {
         private InstallPlan withCredentials(@NotNull Credentials updated) {
             return new InstallPlan(this.project, this.workingDirectory, this.projectName, this.recipe, updated,
@@ -228,11 +233,11 @@ public final class CmsProjectInstaller {
                     throw new CommandFailedException("DDEV did not report a primary URL");
                 }
 
-                ApplicationManager.getApplication().invokeLater(() -> callback.accept(primaryUrl));
+                ApplicationManager.getApplication().invokeLater(() -> callback.accept(primaryUrl), project.getDisposed());
             } catch (CommandFailedException exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
                         DdevIntegrationBundle.message("cms.install.primaryUrl.failed"),
-                        DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)));
+                        DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)), project.getDisposed());
             }
         });
     }

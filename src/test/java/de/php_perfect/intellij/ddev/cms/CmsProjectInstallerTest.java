@@ -207,19 +207,25 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void sensitiveStepRetryCanChangeCredentials() {
+    void sensitiveStepRetryCanChangeCredentialsAndDeliversUpdatedTokenToCompletion() throws Exception {
         final Runner runner = Mockito.mock(Runner.class);
+        final Ddev ddev = Mockito.mock(Ddev.class);
         ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
+                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").build());
 
         final java.util.List<String> stdins = new java.util.ArrayList<>();
         final AtomicInteger attempts = new AtomicInteger();
         Mockito.doAnswer(invocation -> {
             final byte[] stdin = invocation.getArgument(2);
-            stdins.add(new String(stdin, java.nio.charset.StandardCharsets.UTF_8));
+            if (stdin != null) {
+                stdins.add(new String(stdin, java.nio.charset.StandardCharsets.UTF_8));
+            }
             final Runnable onSuccess = invocation.getArgument(3);
             final Runnable onFailure = invocation.getArgument(4);
-            if (attempts.getAndIncrement() == 0) {
+            if (stdin != null && attempts.getAndIncrement() == 0) {
                 onFailure.run();
             } else {
                 onSuccess.run();
@@ -230,24 +236,40 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         TestDialogManager.setTestDialog(message -> 1); // 1 = Change Credentials & Retry
 
         final CmsInstallationRecipe recipe = new CmsInstallationRecipe(
-                "custom", "Custom CMS", "php", List.of(),
-                List.of(new CmsInstallationRecipe.Step("Configure", List.of("install", "--pass=${PASSWORD}"), List.of(), null, true)),
-                true, false, CmsInstallationRecipe.Launch.DEFAULT
+                "wp-like", "WordPress", "wordpress", List.of(),
+                List.of(
+                        new CmsInstallationRecipe.Step("Start", List.of("start"), List.of(), null, false),
+                        new CmsInstallationRecipe.Step("Configure", List.of("install", "--user=${USERNAME}", "--pass=${PASSWORD}"), List.of(), null, true),
+                        new CmsInstallationRecipe.Step("Write login", List.of(),
+                                List.of(new CmsInstallationRecipe.WriteFile("wp-content/mu-plugins/ddev-intellij-login.php",
+                                        "token=${LOGIN_TOKEN} user=${USERNAME}")), null, false)
+                ),
+                true, false, new CmsInstallationRecipe.Launch("/wp-admin", null,
+                "ddev_intellij_login=${USERNAME_URLENCODED}&ddev_intellij_token=${LOGIN_TOKEN_URLENCODED}")
         );
 
-        final CmsProjectInstaller.Credentials weak = CmsProjectInstaller.Credentials.create("admin", "weak", "a@b.c");
-        final CmsProjectInstaller.Credentials strong = CmsProjectInstaller.Credentials.create("admin", "Str0ng!Pass", "a@b.c");
+        final CmsProjectInstaller.Credentials weak = CmsProjectInstaller.Credentials.create("admin1", "weak", "a@b.c");
+        final CmsProjectInstaller.Credentials strong = CmsProjectInstaller.Credentials.create("admin2", "Str0ng!Pass", "a@b.c");
+        final java.util.concurrent.atomic.AtomicReference<CmsProjectInstaller.Credentials> finalCredentials =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
         CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
-                weak, () -> strong, null);
+                weak, () -> strong, finalCredentials::set);
 
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-            return attempts.get() >= 2;
+            return finalCredentials.get() != null;
         });
 
         assertThat(stdins).hasSize(2);
         assertThat(stdins.get(0)).contains("--pass=weak");
         assertThat(stdins.get(1)).contains("--pass=Str0ng!Pass");
+        assertThat(finalCredentials.get()).isEqualTo(strong);
+        assertThat(this.projectRoot.resolve("wp-content/mu-plugins/ddev-intellij-login.php"))
+                .hasContent("token=" + strong.loginToken() + " user=admin2");
+        assertThat(recipe.firstLaunchUrl("https://my-cms.ddev.site",
+                finalCredentials.get().username(), finalCredentials.get().loginToken()))
+                .contains("ddev_intellij_login=admin2")
+                .contains("ddev_intellij_token=" + strong.loginToken());
     }
 }

@@ -66,7 +66,9 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
-        final String defaultName = directory.getName().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9-]", "-");
+        final String defaultName = directory.getName().toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9-]", "-")
+                .replaceAll("^-+|-+$", "");
         final String projectName = Messages.showInputDialog(
                 project,
                 DdevIntegrationBundle.message("addProject.name.message"),
@@ -141,7 +143,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
                     public void customize(@NotNull JList<? extends CmsInstallationRecipe> list,
                                           CmsInstallationRecipe value, int index, boolean selected,
                                           boolean hasFocus) {
-                        this.setText(value.displayName());
+                        this.setText(value != null ? value.displayName() : "");
                     }
                 })
                 .setNamerForFiltering(CmsInstallationRecipe::displayName)
@@ -204,7 +206,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
             if (selectedRecipe != null) {
                 CmsProjectInstaller.install(project, directory, projectName, selectedRecipe, credentials,
                         () -> requestCredentials(project),
-                        () -> askAfterCmsInstall(project, directory, projectName, selectedRecipe, credentials));
+                        finalCredentials -> askAfterCmsInstall(project, directory, projectName, selectedRecipe, finalCredentials));
             } else {
                 askToOpenProject(project, directory, projectName);
             }
@@ -230,14 +232,15 @@ public final class DdevAddProjectAction extends DdevRunAction {
             } else if (choice == 1) {
                 DdevProjectOpener.openInNewWindow(directory);
             }
-        });
+        }, project.getDisposed());
     }
 
     static void openInstalledSite(@NotNull Project project, @NotNull String projectName,
                                   @NotNull CmsInstallationRecipe recipe,
                                   @NotNull CmsProjectInstaller.Credentials credentials) {
-        final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
-        if (binary == null) {
+        final State state = DdevStateManager.getInstance(project).getState();
+        final String binary = state.getDdevBinary();
+        if (!state.isAvailable() || binary == null || binary.isBlank()) {
             return;
         }
 
@@ -259,6 +262,9 @@ public final class DdevAddProjectAction extends DdevRunAction {
 
             @Override
             public void onSuccess() {
+                if (project.isDisposed()) {
+                    return;
+                }
                 if (this.url != null) {
                     BrowserUtil.browse(this.url);
                 } else {
@@ -281,7 +287,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
             if (openProject) {
                 DdevProjectOpener.openInNewWindow(directory);
             }
-        });
+        }, project.getDisposed());
     }
 
     static @Nullable CmsProjectInstaller.Credentials requestCredentials(@NotNull Project project) {

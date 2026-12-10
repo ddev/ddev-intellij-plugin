@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public record CmsInstallationRecipe(
         @NotNull String id,
@@ -81,13 +83,29 @@ public record CmsInstallationRecipe(
         }).toList();
     }
 
+    private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile(
+            "\\$\\{(PRIMARY_URL|PROJECT_NAME|USERNAME|PASSWORD|EMAIL|LOGIN_TOKEN)}");
+
     private static @NotNull String resolve(@NotNull String value, @NotNull Context context) {
-        return value.replace(PRIMARY_URL, context.primaryUrl())
-                .replace(PROJECT_NAME, context.projectName())
-                .replace(USERNAME, context.username())
-                .replace(PASSWORD, context.password())
-                .replace(EMAIL, context.email())
-                .replace(LOGIN_TOKEN, context.loginToken());
+        final Matcher matcher = PLACEHOLDER_PATTERN.matcher(value);
+        if (!matcher.find()) {
+            return value;
+        }
+        final StringBuilder result = new StringBuilder(value.length());
+        do {
+            final String replacement = switch (matcher.group(1)) {
+                case "PRIMARY_URL" -> context.primaryUrl();
+                case "PROJECT_NAME" -> context.projectName();
+                case "USERNAME" -> context.username();
+                case "PASSWORD" -> context.password();
+                case "EMAIL" -> context.email();
+                case "LOGIN_TOKEN" -> context.loginToken();
+                default -> matcher.group(0);
+            };
+            matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
+        } while (matcher.find());
+        matcher.appendTail(result);
+        return result.toString();
     }
 
     public record Step(@NotNull String title, @NotNull List<String> arguments,
