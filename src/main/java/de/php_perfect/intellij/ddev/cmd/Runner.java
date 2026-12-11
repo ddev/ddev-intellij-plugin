@@ -68,7 +68,7 @@ public interface Runner {
         private RunOptions(@NotNull Builder builder) {
             this.commandLine = builder.commandLine;
             this.title = builder.title;
-            this.standardInput = builder.standardInput;
+            this.standardInput = builder.standardInput == null ? null : builder.standardInput.clone();
             this.afterCompletion = builder.afterCompletion;
             this.onSuccess = builder.onSuccess;
             this.onFailure = builder.onFailure;
@@ -92,7 +92,7 @@ public interface Runner {
         }
 
         public byte @Nullable [] standardInput() {
-            return this.standardInput;
+            return this.standardInput == null ? null : this.standardInput.clone();
         }
 
         public @Nullable Runnable afterCompletion() {

@@ -138,6 +138,9 @@ public final class DdevImpl implements Ddev {
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, VERSION_COMMAND_TIMEOUT, false);
 
+            if (processOutput.isCancelled()) {
+                throw new CommandFailedException("DDEV command was canceled");
+            }
             if (processOutput.isTimeout()) {
                 final String workDir = commandLine.getWorkDirectory() != null ? commandLine.getWorkDirectory().getPath() : "<unknown>";
                 throw new CommandFailedException("Command timed out after " + (VERSION_COMMAND_TIMEOUT / 1000)
@@ -192,6 +195,9 @@ public final class DdevImpl implements Ddev {
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance()
                     .executeCommandLine(commandLine, timeout, false);
+            if (processOutput.isCancelled()) {
+                throw new CommandFailedException("DDEV command was canceled");
+            }
             if (processOutput.isTimeout()) {
                 final String workDir = commandLine.getWorkDirectory() != null ? commandLine.getWorkDirectory().getPath() : "<unknown>";
                 throw new CommandFailedException("Command timed out after " + (timeout / 1000)

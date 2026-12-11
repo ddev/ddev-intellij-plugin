@@ -32,7 +32,7 @@ final class WslAwareTest extends BasePlatformTestCase {
     }
 
     @Test
-    void keepsCommandLineOutsideWsl() {
+    void keepsCommandLineOutsideWsl() throws ExecutionException {
         final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start").withWorkDirectory("/home/user/project");
 
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
@@ -60,7 +60,7 @@ final class WslAwareTest extends BasePlatformTestCase {
     }
 
     @Test
-    void keepsCommandLineWhenPatchingFails() throws ExecutionException {
+    void refusesNativeFallbackWhenPatchingFails() throws ExecutionException {
         final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start").withWorkDirectory(WSL_PATH);
         final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
         Mockito.when(distribution.patchCommandLine(Mockito.same(commandLine), Mockito.isNull(), Mockito.any(WSLCommandLineOptions.class)))
@@ -69,12 +69,23 @@ final class WslAwareTest extends BasePlatformTestCase {
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(Mockito.anyString())).thenReturn(distribution);
 
-            Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
+            Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchCommandLine(commandLine));
+            Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchWithProgress(commandLine));
         }
     }
 
     @Test
-    void leavesHostCommandsWithoutAWorkingDirectoryAlone() {
+    void refusesNativeFallbackForMissingDistributions() {
+        final GeneralCommandLine command = new GeneralCommandLine("ddev", "delete").withWorkDirectory(WSL_PATH);
+        try (MockedStatic<WslPath> path = Mockito.mockStatic(WslPath.class)) {
+            path.when(() -> WslPath.parseWindowsUncPath(Mockito.anyString()))
+                    .thenReturn(new WslPath("\\\\wsl$\\", "Ubuntu", "/home/user/project"));
+            Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchCommandLine(command));
+        }
+    }
+
+    @Test
+    void leavesHostCommandsWithoutAWorkingDirectoryAlone() throws ExecutionException {
         final GeneralCommandLine commandLine = new GeneralCommandLine("brew", "upgrade", "ddev/ddev/ddev");
 
         Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));

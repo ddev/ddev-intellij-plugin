@@ -39,4 +39,11 @@ final class DdevConfigFilesTest {
         assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, "nginx-fpm")).isNull();
         assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, null)).isEqualTo(apache);
     }
+
+    @Test
+    void doesNotReturnADirectoryAsAnIniFile() throws Exception {
+        Files.createDirectories(this.projectRoot.resolve(".ddev/php/custom-php.ini"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> DdevConfigFiles.ensureCustomPhpIni(this.projectRoot))
+                .isInstanceOf(java.io.IOException.class);
+    }
 }

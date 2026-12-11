@@ -4,7 +4,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 
 public final class DdevConfigFiles {
@@ -24,9 +26,13 @@ public final class DdevConfigFiles {
     public static @NotNull Path ensureCustomPhpIni(@NotNull Path projectRoot) throws IOException {
         final Path ini = projectRoot.resolve(".ddev/php/custom-php.ini");
 
-        if (!Files.exists(ini)) {
-            Files.createDirectories(ini.getParent());
-            Files.writeString(ini, PHP_TEMPLATE);
+        Files.createDirectories(ini.getParent());
+        try {
+            Files.writeString(ini, PHP_TEMPLATE, StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException existing) {
+            if (!Files.isRegularFile(ini)) {
+                throw existing;
+            }
         }
 
         return ini;

@@ -44,6 +44,11 @@ public final class JsonParserImpl implements JsonParser {
                 if (line == null) {
                     continue;
                 }
+                final var level = line.get("level");
+                if (level != null && level.isJsonPrimitive() &&
+                        !"info".equalsIgnoreCase(level.getAsString()) && requireRaw) {
+                    continue;
+                }
                 final var raw = line.get("raw");
                 if (raw != null && !raw.isJsonNull()) {
                     return GSON.fromJson(raw, type);

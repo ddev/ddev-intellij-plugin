@@ -108,52 +108,27 @@ final class RunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void buildCompletionCallbackRoutesSuccessFailureAndAlwaysAfterCompletion() {
-        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
-        final GeneralCommandLine cmd = new GeneralCommandLine("ddev");
-        assertThat(RunnerImpl.buildCompletionCallback(handler, Runner.RunOptions.of(cmd, "t"))).isNull();
-
-        final AtomicBoolean succeeded = new AtomicBoolean();
-        final AtomicBoolean failed = new AtomicBoolean();
-        final AtomicBoolean completed = new AtomicBoolean();
-
-        final Runner.RunOptions outcomeOptions = Runner.RunOptions.builder(cmd, "t")
-                .onSuccess(() -> succeeded.set(true))
-                .onFailure(() -> failed.set(true))
+    void routesSuccessFailureAndAlwaysAfterCompletion() {
+        final var calls = new java.util.ArrayList<String>();
+        final var options = Runner.RunOptions.builder(new GeneralCommandLine("ddev"), "t")
+                .onSuccess(() -> calls.add("success"))
+                .onFailure(() -> calls.add("failure"))
+                .afterCompletion(() -> calls.add("done"))
                 .build();
-        final Runnable outcome = RunnerImpl.buildCompletionCallback(handler, outcomeOptions);
-        assertThat(outcome).isNotNull();
+        RunnerImpl.complete(options, true);
+        RunnerImpl.complete(options, false);
+        assertThat(calls).containsExactly("success", "done", "failure", "done");
+    }
 
-        Mockito.when(handler.getExitCode()).thenReturn(0);
-        outcome.run();
-        assertThat(succeeded).isTrue();
-        assertThat(failed).isFalse();
-
-        succeeded.set(false);
-        Mockito.when(handler.getExitCode()).thenReturn(1);
-        outcome.run();
-        assertThat(succeeded).isFalse();
-        assertThat(failed).isTrue();
-
-        // Setting onFailure alongside afterCompletion keeps afterCompletion unconditional.
-        failed.set(false);
-        final Runner.RunOptions combinedOptions = Runner.RunOptions.builder(cmd, "t")
-                .afterCompletion(() -> completed.set(true))
-                .onFailure(() -> failed.set(true))
+    @Test
+    void callsAfterCompletionEvenWhenTheOutcomeCallbackFails() {
+        final var finished = new AtomicBoolean();
+        final var options = Runner.RunOptions.builder(new GeneralCommandLine("ddev"), "t")
+                .onSuccess(() -> { throw new IllegalStateException("callback error"); })
+                .afterCompletion(() -> finished.set(true))
                 .build();
-        final Runnable combined = RunnerImpl.buildCompletionCallback(handler, combinedOptions);
-        assertThat(combined).isNotNull();
-
-        Mockito.when(handler.getExitCode()).thenReturn(0);
-        combined.run();
-        assertThat(completed).isTrue();
-        assertThat(failed).isFalse();
-
-        completed.set(false);
-        Mockito.when(handler.getExitCode()).thenReturn(1);
-        combined.run();
-        assertThat(completed).isTrue();
-        assertThat(failed).isTrue();
+        assertThatThrownBy(() -> RunnerImpl.complete(options, true)).isInstanceOf(IllegalStateException.class);
+        assertThat(finished).isTrue();
     }
 
     @Test
@@ -280,5 +255,89 @@ final class RunnerImplTest extends BasePlatformTestCase {
             launched.await(50, TimeUnit.MILLISECONDS);
         }
         assertThat(launched.getCount()).isZero();
+    }
+
+    @Test
+    void reviewFailureDeliveringInputCannotBeSuccess() throws Exception {
+        this.assertLateWriteOutcome(true);
+    }
+
+    @Test
+    void waitsForSuccessfulInputCloseWithoutBlockingTheEventThread() throws Exception {
+        this.assertLateWriteOutcome(false);
+    }
+
+    private void assertLateWriteOutcome(boolean fail) throws Exception {
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        Mockito.when(handler.isStartNotified()).thenReturn(true);
+        Mockito.when(handler.isProcessTerminated()).thenReturn(true);
+        Mockito.when(handler.getExitCode()).thenReturn(0);
+        final var release = new CountDownLatch(1);
+        final var consoleExited = new CountDownLatch(1);
+        final var completed = new CountDownLatch(1);
+        final var events = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        final var stream = new ByteArrayOutputStream() {
+            @Override
+            public void close() throws IOException {
+                try {
+                    if (!release.await(10, TimeUnit.SECONDS) || fail) {
+                        throw new IOException("closed before input was delivered");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(error);
+                }
+            }
+        };
+        Mockito.when(handler.getProcessInput()).thenReturn(stream);
+        final var runner = new RunnerImpl(getProject(), cmd -> handler, (h, title, callback) -> {
+            callback.run();
+            callback.run();
+            consoleExited.countDown();
+        });
+        final byte[] payload = {1};
+        final var options = Runner.RunOptions.builder(new GeneralCommandLine("ddev"), "t")
+                .standardInput(payload)
+                .onSuccess(() -> events.add("success"))
+                .onFailure(() -> events.add("failure"))
+                .afterCompletion(() -> {
+                    events.add(ApplicationManager.getApplication().isDispatchThread() ? "EDT" : "worker");
+                    completed.countDown();
+                }).build();
+        payload[0] = 9;
+        try {
+            runner.run(options);
+            awaitCallback(consoleExited);
+            assertThat(events).isEmpty();
+        } finally {
+            release.countDown();
+        }
+        awaitCallback(completed);
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        assertThat(events).containsExactly(fail ? "failure" : "success", "EDT");
+        assertThat(stream.toByteArray()).containsExactly(1);
+    }
+
+    @Test
+    void startBetweenListenerRegistrationAndStateCheckWritesOnce() throws Exception {
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        final var stream = new ByteArrayOutputStream();
+        Mockito.when(handler.getProcessInput()).thenReturn(stream);
+        Mockito.when(handler.isStartNotified()).thenReturn(true);
+        Mockito.doAnswer(inv -> {
+            inv.getArgument(0, ProcessListener.class).startNotified(new ProcessEvent(handler));
+            return null;
+        }).when(handler).addProcessListener(Mockito.any(ProcessListener.class));
+        assertThat(RunnerImpl.scheduleStandardInput(handler, new byte[]{1}).get(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(stream.toByteArray()).containsExactly(1);
+    }
+
+    private static void awaitCallback(CountDownLatch latch) throws Exception {
+        final long deadline = System.currentTimeMillis() + 5_000;
+        while (latch.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            latch.await(50, TimeUnit.MILLISECONDS);
+        }
+        assertThat(latch.getCount()).isZero();
     }
 }

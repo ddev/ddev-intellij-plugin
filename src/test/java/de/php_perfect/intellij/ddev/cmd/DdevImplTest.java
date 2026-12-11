@@ -362,4 +362,21 @@ final class DdevImplTest extends BasePlatformTestCase {
                 "{\"raw\":{\"site\":null,\"other\":[]}}", "", 0, false, false));
         Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listSnapshots("ddev", getProject()));
     }
+
+    @Test
+    void rejectsCanceledLookupsEvenWhenTheyReturnPlausibleOutputAndExitZero() {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("ddev list --json-output", new ProcessOutput("{\"raw\":[]}", "", 0, false, true));
+        executor.addProcessOutput("ddev --version", new ProcessOutput("ddev version v1.25.6", "", 0, false, true));
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listProjects("ddev", getProject()));
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().version("ddev", getProject()));
+    }
+
+    @Test
+    void aDiagnosticWithNullPayloadIsNotAnEmptyProjectRegistry() {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(
+                "{\"level\":\"warning\",\"msg\":\"could not read registry\",\"raw\":null}", "", 0, false, false));
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listProjects("ddev", getProject()));
+    }
 }
