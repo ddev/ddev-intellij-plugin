@@ -517,12 +517,8 @@ public final class CommandLineRedactor {
             final int authorityEnd = findAuthorityEnd(text, authorityStart);
             final int atIndex = lastIndexOfInRange(text, '@', authorityStart, authorityEnd);
             if (atIndex > authorityStart) {
-                final int colonIndex = indexOfInRange(text, ':', authorityStart, atIndex);
-                if (colonIndex >= 0) {
-                    result.append(text, cursor, colonIndex + 1).append(REDACTED);
-                } else {
-                    result.append(text, cursor, authorityStart).append(REDACTED);
-                }
+                // Git credentials can put the token on either side of the colon.
+                result.append(text, cursor, authorityStart).append(REDACTED);
                 result.append(text, atIndex, authorityEnd);
             } else {
                 result.append(text, cursor, authorityEnd);
@@ -585,15 +581,6 @@ public final class CommandLineRedactor {
 
     private static int lastIndexOfInRange(@NotNull String text, char target, int start, int end) {
         for (int i = end - 1; i >= start; i--) {
-            if (text.charAt(i) == target) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private static int indexOfInRange(@NotNull String text, char target, int start, int end) {
-        for (int i = start; i < end; i++) {
             if (text.charAt(i) == target) {
                 return i;
             }
