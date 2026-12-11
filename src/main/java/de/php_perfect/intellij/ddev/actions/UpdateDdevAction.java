@@ -31,16 +31,31 @@ public final class UpdateDdevAction extends DumbAwareAction {
             return;
         }
 
-        final String brewBinary = findManagingBrew(project);
+        final UpgradeTarget target = findUpgradeTarget(project);
 
-        if (brewBinary == null) {
+        if (target == null) {
             return;
         }
 
-        runUpgrade(project, brewBinary);
+        runUpgrade(project, target.brewBinary());
     }
 
-    public static void runUpgrade(@NotNull Project project, @NotNull String brewBinary) {
+    public record UpgradeTarget(@NotNull String ddevBinary, @NotNull String brewBinary) {
+        public void upgradeIfCurrent(@NotNull Project project) {
+            ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                if (project.isDisposed() || !this.equals(findUpgradeTarget(project))) {
+                    return;
+                }
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (this.ddevBinary.equals(DdevStateManager.getInstance(project).getState().getDdevBinary())) {
+                        runUpgrade(project, this.brewBinary);
+                    }
+                }, project.getDisposed());
+            });
+        }
+    }
+
+    private static void runUpgrade(@NotNull Project project, @NotNull String brewBinary) {
         final GeneralCommandLine commandLine = new GeneralCommandLine(brewBinary, "upgrade", "ddev/ddev/ddev");
         final String title = DdevIntegrationBundle.message("ddev.run.updateDdev");
 
@@ -53,11 +68,12 @@ public final class UpdateDdevAction extends DumbAwareAction {
     }
 
     public static boolean isAvailable(@NotNull Project project) {
-        return findManagingBrew(project) != null;
+        return findUpgradeTarget(project) != null;
     }
 
-    public static @Nullable String findManagingBrew(@NotNull Project project) {
+    public static @Nullable UpgradeTarget findUpgradeTarget(@NotNull Project project) {
         final String activeBinary = DdevStateManager.getInstance(project).getState().getDdevBinary();
-        return Homebrew.findManagingDdev(activeBinary);
+        final String brew = Homebrew.findManagingDdev(activeBinary);
+        return activeBinary == null || brew == null ? null : new UpgradeTarget(activeBinary, brew);
     }
 }

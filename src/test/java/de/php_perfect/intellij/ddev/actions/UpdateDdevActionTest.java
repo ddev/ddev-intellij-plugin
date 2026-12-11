@@ -1,12 +1,18 @@
 package de.php_perfect.intellij.ddev.actions;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationsManager;
 import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.Runner;
+import de.php_perfect.intellij.ddev.notification.DdevNotifierImpl;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.util.Homebrew;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -71,6 +80,34 @@ final class UpdateDdevActionTest extends BasePlatformTestCase {
 
             assertThat(UpdateDdevAction.isAvailable(getProject())).isFalse();
             action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject())));
+            Mockito.verifyNoInteractions(this.runner);
+        }
+    }
+
+    @Test
+    void notificationChecksTheActiveBinaryAgainOnAWorker() throws Exception {
+        var project = getProject();
+        State state = DdevStateStub.install(project, getTestRootDisposable(), true, true, null).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn("/opt/homebrew/bin/ddev");
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(() -> Homebrew.findManagingDdev("/opt/homebrew/bin/ddev")).thenReturn("/opt/homebrew/bin/brew");
+            new DdevNotifierImpl(project)
+                    .notifyNewVersionAvailable("1.0.0", "2.0.0");
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            var items = NotificationsManager.getNotificationsManager().getNotificationsOfType(Notification.class, project);
+            assertThat(items).hasSize(1);
+            final CountDownLatch checked = new CountDownLatch(1);
+            Mockito.when(state.getDdevBinary()).thenAnswer(invocation -> {
+                if (!ApplicationManager.getApplication().isDispatchThread()) {
+                    checked.countDown();
+                }
+                return "/custom/ddev";
+            });
+            var action = (NotificationAction) items[0].getActions().getFirst();
+            ApplicationManager.getApplication().invokeAndWait(() -> action.actionPerformed(
+                    TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)), items[0]));
+            assertThat(checked.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(items[0].isExpired()).isTrue();
             Mockito.verifyNoInteractions(this.runner);
         }
     }
