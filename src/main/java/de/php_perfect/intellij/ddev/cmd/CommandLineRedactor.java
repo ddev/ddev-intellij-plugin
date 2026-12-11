@@ -440,6 +440,10 @@ public final class CommandLineRedactor {
         while (normalized.startsWith("-")) {
             normalized = normalized.substring(1);
         }
+        // Provider-specific options are opaque and can contain nested credentials.
+        if ("provider-args".equals(normalized)) {
+            return true;
+        }
         if (normalized.isEmpty()) {
             return false;
         }

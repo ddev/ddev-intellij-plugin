@@ -8,6 +8,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 final class CommandLineRedactorTest {
     @Test
+    void masksNestedShareProviderArguments() {
+        for (String[] args : new String[][]{
+                {"ddev", "share", "--provider-args", "--basic-auth user:EXAMPLE_ONLY"},
+                {"ddev", "share", "--provider-args=--basic-auth user:EXAMPLE_ONLY"}}) {
+            assertThat(CommandLineRedactor.describe(new GeneralCommandLine(args)))
+                    .doesNotContain("EXAMPLE_ONLY");
+        }
+    }
+
+    @Test
     void redactsInlineAndFollowingCredentials() {
         final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "wp", "core", "install",
                 "--admin_password=correct horse battery staple", "--token", "secret-token",
