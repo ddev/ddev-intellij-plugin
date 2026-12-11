@@ -42,16 +42,18 @@ public final class UpdateDdevAction extends DumbAwareAction {
 
     public record UpgradeTarget(@NotNull String ddevBinary, @NotNull String brewBinary) {
         public void upgradeIfCurrent(@NotNull Project project) {
-            ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                if (project.isDisposed() || !this.equals(findUpgradeTarget(project))) {
-                    return;
+            ApplicationManager.getApplication().executeOnPooledThread(() -> this.recheckOnWorker(project));
+        }
+
+        void recheckOnWorker(@NotNull Project project) {
+            if (project.isDisposed() || !this.equals(findUpgradeTarget(project))) {
+                return;
+            }
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (this.ddevBinary.equals(DdevStateManager.getInstance(project).getState().getDdevBinary())) {
+                    runUpgrade(project, this.brewBinary);
                 }
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    if (this.ddevBinary.equals(DdevStateManager.getInstance(project).getState().getDdevBinary())) {
-                        runUpgrade(project, this.brewBinary);
-                    }
-                }, project.getDisposed());
-            });
+            }, project.getDisposed());
         }
     }
 

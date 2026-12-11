@@ -85,6 +85,43 @@ final class UpdateDdevActionTest extends BasePlatformTestCase {
     }
 
     @Test
+    void unchangedTargetUpgradesAndRefreshesTheProject() {
+        final var manager = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, null);
+        final var target = new UpdateDdevAction.UpgradeTarget("/opt/homebrew/bin/ddev", "/opt/homebrew/bin/brew");
+        Mockito.when(manager.getState().getDdevBinary()).thenReturn(target.ddevBinary());
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(() -> Homebrew.findManagingDdev(target.ddevBinary())).thenReturn(target.brewBinary());
+            target.recheckOnWorker(getProject());
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        }
+        final var callback = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(this.runner).run(Mockito.argThat(command -> target.brewBinary().equals(command.getExePath())),
+                Mockito.anyString(), callback.capture());
+        callback.getValue().run();
+        Mockito.verify(manager, Mockito.timeout(5000)).reinitialize();
+    }
+
+    @Test
+    void changedManagerOrBinaryAtDispatchCancelsTheUpgrade() {
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, null).getState();
+        final var target = new UpdateDdevAction.UpgradeTarget("/opt/homebrew/bin/ddev", "/opt/homebrew/bin/brew");
+        Mockito.when(state.getDdevBinary()).thenReturn(target.ddevBinary());
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(() -> Homebrew.findManagingDdev(target.ddevBinary())).thenReturn("/usr/local/bin/brew");
+            target.recheckOnWorker(getProject());
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            Mockito.verifyNoInteractions(this.runner);
+
+            // The state changes after the worker check and before the queued UI callback.
+            brew.when(() -> Homebrew.findManagingDdev(target.ddevBinary())).thenReturn(target.brewBinary());
+            Mockito.when(state.getDdevBinary()).thenReturn(target.ddevBinary(), "/custom/ddev");
+            target.recheckOnWorker(getProject());
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            Mockito.verifyNoInteractions(this.runner);
+        }
+    }
+
+    @Test
     void notificationChecksTheActiveBinaryAgainOnAWorker() throws Exception {
         var project = getProject();
         State state = DdevStateStub.install(project, getTestRootDisposable(), true, true, null).getState();
