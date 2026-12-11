@@ -203,7 +203,9 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         final String hostPath = resolveHostPath(binaryPath, wslDistribution);
         try {
             final Path path = Path.of(hostPath);
-            return path.isAbsolute() && Files.isRegularFile(path);
+            return path.isAbsolute()
+                    && !Files.isDirectory(path)
+                    && (Files.isRegularFile(path) || Files.isSymbolicLink(path));
         } catch (InvalidPathException ignored) {
             return false;
         }

@@ -42,8 +42,7 @@ public class BinaryLocatorImpl implements BinaryLocator {
 
     static @NotNull GeneralCommandLine buildLookupCommand(@NotNull String whichCommand, @Nullable String projectDir) {
         if (WHERE_COMMAND.equals(whichCommand)) {
-            // Windows `where` searches the current directory before PATH unless scoped with $PATH:
-            // and must not run with an untrusted project directory as its working directory.
+            // Scope Windows where to PATH outside project dir.
             final String systemRoot = System.getenv("SystemRoot");
             final String safeDir = (systemRoot != null && !systemRoot.isBlank())
                     ? systemRoot
