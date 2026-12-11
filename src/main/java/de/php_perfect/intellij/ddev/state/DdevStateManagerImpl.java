@@ -116,6 +116,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     }
 
     private void checkChanged(Runnable runnable) {
+        final String oldRoot = DdevProjectRoot.of(this.project);
         final int oldState = this.state.hashCode();
         final int oldDescription = Objects.hashCode(this.state.getDescription());
 
@@ -125,14 +126,16 @@ public final class DdevStateManagerImpl implements DdevStateManager {
             return;
         }
 
-        if (oldState != this.state.hashCode()) {
+        // The CLI description can be identical after a checkout acquires a nearer config.
+        final boolean rootChanged = !Objects.equals(oldRoot, DdevProjectRoot.of(this.project));
+        if (rootChanged || oldState != this.state.hashCode()) {
             LOG.debug("DDEV state changed: " + this.state);
             MessageBus messageBus = this.project.getMessageBus();
             messageBus.syncPublisher(StateChangedListener.DDEV_CHANGED).onDdevChanged(this.state);
 
             var newDescription = this.state.getDescription();
 
-            if (oldDescription != Objects.hashCode(newDescription)) {
+            if (rootChanged || oldDescription != Objects.hashCode(newDescription)) {
                 messageBus.syncPublisher(DescriptionChangedListener.DESCRIPTION_CHANGED).onDescriptionChanged(newDescription);
             }
         }

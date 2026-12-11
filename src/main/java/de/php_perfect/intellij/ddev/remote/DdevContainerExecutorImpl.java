@@ -538,7 +538,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     }
 
     private static @NotNull String normalizePath(@NotNull String path) {
-        String normalized = FileUtil.toSystemIndependentName(path);
+        String normalized = FileUtil.toCanonicalPath(FileUtil.toSystemIndependentName(path));
         while (normalized.length() > 1 && normalized.endsWith("/")) {
             normalized = normalized.substring(0, normalized.length() - 1);
         }

@@ -96,23 +96,24 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         if (root == null) {
             return;
         }
+        if (interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData sdk) {
+            final var updated = DdevPathMappingsProvider.withProjectRoot(root, sdk.getPathMappings());
+            if (!updated.equals(sdk.getPathMappings())) {
+                sdk.setPathMappings(updated);
+            }
+        }
+
+        // PhpStorm uses both stores. An up-to-date server entry does not imply a current SDK.
         final var manager = RemoteMappingsManager.getInstance(this.project);
         final var current = manager.getForServer("php", interpreter.getId());
-        if (current != null && current.getSettings().stream().anyMatch(mapping ->
-                root.equals(mapping.getLocalRoot()) && DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT.equals(mapping.getRemoteRoot()))) {
+        final var settings = DdevPathMappingsProvider.withProjectRoot(root,
+                current == null ? null : new PathMappingSettings(current.getSettings()));
+        if (current != null && settings.getPathMappings().equals(current.getSettings())) {
             return;
         }
-        final var pathMapping = new PathMappingSettings.PathMapping(root, DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
         final var mappings = new RemoteMappingsManager.Mappings();
         mappings.setServerId("php", interpreter.getId());
-        final List<PathMappingSettings.PathMapping> paths = new java.util.ArrayList<>();
-        paths.add(pathMapping);
-        if (current != null) {
-            current.getSettings().stream()
-                    .filter(mapping -> !DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT.equals(mapping.getRemoteRoot()))
-                    .forEach(paths::add);
-        }
-        mappings.setSettings(paths);
+        mappings.setSettings(settings.getPathMappings());
         manager.setForServer(mappings);
     }
 
@@ -175,7 +176,10 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         sdkData.setInterpreterId(interpreter.getId());
         sdkData.setHelpersPath(DdevPhpSdkHelpersManager.DEFAULT_HELPERS_DIR);
         sdkData.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), credentials);
-        sdkData.setPathMappings(this.loadPathMappings(sdkData));
+        final PathMappingSettings existing = isDdevCredentials(interpreter)
+                ? ((PhpRemoteSdkAdditionalData) interpreter.getPhpSdkAdditionalData()).getPathMappings() : null;
+        sdkData.setPathMappings(DdevPathMappingsProvider.withProjectRoot(DdevProjectRoot.of(this.project),
+                existing, this.loadPathMappings(sdkData)));
 
         return sdkData;
     }

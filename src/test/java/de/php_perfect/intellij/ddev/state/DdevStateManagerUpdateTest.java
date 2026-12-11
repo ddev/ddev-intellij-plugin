@@ -14,6 +14,7 @@ import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -103,6 +104,24 @@ final class DdevStateManagerUpdateTest extends BasePlatformTestCase {
         Assertions.assertEquals(Description.Status.RUNNING, description.getStatus());
         Assertions.assertEquals(1, changes.get());
         Assertions.assertEquals(List.of(new DatabaseInfo(DatabaseInfo.Type.MYSQL, "8.0", 3306, "db", "db", "db", "db", 0)), databaseInfoChanges);
+    }
+
+    @Test
+    void rootChangeRefreshesMappingsEvenWhenTheDescriptionIsUnchanged() {
+        final Project project = getProject();
+        final DdevStateManager manager = this.initializeAvailableProject();
+        final AtomicInteger updates = new AtomicInteger();
+        this.connection.subscribe(DescriptionChangedListener.DESCRIPTION_CHANGED, ignored -> updates.incrementAndGet());
+        try (var roots = Mockito.mockStatic(DdevProjectRoot.class)) {
+            roots.when(() -> DdevProjectRoot.of(project)).thenReturn("/site", "/site/sub");
+            for (int attempt = 0; attempt < 2; attempt++) {
+                this.processExecutor.addProcessOutput("ddev describe --json-output",
+                        new ProcessOutput(STOPPED_DESCRIPTION, "", 0, false, false));
+                manager.updateConfiguration();
+                Assertions.assertEquals(Description.Status.STOPPED, manager.getState().getDescription().getStatus());
+                Assertions.assertEquals(1, updates.get());
+            }
+        }
     }
 
     @Test

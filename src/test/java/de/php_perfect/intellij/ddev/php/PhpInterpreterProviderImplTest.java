@@ -309,4 +309,25 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(de.php_perfect.intellij.ddev.util.DdevProjectRoot.of(getProject()), updated.getFirst().getLocalRoot());
         Assertions.assertEquals("/mnt/shared", updated.getLast().getRemoteRoot());
     }
+
+    @Test
+    void phpSdkTracksCurrentRoot() {
+        final var config = new DdevInterpreterConfig("acol", "php8.1");
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        provider.registerInterpreter(config);
+        final var interpreter = PhpInterpretersManagerImpl.getInstance(getProject()).getInterpreters().getFirst();
+        final var sdk = (PhpRemoteSdkAdditionalData) interpreter.getPhpSdkAdditionalData();
+        final var stale = new com.intellij.util.PathMappingSettings();
+        stale.addMapping("/previous/site", "/var/www/html");
+        stale.addMapping("/workspace/vendor", "/mnt/shared");
+        sdk.setPathMappings(stale);
+        provider.registerInterpreter(config);
+        final var current = (PhpRemoteSdkAdditionalData) interpreter.getPhpSdkAdditionalData();
+        Assertions.assertEquals(de.php_perfect.intellij.ddev.util.DdevProjectRoot.of(getProject()),
+                current.getPathMappings().convertToLocal("/var/www/html"));
+        Assertions.assertEquals("/mnt/shared", current.getPathMappings().convertToRemote("/workspace/vendor"));
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.2"));
+        final var changed = (PhpRemoteSdkAdditionalData) interpreter.getPhpSdkAdditionalData();
+        Assertions.assertEquals("/mnt/shared", changed.getPathMappings().convertToRemote("/workspace/vendor"));
+    }
 }
