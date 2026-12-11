@@ -11,6 +11,9 @@ public interface JsonParser {
 
     <T> @Nullable T parseNullable(final String json, final Type typeOfT) throws JsonParserException;
 
+    /** Require an explicit raw field, while accepting DDEV's explicit null for an empty list. */
+    <T> @Nullable T parsePayload(String json, Type typeOfT) throws JsonParserException;
+
     static JsonParser getInstance() {
         return ApplicationManager.getApplication().getService(JsonParser.class);
     }

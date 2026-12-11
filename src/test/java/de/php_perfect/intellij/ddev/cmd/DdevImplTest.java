@@ -34,6 +34,24 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void missingRawListIsNotAnEmptyProjectList() {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(
+                "{\"level\":\"warning\",\"msg\":\"project lookup failed\"}", "", 0, false, false));
+        Assertions.assertThrows(CommandFailedException.class,
+                () -> new DdevImpl().listProjects("ddev", getProject()));
+    }
+
+    @Test
+    void rejectsARunningProjectWithNoName() {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(
+                "{\"raw\":[{\"status\":\"running\",\"approot\":\"/work/site\"}]}", "", 0, false, false));
+        Assertions.assertThrows(CommandFailedException.class,
+                () -> new DdevImpl().listProjects("ddev", getProject()));
+    }
+
+    @Test
     void version() throws CommandFailedException {
         final Version expected = new Version("v1.22.0");
         final ProcessOutput processOutput = new ProcessOutput("ddev version v1.22.0", "", 0, false, false);
@@ -313,11 +331,35 @@ final class DdevImplTest extends BasePlatformTestCase {
         this.executor().addProcessOutput("ddev describe --json-output", new ProcessOutput("not json", "", 0, false, false));
 
         final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
-        Assertions.assertTrue(exception.getMessage().endsWith("not json"));
+        Assertions.assertFalse(exception.getMessage().contains("not json"));
         Assertions.assertNotNull(exception.getCause());
     }
 
     private MockProcessExecutor executor() {
         return (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
+    }
+
+    @Test
+    void skipsWarningsAndAcceptsAnExplicitEmptyList() throws Exception {
+        this.executor().addProcessOutput("ddev list --json-output", new ProcessOutput(
+                "{\"level\":\"warning\"}\n{\"raw\":[]}", "", 0, false, false));
+        Assertions.assertEquals(List.of(), new DdevImpl().listProjects("ddev", getProject()));
+    }
+
+    @Test
+    void rejectsBlankRootsBeforeTheyCanBecomeRelativePaths() {
+        this.executor().addProcessOutput("ddev list --json-output", new ProcessOutput(
+                "{\"raw\":[{\"name\":\"site\",\"approot\":\" \"}]}", "", 0, false, false));
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listProjects("ddev", getProject()));
+    }
+
+    @Test
+    void ignoresUnusableSnapshotEntriesAndRejectsAmbiguousResults() throws Exception {
+        this.executor().addProcessOutput("ddev snapshot --list --json-output", new ProcessOutput(
+                "{\"raw\":{\"site\":[null,{}, {\"Name\":\" \"}]}}", "", 0, false, false));
+        Assertions.assertTrue(new DdevImpl().listSnapshots("ddev", getProject()).isEmpty());
+        this.executor().addProcessOutput("ddev snapshot --list --json-output", new ProcessOutput(
+                "{\"raw\":{\"site\":null,\"other\":[]}}", "", 0, false, false));
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listSnapshots("ddev", getProject()));
     }
 }

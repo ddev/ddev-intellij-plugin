@@ -90,11 +90,16 @@ public final class DdevImpl implements Ddev {
     @Override
     public @NotNull List<DdevProject> listProjects(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
         final Type type = TypeToken.getParameterized(List.class, DdevProject.class).getType();
-        final List<DdevProject> projects = Objects.requireNonNullElse(
-                executeNullable(binary, List.of("list"), type, project, STATUS_COMMAND_TIMEOUT, null),
-                List.of());
+        final String output = executeOutput(binary, List.of("list"), project, STATUS_COMMAND_TIMEOUT, null);
+        final List<DdevProject> projects;
+        try {
+            projects = Objects.requireNonNullElse(JsonParser.getInstance().parsePayload(output, type), List.of());
+        } catch (JsonParserException exception) {
+            throw new CommandFailedException("Failed to parse DDEV project list", exception);
+        }
         // A failed pre-describe hook can leave a null entry even with a successful list exit.
-        if (projects.stream().anyMatch(Objects::isNull)) {
+        if (projects.stream().anyMatch(item -> item == null || item.getName() == null || item.getName().isBlank()
+                || item.getAppRoot() == null || item.getAppRoot().isBlank())) {
             throw new CommandFailedException("DDEV returned an incomplete project list");
         }
         return projects.stream()
@@ -116,9 +121,14 @@ public final class DdevImpl implements Ddev {
                 executeNullable(binary, List.of("snapshot", "--list"), type, project, STATUS_COMMAND_TIMEOUT, workingDirectory),
                 Map.of());
 
+        if (snapshotsByProject.size() > 1) {
+            throw new CommandFailedException("Snapshot list spans more than one project");
+        }
         return snapshotsByProject.values().stream()
                 .filter(Objects::nonNull)
                 .flatMap(List::stream)
+                .filter(Objects::nonNull)
+                .filter(snapshot -> snapshot.getName() != null && !snapshot.getName().isBlank())
                 .toList();
     }
 
@@ -160,7 +170,7 @@ public final class DdevImpl implements Ddev {
         try {
             return JsonParser.getInstance().parse(output, type);
         } catch (JsonParserException exception) {
-            throw new CommandFailedException("Failed to parse DDEV JSON output: " + output, exception);
+            throw new CommandFailedException("Failed to parse DDEV JSON output", exception);
         }
     }
 
@@ -169,7 +179,7 @@ public final class DdevImpl implements Ddev {
         try {
             return JsonParser.getInstance().parseNullable(output, type);
         } catch (JsonParserException exception) {
-            throw new CommandFailedException("Failed to parse DDEV JSON output: " + output, exception);
+            throw new CommandFailedException("Failed to parse DDEV JSON output", exception);
         }
     }
 
