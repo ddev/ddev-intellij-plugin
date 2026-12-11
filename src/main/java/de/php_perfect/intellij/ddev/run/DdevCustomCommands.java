@@ -127,8 +127,11 @@ public final class DdevCustomCommands {
             return null;
         }
 
+        // Cobra registers the first word of Usage. The script filename is only the default.
+        final String name = usage == null || usage.isBlank()
+                ? script.getFileName().toString() : usage.split("\\s+", 2)[0];
         return new DdevCustomCommand(
-                script.getFileName().toString(),
+                name,
                 container,
                 emptyToNull(description),
                 emptyToNull(usage),

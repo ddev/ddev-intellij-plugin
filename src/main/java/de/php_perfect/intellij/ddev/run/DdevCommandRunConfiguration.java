@@ -23,6 +23,7 @@ import com.intellij.util.execution.ParametersListUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -145,7 +146,7 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
 
         final String workDir = this.getWorkingDirectory().isBlank()
-                ? this.getProject().getBasePath()
+                ? DdevProjectRoot.of(this.getProject())
                 : this.getWorkingDirectory().trim();
         if (workDir != null && !workDir.isBlank()) {
             commandLine.withWorkDirectory(workDir);

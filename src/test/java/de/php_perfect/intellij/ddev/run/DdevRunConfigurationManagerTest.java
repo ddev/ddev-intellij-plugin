@@ -2,9 +2,14 @@ package de.php_perfect.intellij.ddev.run;
 
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.State;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +21,7 @@ import org.mockito.Mockito;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 
@@ -95,6 +101,34 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
 
         configs = runManager.getConfigurationSettingsList(type);
         assertThat(configs).containsExactly(userSettings);
+    }
+
+    @Test
+    void commandChangesRescanWithoutAStateChangeAndPreserveUserArguments() throws Exception {
+        final State state = configuredState("php");
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, null);
+        final DdevRunConfigurationManager manager = DdevRunConfigurationManager.getInstance(getProject());
+        manager.sync(state);
+        final RunManager runs = RunManager.getInstance(getProject());
+        final Path dir = Files.createDirectories(this.commandsDir.resolve("host"));
+        final VirtualFile commands = Objects.requireNonNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir));
+        ReadAction.run(() -> commands.getChildren());
+        final Path script = Files.writeString(dir.resolve("first"), "## Usage: pretty-name [args]\n");
+        commands.refresh(false, false);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> runs.findConfigurationByName("DDEV: pretty-name") != null);
+        final RunnerAndConfigurationSettings original = Objects.requireNonNull(runs.findConfigurationByName("DDEV: pretty-name"));
+        final DdevCommandRunConfiguration config = (DdevCommandRunConfiguration) original.getConfiguration();
+        config.setArguments("--keep");
+        Files.move(script, dir.resolve("renamed"));
+        final Path other = Files.writeString(dir.resolve("second"), "#!/bin/bash\n");
+        commands.refresh(false, false);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> runs.findConfigurationByName("DDEV: second") != null);
+        assertThat(runs.findConfigurationByName("DDEV: pretty-name")).isSameAs(original);
+        assertThat(config.getArguments()).isEqualTo("--keep");
+
+        Files.delete(other);
+        commands.refresh(false, false);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> runs.findConfigurationByName("DDEV: second") == null);
     }
 
     @Test

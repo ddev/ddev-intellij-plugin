@@ -5,15 +5,26 @@ import com.intellij.execution.RunManagerListener;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.execution.configurations.ConfigurationFactory;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.components.StoragePathMacros;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.vfs.VirtualFileManager;
+import com.intellij.openapi.vfs.newvfs.BulkFileListener;
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
+import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent;
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.xmlb.XmlSerializerUtil;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -23,6 +34,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Keeps IntelliJ Run Configurations synchronized with custom DDEV commands under
@@ -50,8 +63,21 @@ public final class DdevRunConfigurationManagerImpl
     private final @NotNull SyncState syncState = new SyncState();
     private final @NotNull ThreadLocal<Boolean> removingManaged = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
+    private volatile @Nullable String watchedDirectory;
+    private @Nullable ScheduledFuture<?> pendingScan;
+
     public DdevRunConfigurationManagerImpl(@NotNull Project project) {
         this.project = project;
+        ApplicationManager.getApplication().getMessageBus().connect(this)
+                .subscribe(VirtualFileManager.VFS_CHANGES, new BulkFileListener() {
+                    @Override
+                    public void after(@NotNull List<? extends VFileEvent> events) {
+                        final String directory = watchedDirectory;
+                        if (directory != null && events.stream().anyMatch(event -> affectsCommands(directory, event))) {
+                            scheduleScan();
+                        }
+                    }
+                });
         project.getMessageBus().connect(this).subscribe(RunManagerListener.TOPIC, new RunManagerListener() {
             @Override
             public void runConfigurationRemoved(@NotNull RunnerAndConfigurationSettings settings) {
@@ -81,9 +107,39 @@ public final class DdevRunConfigurationManagerImpl
         }
     }
 
+    private static boolean affectsCommands(String directory, VFileEvent event) {
+        if (event instanceof VFileMoveEvent move) {
+            return isCommandPath(directory, move.getOldPath()) || isCommandPath(directory, move.getNewPath());
+        }
+        if (event instanceof VFilePropertyChangeEvent change) {
+            return isCommandPath(directory, change.getOldPath()) || isCommandPath(directory, change.getNewPath());
+        }
+        return isCommandPath(directory, event.getPath());
+    }
+
+    private static boolean isCommandPath(String directory, String path) {
+        return FileUtil.pathsEqual(directory, path) || FileUtil.pathsEqual(directory + "/config.yaml", path)
+                || FileUtil.isAncestor(directory + "/commands", path, false);
+    }
+
+    // VFS events run inside a write action. Coalesce bursts and do the scan on a worker.
+    private synchronized void scheduleScan() {
+        if (this.pendingScan != null) {
+            this.pendingScan.cancel(false);
+        }
+        this.pendingScan = AppExecutorUtil.getAppScheduledExecutorService().schedule(() -> {
+            if (!this.project.isDisposed()) {
+                this.sync(DdevStateManager.getInstance(this.project).getState());
+            }
+        }, 200, TimeUnit.MILLISECONDS);
+    }
+
     @Override
-    public void dispose() {
-        // MessageBusConnection is disposed automatically with this service.
+    public synchronized void dispose() {
+        this.watchedDirectory = null;
+        if (this.pendingScan != null) {
+            this.pendingScan.cancel(false);
+        }
     }
 
     void resetDismissedCommands() {
@@ -94,20 +150,24 @@ public final class DdevRunConfigurationManagerImpl
 
     @Override
     public void sync(@NotNull de.php_perfect.intellij.ddev.state.State state) {
-        if (this.project.isDisposed() || !DdevSettingsState.getInstance(this.project).autoConfigureRunConfigurations) {
+        if (this.project.isDisposed() || !state.isConfigured()
+                || !DdevSettingsState.getInstance(this.project).autoConfigureRunConfigurations) {
+            this.watchedDirectory = null;
             return;
         }
 
-        if (!state.isConfigured()) {
-            return;
-        }
-
-        final String projectRoot = this.project.getBasePath();
+        final String projectRoot = DdevProjectRoot.of(this.project);
         if (projectRoot == null || projectRoot.isBlank()) {
             return;
         }
 
-        final Path rootPath = Path.of(projectRoot);
+        this.watchedDirectory = FileUtil.toSystemIndependentName(projectRoot) + "/.ddev";
+        synchronized (this.syncLock) {
+            this.scanAndSync(Path.of(projectRoot));
+        }
+    }
+
+    private void scanAndSync(@NotNull Path rootPath) {
         final String projectType = DdevCustomCommands.readProjectType(rootPath);
         final List<DdevCustomCommand> discovered;
         try {
@@ -118,10 +178,8 @@ public final class DdevRunConfigurationManagerImpl
             return;
         }
 
-        synchronized (this.syncLock) {
-            if (!this.project.isDisposed()) {
-                this.syncRunManager(discovered);
-            }
+        if (!this.project.isDisposed() && this.watchedDirectory != null) {
+            this.syncRunManager(discovered);
         }
     }
 

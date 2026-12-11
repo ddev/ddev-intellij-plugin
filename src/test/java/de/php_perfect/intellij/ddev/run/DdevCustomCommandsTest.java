@@ -60,6 +60,19 @@ final class DdevCustomCommandsTest {
     }
 
     @Test
+    void discoversAndDeduplicatesByRegisteredUsageName() throws Exception {
+        final Path hostDir = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/host"));
+        final Path webDir = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/web"));
+        Files.writeString(hostDir.resolve("file-name"), "## Usage: pretty-name [args]\n");
+        Files.writeString(webDir.resolve("duplicate"), "## Usage: pretty-name [flags]\n");
+        Files.writeString(webDir.resolve("fallback"), "## Usage:  \n");
+
+        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, "php");
+        assertThat(commands).extracting(DdevCustomCommand::name).containsExactly("fallback", "pretty-name");
+        assertThat(commands.getLast().scriptPath()).isEqualTo(hostDir.resolve("file-name"));
+    }
+
+    @Test
     void filtersCommandsByProjectTypesAnnotation() throws Exception {
         final Path webDir = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/web"));
         Files.writeString(webDir.resolve("artisan"), """
