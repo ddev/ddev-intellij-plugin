@@ -376,6 +376,19 @@ public final class DdevRunnerImpl implements DdevRunner {
                         DdevIntegrationBundle.message(KEY_RENAME_TITLE));
             }
         };
+        final Runnable notifyAfterSnapshot = hasDatabase ? () -> {
+            if (!project.isDisposed()) {
+                Messages.showErrorDialog(project,
+                        DdevIntegrationBundle.message("renameProject.failedWithSnapshot", newName, snapshotName),
+                        DdevIntegrationBundle.message(KEY_RENAME_TITLE));
+            }
+        } : notifyFailed;
+        final Runnable notifyAfterConfig = () -> {
+            if (targetsIdeProject(project, workingDirectory)) {
+                this.updateConfiguration(project);
+            }
+            notifyAfterSnapshot.run();
+        };
         final Runnable stopOldProject = () -> runner.runWithOutcome(
                 this.createCommandLine(CMD_STOP, project).withParameters("--unlist", currentName),
                 DdevIntegrationBundle.message("ddev.run.renameProject.stop", currentName),
@@ -386,9 +399,9 @@ public final class DdevRunnerImpl implements DdevRunner {
                                 DdevIntegrationBundle.message(KEY_RUN_START),
                                 () -> finishRenameProject(project, workingDirectory, newName, snapshotName, hasDatabase,
                                         afterCompletion),
-                                notifyFailed),
-                        notifyFailed),
-                notifyFailed);
+                                notifyAfterConfig),
+                        notifyAfterSnapshot),
+                notifyAfterSnapshot);
 
         if (hasDatabase) {
             runner.runWithOutcome(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)

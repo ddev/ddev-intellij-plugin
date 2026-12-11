@@ -233,8 +233,31 @@ final class QuickActionsAndAddOnsTest extends BasePlatformTestCase {
         assertThat(removeAction.isActive(getProject())).isTrue();
         removeAction.actionPerformed(event(removeAction));
         dispatchEvents();
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        callbackCaptor.getValue().consume(installed);
+        Mockito.verify(this.runner, Mockito.never()).removeAddOn(getProject(), null, "redis", null);
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(installed);
         Mockito.verify(this.runner).removeAddOn(getProject(), null, "redis", null);
+
+        // Install requires confirmation and distinguishes community add-ons
+        final AddOn communityAddOn = new AddOn("someone/ddev-custom", "Custom", "contrib", "1.0.0");
+        assertThat(AddOnChooser.isCommunityAddOn(solrAddOn)).isFalse();
+        assertThat(AddOnChooser.isCommunityAddOn(communityAddOn)).isTrue();
+
+        final java.util.concurrent.atomic.AtomicReference<String> prompt = new java.util.concurrent.atomic.AtomicReference<>();
+        TestDialogManager.setTestDialog(message -> {
+            prompt.set(message);
+            return com.intellij.openapi.ui.Messages.NO;
+        });
+        AddOnChooser.confirmAndInstall(getProject(), null, communityAddOn, null);
+        assertThat(prompt.get()).contains("community", "someone/ddev-custom");
+        Mockito.verify(this.runner, Mockito.never()).installAddOn(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        AddOnChooser.confirmAndInstall(getProject(), null, solrAddOn, null);
+        Mockito.verify(this.runner).installAddOn(getProject(), null, "ddev/ddev-solr", null);
 
         Mockito.when(this.ddev.listInstalledAddOns("ddev", getProject(), "/broken"))
                 .thenThrow(new CommandFailedException("boom"));

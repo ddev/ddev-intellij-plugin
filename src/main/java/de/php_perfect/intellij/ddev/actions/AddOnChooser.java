@@ -4,6 +4,7 @@ import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.popup.PopupChooserBuilder;
@@ -95,11 +96,7 @@ public final class AddOnChooser {
                         .setNamerForFiltering(addOn -> Objects.requireNonNullElse(addOn.getName(), "")
                                 + " " + Objects.requireNonNullElse(addOn.getRepository(), ""))
                         .setFilterAlwaysVisible(true)
-                        .setItemChosenCallback(addOn -> {
-                            if (addOn.getName() != null) {
-                                DdevRunner.getInstance().removeAddOn(project, workingDirectory, addOn.getName(), afterCompletion);
-                            }
-                        })
+                        .setItemChosenCallback(addOn -> confirmAndRemove(project, workingDirectory, addOn, afterCompletion))
                         .createPopup()
                         .showCenteredInCurrentWindow(project);
             }
@@ -154,21 +151,63 @@ public final class AddOnChooser {
                     @Override
                     protected void customizeCellRenderer(@NotNull JList<? extends AddOn> list, AddOn addOn, int index, boolean selected, boolean hasFocus) {
                         this.append(String.valueOf(addOn.getTitle()), SimpleTextAttributes.REGULAR_ATTRIBUTES);
-
+                        if (isCommunityAddOn(addOn)) {
+                            this.append(" " + DdevIntegrationBundle.message("addOn.install.communityBadge"),
+                                    SimpleTextAttributes.GRAYED_ITALIC_ATTRIBUTES);
+                        }
                         if (addOn.getDescription() != null) {
                             this.append("  " + addOn.getDescription(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
                         }
                     }
                 })
                 .setNamerForFiltering(addOn -> Objects.requireNonNullElse(addOn.getTitle(), "")
+                        + (isCommunityAddOn(addOn) ? " community" : "")
                         + " " + Objects.requireNonNullElse(addOn.getDescription(), ""))
                 .setFilterAlwaysVisible(true)
-                .setItemChosenCallback(addOn -> {
-                    if (addOn.getTitle() != null) {
-                        DdevRunner.getInstance().installAddOn(project, workingDirectory, addOn.getTitle(), afterCompletion);
-                    }
-                })
+                .setItemChosenCallback(addOn -> confirmAndInstall(project, workingDirectory, addOn, afterCompletion))
                 .createPopup()
                 .showCenteredInCurrentWindow(project);
+    }
+
+    static boolean isCommunityAddOn(@NotNull AddOn addOn) {
+        final String type = addOn.getType();
+        if (type != null && !type.isBlank()) {
+            return !"official".equalsIgnoreCase(type);
+        }
+        final String title = addOn.getTitle();
+        return title != null && !title.startsWith("ddev/");
+    }
+
+    static void confirmAndInstall(@NotNull Project project, @Nullable String workingDirectory,
+                                  @NotNull AddOn addOn, @Nullable Runnable afterCompletion) {
+        final String title = addOn.getTitle();
+        if (title == null) {
+            return;
+        }
+        final String messageKey = isCommunityAddOn(addOn)
+                ? "addOn.install.confirm.communityMessage"
+                : "addOn.install.confirm.message";
+        if (!MessageDialogBuilder.yesNo(
+                DdevIntegrationBundle.message("addOn.install.confirm.title"),
+                DdevIntegrationBundle.message(messageKey, title)
+        ).ask(project)) {
+            return;
+        }
+        DdevRunner.getInstance().installAddOn(project, workingDirectory, title, afterCompletion);
+    }
+
+    static void confirmAndRemove(@NotNull Project project, @Nullable String workingDirectory,
+                                 @NotNull InstalledAddOn addOn, @Nullable Runnable afterCompletion) {
+        final String name = addOn.getName();
+        if (name == null) {
+            return;
+        }
+        if (!MessageDialogBuilder.yesNo(
+                DdevIntegrationBundle.message("addOn.remove.confirm.title"),
+                DdevIntegrationBundle.message("addOn.remove.confirm.message", name)
+        ).ask(project)) {
+            return;
+        }
+        DdevRunner.getInstance().removeAddOn(project, workingDirectory, name, afterCompletion);
     }
 }

@@ -360,6 +360,47 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void renameProjectFailureAfterConfigReportsSnapshotName() throws Exception {
+        final Path tempRoot = Files.createTempDirectory("ddev-rename-fail-start");
+        Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
+        try {
+            final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", "db", 3306);
+            Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                    .thenReturn(Description.builder().name("old-site").databaseInfo(dbInfo).build());
+            final java.util.concurrent.atomic.AtomicReference<String> errorMessage = new java.util.concurrent.atomic.AtomicReference<>();
+            final CountDownLatch dialogShown = new CountDownLatch(1);
+            TestDialogManager.setTestDialog(msg -> {
+                errorMessage.set(msg);
+                dialogShown.countDown();
+                return 0;
+            });
+
+            Mockito.doAnswer(inv -> {
+                final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+                if (cmd.equals("ddev start")) {
+                    inv.getArgument(3, Runnable.class).run();
+                } else {
+                    inv.getArgument(2, Runnable.class).run();
+                }
+                return null;
+            }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+
+            new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", null);
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+                ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+                return dialogShown.getCount() == 0;
+            });
+
+            Assertions.assertNotNull(errorMessage.get());
+            Assertions.assertTrue(errorMessage.get().contains("new-site"));
+            Assertions.assertTrue(errorMessage.get().contains("rename__"));
+        } finally {
+            DdevProjectFiles.deleteDdevConfig(tempRoot);
+            Files.deleteIfExists(tempRoot);
+        }
+    }
+
+    @Test
     void hasDatabaseIgnoresCommentedOmitContainersAndUnrelatedDbListItems() throws Exception {
         final Path tempRoot = Files.createTempDirectory("ddev-omit-db-check");
         final Path ddevDir = Files.createDirectories(tempRoot.resolve(".ddev"));
