@@ -108,33 +108,52 @@ final class RunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void buildCompletionCallbackRoutesSuccessAndFailure() {
+    void buildCompletionCallbackRoutesSuccessFailureAndAlwaysAfterCompletion() {
         final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
-        assertThat(RunnerImpl.buildCompletionCallback(handler, null, true, null)).isNull();
+        final GeneralCommandLine cmd = new GeneralCommandLine("ddev");
+        assertThat(RunnerImpl.buildCompletionCallback(handler, Runner.RunOptions.of(cmd, "t"))).isNull();
 
         final AtomicBoolean succeeded = new AtomicBoolean();
         final AtomicBoolean failed = new AtomicBoolean();
+        final AtomicBoolean completed = new AtomicBoolean();
+
+        final Runner.RunOptions outcomeOptions = Runner.RunOptions.builder(cmd, "t")
+                .onSuccess(() -> succeeded.set(true))
+                .onFailure(() -> failed.set(true))
+                .build();
+        final Runnable outcome = RunnerImpl.buildCompletionCallback(handler, outcomeOptions);
+        assertThat(outcome).isNotNull();
 
         Mockito.when(handler.getExitCode()).thenReturn(0);
-        final Runnable onZero = RunnerImpl.buildCompletionCallback(handler, () -> succeeded.set(true), true, () -> failed.set(true));
-        assertThat(onZero).isNotNull();
-        onZero.run();
+        outcome.run();
         assertThat(succeeded).isTrue();
         assertThat(failed).isFalse();
 
         succeeded.set(false);
         Mockito.when(handler.getExitCode()).thenReturn(1);
-        onZero.run();
+        outcome.run();
         assertThat(succeeded).isFalse();
         assertThat(failed).isTrue();
 
-        // When onlyAfterSuccessfulCompletion is false, always runs afterCompletion even on non-zero exit.
+        // Setting onFailure alongside afterCompletion keeps afterCompletion unconditional.
         failed.set(false);
-        final Runnable always = RunnerImpl.buildCompletionCallback(handler, () -> succeeded.set(true), false, () -> failed.set(true));
-        assertThat(always).isNotNull();
-        always.run();
-        assertThat(succeeded).isTrue();
+        final Runner.RunOptions combinedOptions = Runner.RunOptions.builder(cmd, "t")
+                .afterCompletion(() -> completed.set(true))
+                .onFailure(() -> failed.set(true))
+                .build();
+        final Runnable combined = RunnerImpl.buildCompletionCallback(handler, combinedOptions);
+        assertThat(combined).isNotNull();
+
+        Mockito.when(handler.getExitCode()).thenReturn(0);
+        combined.run();
+        assertThat(completed).isTrue();
         assertThat(failed).isFalse();
+
+        completed.set(false);
+        Mockito.when(handler.getExitCode()).thenReturn(1);
+        combined.run();
+        assertThat(completed).isTrue();
+        assertThat(failed).isTrue();
     }
 
     @Test

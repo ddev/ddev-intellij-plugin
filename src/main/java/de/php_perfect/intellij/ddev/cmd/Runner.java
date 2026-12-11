@@ -61,18 +61,18 @@ public interface Runner {
         private final @NotNull String title;
         private final byte @Nullable [] standardInput;
         private final @Nullable Runnable afterCompletion;
+        private final @Nullable Runnable onSuccess;
+        private final @Nullable Runnable onFailure;
         private final @Nullable Consumer<ProcessHandler> processHandlerConsumer;
-        private final boolean onlyAfterSuccessfulCompletion;
-        private final @Nullable Runnable afterFailedCompletion;
 
         private RunOptions(@NotNull Builder builder) {
             this.commandLine = builder.commandLine;
             this.title = builder.title;
             this.standardInput = builder.standardInput;
             this.afterCompletion = builder.afterCompletion;
+            this.onSuccess = builder.onSuccess;
+            this.onFailure = builder.onFailure;
             this.processHandlerConsumer = builder.processHandlerConsumer;
-            this.onlyAfterSuccessfulCompletion = builder.onlyAfterSuccessfulCompletion;
-            this.afterFailedCompletion = builder.afterFailedCompletion;
         }
 
         public static @NotNull RunOptions of(@NotNull GeneralCommandLine commandLine, @NotNull String title) {
@@ -99,16 +99,16 @@ public interface Runner {
             return this.afterCompletion;
         }
 
+        public @Nullable Runnable onSuccess() {
+            return this.onSuccess;
+        }
+
+        public @Nullable Runnable onFailure() {
+            return this.onFailure;
+        }
+
         public @Nullable Consumer<ProcessHandler> processHandlerConsumer() {
             return this.processHandlerConsumer;
-        }
-
-        public boolean onlyAfterSuccessfulCompletion() {
-            return this.onlyAfterSuccessfulCompletion;
-        }
-
-        public @Nullable Runnable afterFailedCompletion() {
-            return this.afterFailedCompletion;
         }
 
         public static final class Builder {
@@ -116,9 +116,9 @@ public interface Runner {
             private final @NotNull String title;
             private byte @Nullable [] standardInput;
             private @Nullable Runnable afterCompletion;
+            private @Nullable Runnable onSuccess;
+            private @Nullable Runnable onFailure;
             private @Nullable Consumer<ProcessHandler> processHandlerConsumer;
-            private boolean onlyAfterSuccessfulCompletion;
-            private @Nullable Runnable afterFailedCompletion;
 
             private Builder(@NotNull GeneralCommandLine commandLine, @NotNull String title) {
                 this.commandLine = commandLine;
@@ -132,19 +132,16 @@ public interface Runner {
 
             public @NotNull Builder afterCompletion(@Nullable Runnable afterCompletion) {
                 this.afterCompletion = afterCompletion;
-                this.onlyAfterSuccessfulCompletion = false;
                 return this;
             }
 
-            public @NotNull Builder onSuccess(@Nullable Runnable afterSuccessfulCompletion) {
-                this.afterCompletion = afterSuccessfulCompletion;
-                this.onlyAfterSuccessfulCompletion = true;
+            public @NotNull Builder onSuccess(@Nullable Runnable onSuccess) {
+                this.onSuccess = onSuccess;
                 return this;
             }
 
-            public @NotNull Builder onFailure(@Nullable Runnable afterFailedCompletion) {
-                this.afterFailedCompletion = afterFailedCompletion;
-                this.onlyAfterSuccessfulCompletion = true;
+            public @NotNull Builder onFailure(@Nullable Runnable onFailure) {
+                this.onFailure = onFailure;
                 return this;
             }
 

@@ -90,10 +90,22 @@ public final class RunnerImpl implements Runner, Disposable {
     }
 
     private static @Nullable Runnable startupFailureCallback(@NotNull RunOptions request) {
-        if (request.afterFailedCompletion() != null) {
-            return request.afterFailedCompletion();
+        if (request.onFailure() == null && request.afterCompletion() == null) {
+            return null;
         }
-        return request.onlyAfterSuccessfulCompletion() ? null : request.afterCompletion();
+        return () -> {
+            try {
+                runIfPresent(request.onFailure());
+            } finally {
+                runIfPresent(request.afterCompletion());
+            }
+        };
+    }
+
+    private static void runIfPresent(@Nullable Runnable callback) {
+        if (callback != null) {
+            callback.run();
+        }
     }
 
     private static void prepareProcess(@NotNull ProcessHandler processHandler, @NotNull RunOptions request)
@@ -143,9 +155,7 @@ public final class RunnerImpl implements Runner, Disposable {
             return;
         }
         try {
-            final Runnable completionCallback = buildCompletionCallback(
-                    handler, request.afterCompletion(), request.onlyAfterSuccessfulCompletion(),
-                    request.afterFailedCompletion());
+            final Runnable completionCallback = buildCompletionCallback(handler, request);
             this.consoleLauncher.launch(handler, request.title(), completionCallback);
         } catch (RuntimeException exception) {
             destroyQuietly(handler);
@@ -180,19 +190,19 @@ public final class RunnerImpl implements Runner, Disposable {
     }
 
     static @Nullable Runnable buildCompletionCallback(@NotNull ProcessHandler processHandler,
-                                                      @Nullable Runnable afterCompletion,
-                                                      boolean onlyAfterSuccessfulCompletion,
-                                                      @Nullable Runnable afterFailedCompletion) {
-        if (afterCompletion == null && afterFailedCompletion == null) {
+                                                      @NotNull RunOptions request) {
+        if (request.onSuccess() == null && request.onFailure() == null && request.afterCompletion() == null) {
             return null;
         }
         return () -> {
-            if (!onlyAfterSuccessfulCompletion || Integer.valueOf(0).equals(processHandler.getExitCode())) {
-                if (afterCompletion != null) {
-                    afterCompletion.run();
+            try {
+                if (Integer.valueOf(0).equals(processHandler.getExitCode())) {
+                    runIfPresent(request.onSuccess());
+                } else {
+                    runIfPresent(request.onFailure());
                 }
-            } else if (afterFailedCompletion != null) {
-                afterFailedCompletion.run();
+            } finally {
+                runIfPresent(request.afterCompletion());
             }
         };
     }
