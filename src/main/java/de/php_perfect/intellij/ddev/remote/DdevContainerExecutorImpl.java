@@ -356,10 +356,11 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) {
-        final List<String> envNames = environment.keySet().stream().sorted().toList();
-        return "service=" + service
-                + ", workDir=" + (remoteWorkDir == null ? "<default>" : remoteWorkDir)
-                + ", executable=" + executable
+        final List<String> envNames = environment.keySet().stream()
+                .filter(name -> name.matches("[a-zA-Z_][a-zA-Z_0-9]*")).sorted().toList();
+        return "service=" + (service.matches("[a-zA-Z_0-9.-]+") ? service : "<custom>")
+                + ", workDir=" + (remoteWorkDir == null ? "<default>" : "<custom>")
+                + ", executable=" + (executable.matches("[a-zA-Z_0-9.+-]+") ? executable : "<custom>")
                 + ", envKeys=" + envNames
                 + ", argCount=" + arguments.size();
     }

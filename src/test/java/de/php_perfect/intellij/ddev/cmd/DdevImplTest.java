@@ -133,7 +133,8 @@ final class DdevImplTest extends BasePlatformTestCase {
         this.executor().addProcessOutput("ddev --version", new ProcessOutput("something else", "", 0, false, false));
 
         final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().version("ddev", getProject()));
-        Assertions.assertTrue(exception.getMessage().contains("something else"));
+        Assertions.assertTrue(exception.getMessage().contains("Unexpected output"));
+        Assertions.assertFalse(exception.getMessage().contains("something else"));
     }
 
     @Test

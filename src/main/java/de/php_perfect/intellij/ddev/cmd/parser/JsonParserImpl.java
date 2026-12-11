@@ -35,7 +35,8 @@ public final class JsonParserImpl implements JsonParser {
         try {
             return gson.fromJson(json, typeToken);
         } catch (JsonSyntaxException exception) {
-            throw new JsonParserException("Encountered invalid JSON output", exception);
+            // Conversion failures can include the raw value in the nested exception message.
+            throw new JsonParserException("Encountered invalid JSON output");
         }
     }
 }
