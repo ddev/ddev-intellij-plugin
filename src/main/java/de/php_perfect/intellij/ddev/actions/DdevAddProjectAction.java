@@ -50,7 +50,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
     private static final String KEY_NAME_TITLE = "addProject.name.title";
     private static final String KEY_CREDENTIALS_TITLE = "cms.install.credentials.title";
     private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
-    private static final Set<String> IGNORED_EMPTY_ENTRIES = CmsProjectInstaller.IGNORED_EMPTY_ENTRIES;
+    private static final Set<String> COMPOSER_METADATA_DIRS = Set.of(".idea", ".git", ".ddev", ".vscode");
 
     @Override
     protected void run(@NotNull Project project) {
@@ -178,7 +178,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
         // Reconfiguring an existing project never grants permission to replace its database.
         CmsInstallationRecipe recipe = existing ? null : requestedRecipe;
 
-        if (recipe != null && !isEmptyDirectory(directory)) {
+        if (recipe != null && !isEmptyDirectory(directory, recipe)) {
             final boolean configureOnly = MessageDialogBuilder.yesNo(
                     DdevIntegrationBundle.message("cms.install.nonEmpty.title"),
                     DdevIntegrationBundle.message("cms.install.nonEmpty.message")
@@ -324,7 +324,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
         return Files.isRegularFile(Path.of(directory, ".ddev", "config.yaml"));
     }
 
-    static boolean isEmptyDirectory(@NotNull String directory) {
+    static boolean isEmptyDirectory(@NotNull String directory, @NotNull CmsInstallationRecipe recipe) {
         final Path metadata = Path.of(directory, ".ddev");
         if (Files.exists(metadata)) {
             try (var entries = Files.list(metadata)) {
@@ -336,9 +336,12 @@ public final class DdevAddProjectAction extends DdevRunAction {
             }
         }
         try (var entries = Files.list(Path.of(directory))) {
-            return entries
-                    .map(entry -> entry.getFileName().toString())
-                    .noneMatch(name -> !IGNORED_EMPTY_ENTRIES.contains(name));
+            // DDEV skips metadata directories during composer create-project, but rejects root files.
+            if (recipe.usesComposerCreateProject()) {
+                return entries.allMatch(entry -> COMPOSER_METADATA_DIRS.contains(entry.getFileName().toString())
+                        && Files.isDirectory(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+            }
+            return entries.allMatch(entry -> CmsProjectInstaller.IGNORED_EMPTY_ENTRIES.contains(entry.getFileName().toString()));
         } catch (IOException exception) {
             return false;
         }

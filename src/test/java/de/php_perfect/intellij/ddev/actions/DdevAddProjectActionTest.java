@@ -84,17 +84,17 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
 
     @Test
     void detectsEmptyAndNonEmptyDirectoriesAndValidatesProjectNames() throws Exception {
-        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString())).isTrue();
+        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString(), CmsInstallationRecipe.byId("laravel"))).isTrue();
 
         // IDE/VCS/DDEV metadata directories still count as empty for CMS scaffolding
         Files.createDirectories(this.tempDir.resolve(".idea"));
         Files.createDirectories(this.tempDir.resolve(".git"));
         Files.createDirectories(this.tempDir.resolve(".ddev"));
-        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString())).isTrue();
+        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString(), CmsInstallationRecipe.byId("laravel"))).isTrue();
 
         Files.writeString(this.tempDir.resolve("README.md"), "hello");
-        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString())).isFalse();
-        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.resolve("does-not-exist").toString())).isFalse();
+        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.toString(), CmsInstallationRecipe.byId("laravel"))).isFalse();
+        assertThat(DdevAddProjectAction.isEmptyDirectory(this.tempDir.resolve("does-not-exist").toString(), CmsInstallationRecipe.byId("laravel"))).isFalse();
 
         // Existing .ddev/config.yaml requires confirmation before reconfiguring
         Files.writeString(this.tempDir.resolve(".ddev/config.yaml"), "name: existing\n");
@@ -139,7 +139,7 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
     void existingDdevMetadataAllowsConfigurationOnlyEvenWhenSourcesAreGone() throws Exception {
         final Path metadata = Files.createDirectories(this.tempDir.resolve(".ddev/db_snapshots"));
         final String root = this.tempDir.toString();
-        assertThat(DdevAddProjectAction.isEmptyDirectory(root)).isFalse();
+        assertThat(DdevAddProjectAction.isEmptyDirectory(root, CmsInstallationRecipe.byId("laravel"))).isFalse();
         Files.writeString(metadata.getParent().resolve("config.yaml"), "name: existing\ntype: magento2\n");
 
         TestDialogManager.setTestDialog(TestDialog.YES);
@@ -312,5 +312,25 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
 
     private void dispatchEvents() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+    }
+
+    @Test
+    void composerRejectsRootFilesBeforeConfigWhileOtherRecipesCanMergeThem() throws Exception {
+        final String root = this.tempDir.toString();
+        final CmsInstallationRecipe laravel = CmsInstallationRecipe.byId("laravel");
+        for (String name : List.of(".gitignore", ".DS_Store", "Thumbs.db", ".idea")) {
+            final Path file = Files.writeString(this.tempDir.resolve(name), "build/\n");
+            assertThat(DdevAddProjectAction.isEmptyDirectory(root, laravel)).as(name).isFalse();
+            Files.delete(file);
+        }
+        Files.writeString(this.tempDir.resolve(".gitignore"), "build/\n");
+        assertThat(DdevAddProjectAction.isEmptyDirectory(root, CmsInstallationRecipe.byId("astro"))).isTrue();
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        DdevAddProjectAction.createProject(getProject(), root, "demo", "laravel", laravel);
+        Mockito.verifyNoInteractions(this.runner);
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        DdevAddProjectAction.createProject(getProject(), root, "demo", "laravel", laravel);
+        Mockito.verify(this.runner).createProject(Mockito.eq(getProject()), Mockito.eq(root),
+                Mockito.any(Runnable.class), Mockito.eq("--project-name=demo"), Mockito.eq("--project-type=laravel"));
     }
 }

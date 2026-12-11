@@ -50,6 +50,11 @@ public record CmsInstallationRecipe(
         return RECIPES.values().stream().sorted(Comparator.comparing(CmsInstallationRecipe::displayName)).toList();
     }
 
+    public boolean usesComposerCreateProject() {
+        return this.steps.stream().map(Step::arguments)
+                .anyMatch(args -> args.size() >= 2 && "composer".equals(args.get(0)) && "create-project".equals(args.get(1)));
+    }
+
     public @NotNull String firstLaunchUrl(@NotNull String primaryUrl, @NotNull String username,
                                           @NotNull String loginToken) {
         if (this.launch.equals(Launch.DEFAULT)) {
