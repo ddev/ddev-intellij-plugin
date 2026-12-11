@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.cms;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
@@ -9,8 +10,10 @@ import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.Runner;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -50,6 +53,62 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         } finally {
             super.tearDown();
         }
+    }
+
+    private void mockProjectWithTableCount(Ddev ddev, String count) throws Exception {
+        final DatabaseInfo db = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", null, 0);
+        Mockito.when(ddev.describeProject("ddev", getProject(), "my-cms"))
+                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").databaseInfo(db).build());
+        final ProcessExecutor executor = Mockito.mock(ProcessExecutor.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), ProcessExecutor.class, executor, getTestRootDisposable());
+        Mockito.when(executor.executeCommandLine(Mockito.any(), Mockito.anyInt(), Mockito.eq(false)))
+                .thenReturn(new ProcessOutput(count + "\n", "", 0, false, false));
+    }
+
+    @Test
+    void retainedDatabaseStopsTheRecipeAfterStart() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Runner runner = Mockito.mock(Runner.class);
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+        mockProjectWithTableCount(ddev, "24");
+        final CountDownLatch blocked = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            assertThat(message).contains("database contains tables");
+            blocked.countDown();
+            return 0;
+        });
+        Mockito.doAnswer(invocation -> {
+            final GeneralCommandLine command = invocation.getArgument(0);
+            assertThat(command.getParametersList().getList().getFirst()).isEqualTo("start");
+            invocation.getArgument(3, Runnable.class).run();
+            return null;
+        }).when(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms",
+                CmsInstallationRecipe.byId("magento2"), CmsProjectInstaller.Credentials.NONE, null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return blocked.getCount() == 0;
+        });
+        Mockito.verify(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void databaseVerificationFailsClosedOnErrorsOrMissingMetadata() throws Exception {
+        final ProcessExecutor executor = Mockito.mock(ProcessExecutor.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), ProcessExecutor.class, executor, getTestRootDisposable());
+        Mockito.when(executor.executeCommandLine(Mockito.any(), Mockito.anyInt(), Mockito.eq(false)))
+                .thenReturn(new ProcessOutput("0", "", 1, false, false), new ProcessOutput("0", "", 0, true, false),
+                        new ProcessOutput("", "", 0, false, false), new ProcessOutput("0\n", "", 0, false, false));
+        final DatabaseInfo db = new DatabaseInfo(DatabaseInfo.Type.POSTGRESQL, "16", 5432, "db", "db", "db", null, 0);
+        final String root = this.projectRoot.toString();
+        assertThat(CmsProjectInstaller.hasEmptyDatabase("ddev", root, null)).isFalse();
+        assertThat(CmsProjectInstaller.hasEmptyDatabase("ddev", root, db)).isFalse();
+        assertThat(CmsProjectInstaller.hasEmptyDatabase("ddev", root, db)).isFalse();
+        assertThat(CmsProjectInstaller.hasEmptyDatabase("ddev", root, db)).isFalse();
+        assertThat(CmsProjectInstaller.hasEmptyDatabase("ddev", root, db)).isTrue();
     }
 
     @Test
@@ -104,8 +163,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
         final Ddev ddev = Mockito.mock(Ddev.class);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
-        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
-                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").build());
+        mockProjectWithTableCount(ddev, "0");
 
         Files.createDirectories(this.projectRoot.resolve("generated"));
         Files.writeString(this.projectRoot.resolve("generated/index.php"), "new");
@@ -176,8 +234,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
 
-        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
-                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").build());
+        mockProjectWithTableCount(ddev, "0");
 
         final List<String> executedCommands = new ArrayList<>();
         final List<String> sensitiveInputs = new ArrayList<>();
@@ -278,8 +335,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
-        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
-                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").build());
+        mockProjectWithTableCount(ddev, "0");
 
         final java.util.List<String> stdins = new java.util.ArrayList<>();
         final AtomicInteger attempts = new AtomicInteger();

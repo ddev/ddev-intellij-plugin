@@ -206,7 +206,7 @@
       {"title": "Restart DDEV with OpenSearch", "arguments": ["restart", "--skip-confirmation"]},
       {"title": "Install Magento", "arguments": ["composer", "create-project", "--repository", "https://repo.magento.com/", "magento/project-community-edition"]},
       {"title": "Reset Magento environment", "arguments": ["exec", "rm", "-f", "app/etc/env.php"]},
-      {"title": "Configure Magento", "arguments": ["bin/magento", "setup:install", "--base-url=${PRIMARY_URL}/", "--cleanup-database", "--db-host=db", "--db-name=db", "--db-user=db", "--db-password=db", "--opensearch-host=opensearch", "--search-engine=opensearch", "--opensearch-port=9200", "--admin-firstname=Magento", "--admin-lastname=User", "--admin-email=${EMAIL}", "--admin-user=${USERNAME}", "--admin-password=${PASSWORD}", "--language=en_US"], "sensitive": true},
+      {"title": "Configure Magento", "arguments": ["bin/magento", "setup:install", "--base-url=${PRIMARY_URL}/", "--db-host=db", "--db-name=db", "--db-user=db", "--db-password=db", "--opensearch-host=opensearch", "--search-engine=opensearch", "--opensearch-port=9200", "--admin-firstname=Magento", "--admin-lastname=User", "--admin-email=${EMAIL}", "--admin-user=${USERNAME}", "--admin-password=${PASSWORD}", "--language=en_US"], "sensitive": true},
       {"title": "Enable Magento developer mode", "arguments": ["magento", "deploy:mode:set", "developer"]},
       {"title": "Disable Magento two-factor modules", "arguments": ["magento", "module:disable", "Magento_TwoFactorAuth", "Magento_AdminAdobeImsTwoFactorAuth"]},
       {"title": "Enable Magento settings management", "arguments": ["config", "--disable-settings-management=false"]},

@@ -136,6 +136,19 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
     }
 
     @Test
+    void existingDdevMetadataAllowsConfigurationOnlyEvenWhenSourcesAreGone() throws Exception {
+        final Path metadata = Files.createDirectories(this.tempDir.resolve(".ddev/db_snapshots"));
+        final String root = this.tempDir.toString();
+        assertThat(DdevAddProjectAction.isEmptyDirectory(root)).isFalse();
+        Files.writeString(metadata.getParent().resolve("config.yaml"), "name: existing\ntype: magento2\n");
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        DdevAddProjectAction.createProject(getProject(), root, "existing", "magento2", CmsInstallationRecipe.byId("magento2"));
+        Mockito.verify(this.runner).createProject(Mockito.eq(getProject()), Mockito.eq(root),
+                Mockito.any(Runnable.class), Mockito.eq("--project-name=existing"), Mockito.eq("--project-type=magento2"));
+    }
+
+    @Test
     void nonEmptyDirectoryPromptsBeforeFallbackToConfigOnly() throws Exception {
         Files.writeString(this.tempDir.resolve("existing.txt"), "data");
         final CmsInstallationRecipe laravel = CmsInstallationRecipe.byId("laravel");

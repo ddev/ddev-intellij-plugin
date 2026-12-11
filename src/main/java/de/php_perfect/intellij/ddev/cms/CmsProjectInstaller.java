@@ -1,14 +1,18 @@
 package de.php_perfect.intellij.ddev.cms;
 
+import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.PtyCommandLine;
+import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.Runner;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
@@ -254,7 +258,7 @@ public final class CmsProjectInstaller {
         if (index == 0) {
             final String binary = Objects.requireNonNull(
                     DdevStateManager.getInstance(plan.project()).getState().getDdevBinary());
-            resolvePrimaryUrl(plan.project(), binary, plan.projectName(),
+            prepareInstallation(plan, binary,
                     resolvedUrl -> runStep(plan, index + 1, resolvedUrl));
         } else {
             runStep(plan, index + 1, primaryUrl);
@@ -276,18 +280,49 @@ public final class CmsProjectInstaller {
         }
     }
 
-    private static void resolvePrimaryUrl(@NotNull Project project, @NotNull String binary,
-                                          @NotNull String projectName,
-                                          @NotNull Consumer<String> callback) {
+    // A project name can reuse a database volume even when the source directory is new.
+    static boolean hasEmptyDatabase(@NotNull String binary, @NotNull String directory, @Nullable DatabaseInfo info) {
+        if (info == null || info.type() == null) {
+            return false;
+        }
+        final GeneralCommandLine check = new GeneralCommandLine(binary)
+                .withWorkDirectory(directory)
+                .withEnvironment("DDEV_NONINTERACTIVE", "true");
+        if (info.type() == DatabaseInfo.Type.POSTGRESQL) {
+            check.addParameters("psql", "-XAt", "-d", "db", "-c",
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')");
+        } else {
+            check.addParameters("mysql", "--batch", "--skip-column-names", "--database=db", "-e",
+                    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()");
+        }
+        try {
+            final ProcessOutput output = ProcessExecutor.getInstance().executeCommandLine(check, 30_000, false);
+            return !output.isTimeout() && !output.isCancelled() && output.getExitCode() == 0
+                    && "0".equals(output.getStdout().trim());
+        } catch (ExecutionException exception) {
+            return false;
+        }
+    }
+
+    private static void prepareInstallation(@NotNull InstallPlan plan, @NotNull String binary,
+                                             @NotNull Consumer<String> callback) {
+        final Project project = plan.project();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
-                final Description description = Ddev.getInstance().describeProject(binary, project, projectName);
+                final Description description = Ddev.getInstance().describeProject(binary, project, plan.projectName());
                 final String primaryUrl = description.getPrimaryUrl();
 
                 if (primaryUrl == null || primaryUrl.isBlank()) {
                     throw new CommandFailedException("DDEV did not report a primary URL");
                 }
 
+                if (!plan.recipe().configArguments().contains("--omit-containers=db")
+                        && !hasEmptyDatabase(binary, plan.workingDirectory(), description.getDatabaseInfo())) {
+                    ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                            DdevIntegrationBundle.message("cms.install.databaseNotEmpty"),
+                            DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)), project.getDisposed());
+                    return;
+                }
                 ApplicationManager.getApplication().invokeLater(() -> callback.accept(primaryUrl), project.getDisposed());
             } catch (CommandFailedException exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,

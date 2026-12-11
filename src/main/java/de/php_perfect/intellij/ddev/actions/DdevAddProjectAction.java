@@ -165,7 +165,8 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
-        if (hasExistingConfig(directory) && !MessageDialogBuilder.yesNo(
+        final boolean existing = hasExistingConfig(directory);
+        if (existing && !MessageDialogBuilder.yesNo(
                 DdevIntegrationBundle.message("addProject.existingConfig.title"),
                 DdevIntegrationBundle.message("addProject.existingConfig.message", projectName)
         ).ask(project)) {
@@ -174,7 +175,8 @@ public final class DdevAddProjectAction extends DdevRunAction {
 
         final List<String> arguments = new ArrayList<>();
         arguments.add("--project-name=" + projectName);
-        CmsInstallationRecipe recipe = requestedRecipe;
+        // Reconfiguring an existing project never grants permission to replace its database.
+        CmsInstallationRecipe recipe = existing ? null : requestedRecipe;
 
         if (recipe != null && !isEmptyDirectory(directory)) {
             final boolean configureOnly = MessageDialogBuilder.yesNo(
@@ -323,6 +325,16 @@ public final class DdevAddProjectAction extends DdevRunAction {
     }
 
     static boolean isEmptyDirectory(@NotNull String directory) {
+        final Path metadata = Path.of(directory, ".ddev");
+        if (Files.exists(metadata)) {
+            try (var entries = Files.list(metadata)) {
+                if (entries.findAny().isPresent()) {
+                    return false;
+                }
+            } catch (IOException exception) {
+                return false;
+            }
+        }
         try (var entries = Files.list(Path.of(directory))) {
             return entries
                     .map(entry -> entry.getFileName().toString())
