@@ -18,6 +18,13 @@ import org.jetbrains.annotations.NotNull;
 public final class DdevWorkspaceSettings implements PersistentStateComponent<DdevWorkspaceSettings> {
     public @NotNull String ddevBinary = "";
     public boolean legacyBinaryMigrated = false;
+    // Inactive until the user explicitly accepts the migration prompt.
+    public @NotNull String pendingLegacyBinary = "";
+
+    public void finishBinaryMigration() {
+        this.pendingLegacyBinary = "";
+        this.legacyBinaryMigrated = true;
+    }
 
     public static @NotNull DdevWorkspaceSettings getInstance(@NotNull Project project) {
         return project.getService(DdevWorkspaceSettings.class);
@@ -31,6 +38,9 @@ public final class DdevWorkspaceSettings implements PersistentStateComponent<Dde
     @Override
     public void loadState(@NotNull DdevWorkspaceSettings state) {
         XmlSerializerUtil.copyBean(state, this);
+        if (this.pendingLegacyBinary == null || this.legacyBinaryMigrated) {
+            this.pendingLegacyBinary = "";
+        }
         if (this.ddevBinary == null) {
             this.ddevBinary = "";
         }

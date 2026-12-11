@@ -70,11 +70,8 @@ public final class DdevSettingsConfigurable implements Configurable {
             verifyBinary(newBinary);
         }
 
-        String previousBinary = workspaceSettings.ddevBinary;
-        workspaceSettings.ddevBinary = newBinary;
-        if (!newBinary.equals(previousBinary)) {
-            workspaceSettings.legacyBinaryMigrated = true;
-            settings.clearLegacyDdevBinary();
+        if (!newBinary.equals(workspaceSettings.ddevBinary)) {
+            DdevSettingsState.setConfiguredBinary(this.project, newBinary);
         }
         this.ddevSettingsComponent.setDdevBinary(newBinary);
         settings.checkForUpdates = this.ddevSettingsComponent.getCheckForUpdatedStatus();

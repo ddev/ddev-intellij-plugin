@@ -49,6 +49,17 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
         this.legacyDdevBinary = "";
     }
 
+    public static @NotNull String getConfiguredBinary(@NotNull Project project) {
+        return DdevWorkspaceSettings.getInstance(project).ddevBinary.trim();
+    }
+
+    public static void setConfiguredBinary(@NotNull Project project, @NotNull String binary) {
+        final DdevWorkspaceSettings workspace = DdevWorkspaceSettings.getInstance(project);
+        workspace.ddevBinary = binary.trim();
+        workspace.finishBinaryMigration();
+        getInstance(project).clearLegacyDdevBinary();
+    }
+
     public static @NotNull DdevSettingsState getInstance(Project project) {
         return project.getService(DdevSettingsState.class);
     }

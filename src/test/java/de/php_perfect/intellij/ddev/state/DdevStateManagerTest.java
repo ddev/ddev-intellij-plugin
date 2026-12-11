@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.xmlb.XmlSerializer;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
@@ -221,6 +222,21 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
             Assertions.assertFalse(local.legacyBinaryMigrated);
             Assertions.assertEquals(fakeCustomBinary.toString(), shared.getLegacyDdevBinary());
             Mockito.verify(notifier).notifyLegacyBinaryIgnored(fakeCustomBinary.toString());
+
+            // A settings save removes the old shared value before the user answers the prompt.
+            shared.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(shared), DdevSettingsState.class));
+            local.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(local), DdevWorkspaceSettings.class));
+            Assertions.assertEquals("", shared.getLegacyDdevBinary());
+            Assertions.assertEquals(fakeCustomBinary.toString(), local.pendingLegacyBinary);
+            Assertions.assertEquals("", DdevSettingsState.getConfiguredBinary(project));
+            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+            this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
+            ddevStateManager.reinitialize();
+            Mockito.verify(notifier, Mockito.times(2)).notifyLegacyBinaryIgnored(fakeCustomBinary.toString());
+            Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
+            DdevSettingsState.setConfiguredBinary(project, "/manual/ddev");
+            Assertions.assertEquals("", local.pendingLegacyBinary);
+            Assertions.assertTrue(local.legacyBinaryMigrated);
         } finally {
             Files.deleteIfExists(fakeCustomBinary);
             shared.clearLegacyDdevBinary();

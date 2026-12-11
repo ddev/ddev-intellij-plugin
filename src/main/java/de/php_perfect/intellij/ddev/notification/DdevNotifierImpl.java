@@ -166,17 +166,17 @@ public final class DdevNotifierImpl implements DdevNotifier {
                     .addAction(NotificationAction.createSimpleExpiring(
                             DdevIntegrationBundle.message("notification.legacyBinaryIgnored.use"),
                             () -> {
-                                final DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
-                                workspaceSettings.ddevBinary = legacyBinary;
-                                workspaceSettings.legacyBinaryMigrated = true;
-                                DdevSettingsState.getInstance(this.project).clearLegacyDdevBinary();
+                                if (DdevWorkspaceSettings.getInstance(this.project).legacyBinaryMigrated) {
+                                    return;
+                                }
+                                DdevSettingsState.setConfiguredBinary(this.project, legacyBinary);
                                 ApplicationManager.getApplication().executeOnPooledThread(
                                         () -> DdevStateManager.getInstance(this.project).reinitialize());
                             }))
                     .addAction(NotificationAction.createSimpleExpiring(
                             DdevIntegrationBundle.message("notification.legacyBinaryIgnored.ignore"),
                             () -> {
-                                DdevWorkspaceSettings.getInstance(this.project).legacyBinaryMigrated = true;
+                                DdevWorkspaceSettings.getInstance(this.project).finishBinaryMigration();
                                 DdevSettingsState.getInstance(this.project).clearLegacyDdevBinary();
                             }))
                     .addAction(NotificationAction.createSimpleExpiring(

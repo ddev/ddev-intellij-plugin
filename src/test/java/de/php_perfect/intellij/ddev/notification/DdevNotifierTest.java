@@ -126,6 +126,7 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(project);
         workspaceSettings.ddevBinary = "";
         workspaceSettings.legacyBinaryMigrated = false;
+        workspaceSettings.pendingLegacyBinary = "/opt/<custom>/ddev";
 
         NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
         Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
@@ -148,9 +149,11 @@ final class DdevNotifierTest extends BasePlatformTestCase {
 
         assertEquals("/opt/<custom>/ddev", workspaceSettings.ddevBinary);
         assertTrue(workspaceSettings.legacyBinaryMigrated);
+        assertEquals("", workspaceSettings.pendingLegacyBinary);
 
         workspaceSettings.ddevBinary = "";
         workspaceSettings.legacyBinaryMigrated = false;
+        workspaceSettings.pendingLegacyBinary = "/opt/<custom>/ddev";
 
         AnAction ignoreAction = notifications[0].getActions().get(1);
         ((NotificationAction) ignoreAction).actionPerformed(
@@ -158,6 +161,7 @@ final class DdevNotifierTest extends BasePlatformTestCase {
                 notifications[0]
         );
         assertTrue(workspaceSettings.legacyBinaryMigrated);
+        assertEquals("", workspaceSettings.pendingLegacyBinary);
         workspaceSettings.legacyBinaryMigrated = false;
     }
 
