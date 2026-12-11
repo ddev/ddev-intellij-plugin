@@ -120,6 +120,16 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void rejectsPartialProjectListsWhenDescribeFails() {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("ddev list --json-output", new ProcessOutput("""
+                {"raw":[{"name":"first","approot":"/work/one"},null]}
+                """, "Failed to describe project second", 0, false, false));
+
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listProjects("ddev", getProject()));
+    }
+
+    @Test
     void listProjects() throws CommandFailedException, IOException {
         final List<DdevProject> expected = List.of(
                 DdevProject.builder().name("alpha").appRoot("/home/user/Projects/alpha").shortRoot("~/Projects/alpha")
@@ -187,6 +197,7 @@ final class DdevImplTest extends BasePlatformTestCase {
                 .name("acol")
                 .docroot("public")
                 .type("php")
+                .webserverType("apache-fpm")
                 .phpVersion("8.1")
                 .status(Description.Status.STOPPED)
                 .services(new HashMap<>())

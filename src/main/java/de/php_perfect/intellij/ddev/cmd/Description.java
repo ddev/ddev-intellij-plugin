@@ -26,6 +26,8 @@ public class Description {
 
     private final @Nullable String type;
 
+    private final @Nullable String webserverType;
+
     private final @Nullable String phpVersion;
 
     private final @Nullable Status status;
@@ -54,6 +56,7 @@ public class Description {
         this.name = builder.name;
         this.docroot = builder.docroot;
         this.type = builder.type;
+        this.webserverType = builder.webserverType;
         this.phpVersion = builder.phpVersion;
         this.status = builder.status;
         this.mailHogHttpsUrl = builder.mailHogHttpsUrl;
@@ -73,6 +76,7 @@ public class Description {
         private @Nullable String name;
         private @Nullable String docroot;
         private @Nullable String type;
+        private @Nullable String webserverType;
         private @Nullable String phpVersion;
         private @Nullable Status status;
         private @Nullable String mailHogHttpsUrl;
@@ -97,6 +101,11 @@ public class Description {
 
         public Builder name(@Nullable String name) {
             this.name = name;
+            return this;
+        }
+
+        public Builder webserverType(@Nullable String webserverType) {
+            this.webserverType = webserverType;
             return this;
         }
 
@@ -162,6 +171,10 @@ public class Description {
         return this.type;
     }
 
+    public @Nullable String getWebserverType() {
+        return this.webserverType;
+    }
+
     public @Nullable String getPhpVersion() {
         return this.phpVersion;
     }
@@ -217,12 +230,12 @@ public class Description {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         Description that = (Description) o;
-        return Objects.equals(getName(), that.getName()) && Objects.equals(getDocroot(), that.getDocroot()) && Objects.equals(getType(), that.getType()) && Objects.equals(getPhpVersion(), that.getPhpVersion()) && getStatus() == that.getStatus() && Objects.equals(getMailHogHttpsUrl(), that.getMailHogHttpsUrl()) && Objects.equals(getMailHogHttpUrl(), that.getMailHogHttpUrl()) && Objects.equals(getMailpitHttpsUrl(), that.getMailpitHttpsUrl()) && Objects.equals(getMailpitHttpUrl(), that.getMailpitHttpUrl()) && Objects.equals(getServices(), that.getServices()) && Objects.equals(getDatabaseInfo(), that.getDatabaseInfo()) && Objects.equals(getPrimaryUrl(), that.getPrimaryUrl());
+        return Objects.equals(getName(), that.getName()) && Objects.equals(getDocroot(), that.getDocroot()) && Objects.equals(getType(), that.getType()) && Objects.equals(getWebserverType(), that.getWebserverType()) && Objects.equals(getPhpVersion(), that.getPhpVersion()) && getStatus() == that.getStatus() && Objects.equals(getMailHogHttpsUrl(), that.getMailHogHttpsUrl()) && Objects.equals(getMailHogHttpUrl(), that.getMailHogHttpUrl()) && Objects.equals(getMailpitHttpsUrl(), that.getMailpitHttpsUrl()) && Objects.equals(getMailpitHttpUrl(), that.getMailpitHttpUrl()) && Objects.equals(getServices(), that.getServices()) && Objects.equals(getDatabaseInfo(), that.getDatabaseInfo()) && Objects.equals(getPrimaryUrl(), that.getPrimaryUrl());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getName(), getDocroot(), getType(), getPhpVersion(), getStatus(), getMailHogHttpsUrl(), getMailHogHttpUrl(), getMailpitHttpsUrl(), getMailpitHttpUrl(), getServices(), getDatabaseInfo(), getPrimaryUrl());
+        return Objects.hash(getName(), getDocroot(), getType(), getWebserverType(), getPhpVersion(), getStatus(), getMailHogHttpsUrl(), getMailHogHttpUrl(), getMailpitHttpsUrl(), getMailpitHttpUrl(), getServices(), getDatabaseInfo(), getPrimaryUrl());
     }
 
     @Override
@@ -231,6 +244,7 @@ public class Description {
                 "name='" + name + '\'' +
                 ", docroot='" + docroot + '\'' +
                 ", type='" + type + '\'' +
+                ", webserverType='" + webserverType + '\'' +
                 ", phpVersion='" + phpVersion + '\'' +
                 ", status=" + status +
                 ", mailHogHttpsUrl='" + mailHogHttpsUrl + '\'' +

@@ -93,6 +93,10 @@ public final class DdevImpl implements Ddev {
         final List<DdevProject> projects = Objects.requireNonNullElse(
                 executeNullable(binary, List.of("list"), type, project, STATUS_COMMAND_TIMEOUT, null),
                 List.of());
+        // A failed pre-describe hook can leave a null entry even with a successful list exit.
+        if (projects.stream().anyMatch(Objects::isNull)) {
+            throw new CommandFailedException("DDEV returned an incomplete project list");
+        }
         return projects.stream()
                 .map(item -> item.withAppRoot(WslAware.toHostPath(item.getAppRoot(), project.getBasePath())))
                 .toList();

@@ -23,7 +23,7 @@ final class DdevConfigFilesTest {
     }
 
     @Test
-    void prefersNginxWhenBothGeneratedConfigsExist() throws Exception {
+    void selectsTheEffectiveWebserverWhenBothGeneratedConfigsExist() throws Exception {
         final Path nginx = Files.createDirectories(this.projectRoot.resolve(".ddev/nginx_full"))
                 .resolve("nginx-site.conf");
         Files.createFile(nginx);
@@ -31,6 +31,12 @@ final class DdevConfigFilesTest {
                 .resolve("apache-site.conf");
         Files.createFile(apache);
 
-        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot)).isEqualTo(nginx);
+        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, "apache-fpm")).isEqualTo(apache);
+        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, "nginx-fpm")).isEqualTo(nginx);
+        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, "generic")).isNull();
+        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, null)).isEqualTo(nginx);
+        Files.delete(nginx);
+        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, "nginx-fpm")).isNull();
+        assertThat(DdevConfigFiles.findWebserverConfig(this.projectRoot, null)).isEqualTo(apache);
     }
 }

@@ -32,14 +32,21 @@ public final class DdevConfigFiles {
         return ini;
     }
 
-    public static @Nullable Path findWebserverConfig(@NotNull Path projectRoot) {
+    public static @Nullable Path findWebserverConfig(@NotNull Path projectRoot, @Nullable String webserverType) {
         final Path nginx = projectRoot.resolve(".ddev/nginx_full/nginx-site.conf");
 
+        final Path apache = projectRoot.resolve(".ddev/apache/apache-site.conf");
+        // DDEV generates both files regardless of the active server.
+        if (webserverType != null && !webserverType.isBlank()) {
+            return switch (webserverType) {
+                case "apache-fpm", "apache-cgi" -> Files.isRegularFile(apache) ? apache : null;
+                case "nginx-fpm" -> Files.isRegularFile(nginx) ? nginx : null;
+                default -> null;
+            };
+        }
         if (Files.isRegularFile(nginx)) {
             return nginx;
         }
-
-        final Path apache = projectRoot.resolve(".ddev/apache/apache-site.conf");
         return Files.isRegularFile(apache) ? apache : null;
     }
 }
