@@ -34,9 +34,19 @@ final class HomebrewTest {
         // Without Cellar/ddev, brew is not managing DDEV.
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), brewDdev.toString())).isNull();
 
-        // Once Cellar/ddev exists, brew manages only the DDEV binary inside its own prefix.
-        Files.createDirectories(prefix.resolve("Cellar/ddev"));
+        final Path keg = Files.createDirectories(prefix.resolve("Cellar/ddev/1.25.6/bin")).resolve("ddev");
+        Files.createFile(keg);
+        Files.setPosixFilePermissions(keg, PosixFilePermissions.fromString("rwx------"));
+        Files.createDirectories(customDdev.getParent());
+        Files.copy(keg, customDdev);
+        Files.createSymbolicLink(brewDdev, customDdev);
+        assertThat(Homebrew.findManagingDdev(List.of(brew), brewDdev.toString())).isNull();
+        assertThat(Homebrew.findInstalledDdev(brew.toString())).isNull();
+
+        Files.delete(brewDdev);
+        Files.createSymbolicLink(brewDdev, keg);
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), brewDdev.toString())).isEqualTo(brew.toString());
+        assertThat(Homebrew.findManagingDdev(List.of(brew), keg.toString())).isEqualTo(brew.toString());
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), customDdev.toString())).isNull();
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), null)).isNull();
         assertThat(Homebrew.findManagingDdev(List.of(missing, brew), "bad\0path")).isNull();
@@ -45,10 +55,6 @@ final class HomebrewTest {
         final Path brewDir = Files.createDirectories(this.temp.resolve("dir-brew/bin/brew"));
         assertThat(Homebrew.find(List.of(brewDir))).isNull();
 
-        // Installed ddev sibling is returned only when present and executable.
-        assertThat(Homebrew.findInstalledDdev(brew.toString())).isNull();
-        Files.writeString(brewDdev, "#!/bin/sh\n");
-        Files.setPosixFilePermissions(brewDdev, PosixFilePermissions.fromString("rwx------"));
         assertThat(Homebrew.findInstalledDdev(brew.toString())).isEqualTo(brewDdev.toString());
         assertThat(Homebrew.findInstalledDdev("bad\0path")).isNull();
     }

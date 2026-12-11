@@ -40,7 +40,7 @@ final class InstallersTest extends BasePlatformTestCase {
         this.runner = Mockito.mock(Runner.class);
         this.stateManager = Mockito.mock(DdevStateManager.class);
         this.binaryLocator = Mockito.mock(BinaryLocator.class);
-        DdevSettingsState.getInstance(getProject()).ddevBinary = "";
+        DdevSettingsState.setConfiguredBinary(getProject(), "");
         ServiceContainerUtil.replaceService(getProject(), Runner.class, this.runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(getProject(), DdevStateManager.class, this.stateManager, getTestRootDisposable());
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BinaryLocator.class, this.binaryLocator, getTestRootDisposable());
@@ -86,7 +86,9 @@ final class InstallersTest extends BasePlatformTestCase {
         final Path brew = binDir.resolve("brew");
         final Path ddev = binDir.resolve("ddev");
         Files.writeString(brew, "#!/bin/sh\n");
-        Files.writeString(ddev, "#!/bin/sh\n");
+        final Path keg = Files.createDirectories(tempDir.resolve("Cellar/ddev/1.25.6/bin")).resolve("ddev");
+        Files.writeString(keg, "#!/bin/sh\n");
+        Files.createSymbolicLink(ddev, keg);
         Files.setPosixFilePermissions(brew, PosixFilePermissions.fromString("rwx------"));
         Files.setPosixFilePermissions(ddev, PosixFilePermissions.fromString("rwx------"));
 
@@ -107,7 +109,7 @@ final class InstallersTest extends BasePlatformTestCase {
 
             callback.getValue().run();
             assertThat(reinitialized.await(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(DdevSettingsState.getInstance(getProject()).ddevBinary).isEqualTo(ddev.toString());
+            assertThat(DdevSettingsState.getConfiguredBinary(getProject())).isEqualTo(ddev.toString());
             Mockito.verify(this.stateManager, Mockito.never()).initialize();
         }
     }

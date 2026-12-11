@@ -55,8 +55,8 @@ public final class Homebrew {
         }
         final Path activePath;
         try {
-            activePath = normalizePath(Path.of(activeDdevBinary));
-        } catch (InvalidPathException ignored) {
+            activePath = Path.of(activeDdevBinary).toRealPath();
+        } catch (IOException | InvalidPathException ignored) {
             return null;
         }
         for (final Path brew : candidates) {
@@ -76,8 +76,9 @@ public final class Homebrew {
     public static @Nullable String findInstalledDdev(@NotNull String brewBinary) {
         try {
             final Path sibling = Path.of(brewBinary).resolveSibling("ddev");
-            return isExecutableFile(sibling) ? sibling.toString() : null;
-        } catch (InvalidPathException ignored) {
+            final Path prefix = sibling.getParent() == null ? null : sibling.getParent().getParent();
+            return prefix != null && belongsToPrefix(sibling.toRealPath(), prefix) ? sibling.toString() : null;
+        } catch (IOException | InvalidPathException ignored) {
             return null;
         }
     }
@@ -87,16 +88,11 @@ public final class Homebrew {
     }
 
     private static boolean belongsToPrefix(@NotNull Path activePath, @NotNull Path prefix) {
-        final Path brewDdev = normalizePath(prefix.resolve("bin").resolve("ddev"));
-        final Path cellarDdev = normalizePath(prefix.resolve("Cellar").resolve("ddev"));
-        return activePath.equals(brewDdev) || activePath.startsWith(cellarDdev);
-    }
-
-    private static @NotNull Path normalizePath(@NotNull Path path) {
         try {
-            return path.toRealPath();
+            // bin/ddev can be a manually installed executable or a link outside Homebrew.
+            return isExecutableFile(activePath) && activePath.startsWith(prefix.resolve("Cellar/ddev").toRealPath());
         } catch (IOException ignored) {
-            return path.toAbsolutePath().normalize();
+            return false;
         }
     }
 }

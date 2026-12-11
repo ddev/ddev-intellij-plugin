@@ -42,7 +42,7 @@ public final class Installers {
     private static void activateInstalledDdev(@NotNull Project project, @NotNull String brewBinary) {
         final String installedDdev = Homebrew.findInstalledDdev(brewBinary);
         if (BinaryLocator.getInstance().findInPath(project) == null && installedDdev != null) {
-            DdevSettingsState.getInstance(project).ddevBinary = installedDdev;
+            DdevSettingsState.setConfiguredBinary(project, installedDdev);
             DdevStateManager.getInstance(project).reinitialize();
             return;
         }
