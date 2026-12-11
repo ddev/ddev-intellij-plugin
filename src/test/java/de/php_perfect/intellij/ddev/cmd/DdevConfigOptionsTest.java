@@ -54,4 +54,27 @@ final class DdevConfigOptionsTest {
         assertThat(options.projectTypes()).contains("asterios", "drupal6", "drupal12");
         assertThat(options.databases()).contains("mariadb:12.3", "postgres:18");
     }
+
+    @Test
+    void fillsEmptyCategoriesFromDefaultsForOlderDdevSchemas() {
+        final String legacySchema = """
+                {
+                  "properties": {
+                    "type": {"enum": ["php", "wordpress"]},
+                    "php_version": {"enum": ["8.2", "8.3"]},
+                    "webserver_type": {"enum": ["nginx-fpm"]},
+                    "nodejs_version": {"type": "string"},
+                    "database": {"type": "object"}
+                  }
+                }
+                """;
+        final DdevConfigOptions fallback = DdevConfigOptionsLoader.loadBundledFallback();
+        final DdevConfigOptions parsed = DdevConfigOptions.parse(legacySchema).withDefaults(fallback);
+
+        assertThat(parsed.projectTypes()).containsExactly("php", "wordpress");
+        assertThat(parsed.phpVersions()).containsExactly("8.3", "8.2");
+        assertThat(parsed.webserverTypes()).containsExactly("nginx-fpm");
+        assertThat(parsed.nodejsVersions()).isEqualTo(fallback.nodejsVersions()).isNotEmpty();
+        assertThat(parsed.databases()).isEqualTo(fallback.databases()).isNotEmpty();
+    }
 }

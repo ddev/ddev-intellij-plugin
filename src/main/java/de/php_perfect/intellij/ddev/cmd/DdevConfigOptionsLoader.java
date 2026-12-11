@@ -70,7 +70,8 @@ public final class DdevConfigOptionsLoader {
 
         final String url = String.format(SCHEMA_URL_TEMPLATE, tag);
         try {
-            final DdevConfigOptions loaded = DdevConfigOptions.parse(this.fetcher.fetch(url, indicator));
+            final DdevConfigOptions loaded = DdevConfigOptions.parse(this.fetcher.fetch(url, indicator))
+                    .withDefaults(getBundledFallback());
             final DdevConfigOptions previous = this.cachedByTag.putIfAbsent(tag, loaded);
             return previous != null ? previous : loaded;
         } catch (ProcessCanceledException exception) {

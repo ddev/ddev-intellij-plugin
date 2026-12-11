@@ -119,6 +119,29 @@ final class DdevConfigOptionsLoaderTest extends BasePlatformTestCase {
     }
 
     @Test
+    void fallsBackPerCategoryWhenOlderSchemaOmitsEnums() {
+        final String legacySchema = """
+                {
+                  "properties": {
+                    "type": { "enum": ["php", "drupal11"] },
+                    "php_version": { "enum": ["8.2", "8.4"] },
+                    "webserver_type": { "enum": ["nginx-fpm"] },
+                    "nodejs_version": { "type": "string" },
+                    "database": { "type": "object" }
+                  }
+                }
+                """;
+        final DdevConfigOptionsLoader loader = new DdevConfigOptionsLoader((url, indicator) -> legacySchema);
+
+        final DdevConfigOptions loaded = loader.load(new Version("1.25.0"), new EmptyProgressIndicator());
+
+        assertThat(loaded.projectTypes()).containsExactly("php", "drupal11");
+        assertThat(loaded.phpVersions()).containsExactly("8.4", "8.2");
+        assertThat(loaded.nodejsVersions()).isNotEmpty();
+        assertThat(loaded.databases()).isNotEmpty();
+    }
+
+    @Test
     void providesApplicationServiceInstance() {
         assertThat(DdevConfigOptionsLoader.getInstance()).isNotNull();
     }

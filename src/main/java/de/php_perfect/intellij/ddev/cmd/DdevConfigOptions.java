@@ -42,6 +42,16 @@ public record DdevConfigOptions(
         return new DdevConfigOptions(projectTypes, phpVersions, nodejsVersions, webserverTypes, databases);
     }
 
+    @NotNull DdevConfigOptions withDefaults(@NotNull DdevConfigOptions defaults) {
+        return new DdevConfigOptions(
+                this.projectTypes.isEmpty() ? defaults.projectTypes() : this.projectTypes,
+                this.phpVersions.isEmpty() ? defaults.phpVersions() : this.phpVersions,
+                this.nodejsVersions.isEmpty() ? defaults.nodejsVersions() : this.nodejsVersions,
+                this.webserverTypes.isEmpty() ? defaults.webserverTypes() : this.webserverTypes,
+                this.databases.isEmpty() ? defaults.databases() : this.databases
+        );
+    }
+
     static @NotNull DdevConfigOptions parseSnapshot(@NotNull String json) {
         final JsonObject snapshot = JsonParser.parseString(json).getAsJsonObject();
         return new DdevConfigOptions(
@@ -54,23 +64,33 @@ public record DdevConfigOptions(
     }
 
     private static @NotNull List<String> parseNodejsVersions(@Nullable JsonObject nodejs) {
-        if (nodejs == null || !nodejs.has("anyOf")) {
+        if (nodejs == null) {
+            return List.of();
+        }
+        if (nodejs.has("enum")) {
+            return sortNodejsVersions(enumValues(nodejs));
+        }
+        if (!nodejs.has("anyOf")) {
             return List.of();
         }
 
         for (final JsonElement choice : nodejs.getAsJsonArray("anyOf")) {
             if (choice.isJsonObject() && choice.getAsJsonObject().has("enum")) {
-                final List<String> values = enumValues(choice.getAsJsonObject()).stream()
-                        .filter(value -> !value.isBlank())
-                        .toList();
-                final List<String> result = new ArrayList<>();
-                result.addAll(values.stream().filter(value -> value.chars().allMatch(Character::isDigit)).toList().reversed());
-                result.addAll(values.stream().filter(value -> !value.chars().allMatch(Character::isDigit)).toList());
-                return result;
+                return sortNodejsVersions(enumValues(choice.getAsJsonObject()));
             }
         }
 
         return List.of();
+    }
+
+    private static @NotNull List<String> sortNodejsVersions(@NotNull List<String> raw) {
+        final List<String> values = raw.stream()
+                .filter(value -> !value.isBlank())
+                .toList();
+        final List<String> result = new ArrayList<>();
+        result.addAll(values.stream().filter(value -> value.chars().allMatch(Character::isDigit)).toList().reversed());
+        result.addAll(values.stream().filter(value -> !value.chars().allMatch(Character::isDigit)).toList());
+        return result;
     }
 
     private static @NotNull List<String> parseDatabases(@Nullable JsonObject database) {
