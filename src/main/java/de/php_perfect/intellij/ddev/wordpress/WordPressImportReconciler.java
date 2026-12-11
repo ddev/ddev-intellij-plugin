@@ -34,7 +34,7 @@ public final class WordPressImportReconciler {
     private static final int COMMAND_TIMEOUT = 300_000;
     private static final String REGEX_SPECIAL = ".\\+*?[^]$(){}=!<>|:-";
     // An origin ends where the hostname or path segment ends; "example.com." at the end of a sentence still matches.
-    private static final String ORIGIN_END = "(?![\\w-]|\\.\\w)";
+    private static final String ORIGIN_END = "(?![\\w@-]|\\.\\w|:\\d)";
     // Read evaluated configuration (including wp-config-ddev.php) before WordPress needs its tables.
     private static final String PREFIX_COMMAND = "WP_CLI::add_command('ddev-integration-prefix', "
             + "static function () { WP_CLI::line($GLOBALS['table_prefix']); }, "
@@ -191,15 +191,20 @@ public final class WordPressImportReconciler {
 
     static @Nullable String detectPrefix(@NotNull List<String> tables) {
         final Set<String> normalized = tables.stream().map(String::trim).collect(Collectors.toSet());
-        // Pick the shortest valid prefix so WordPress multisite tables (e.g. wp_2_options)
-        // never shadow the root prefix (wp_options).
-        return normalized.stream()
+        final List<String> candidates = normalized.stream()
                 .filter(table -> table.endsWith(TABLE_OPTIONS))
                 .map(table -> table.substring(0, table.length() - TABLE_OPTIONS.length()))
                 .filter(prefix -> SAFE_IDENTIFIER.matcher(prefix).matches()
                         && normalized.contains(prefix + "posts"))
-                .min(Comparator.comparingInt(String::length).thenComparing(Comparator.naturalOrder()))
-                .orElse(null);
+                .sorted(Comparator.comparingInt(String::length))
+                .toList();
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        // Only a single installation (possibly with numbered multisite tables) is unambiguous.
+        final String root = candidates.getFirst();
+        final Pattern subsite = Pattern.compile(Pattern.quote(root) + "\\d+_");
+        return candidates.stream().skip(1).allMatch(prefix -> subsite.matcher(prefix).matches()) ? root : null;
     }
 
     static @NotNull String buildPrefixRenameSql(@NotNull List<String> tables, @NotNull String from,

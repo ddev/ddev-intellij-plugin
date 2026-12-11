@@ -176,6 +176,10 @@ public final class WordPressConfigManager {
             throw new IOException("No wp-config.php found in " + projectRoot);
         }
 
+        if (!config.toRealPath().startsWith(projectRoot.toRealPath())) {
+            throw new IOException("WordPress configuration outside project: " + config);
+        }
+
         if (project != null && ApplicationManager.getApplication() != null) {
             final UpdateResult documentResult = tryUpdateViaDocument(project, config, mode);
             if (documentResult != null) {
@@ -286,7 +290,7 @@ public final class WordPressConfigManager {
             return false;
         }
         final String trimmed = value.trim();
-        if ("true".equalsIgnoreCase(trimmed)) {
+        if ("true".equalsIgnoreCase(trimmed) || "1".equals(trimmed)) {
             return true;
         }
         // In WordPress, WP_DEBUG_LOG accepts a non-empty file path string as a truthy value.
@@ -301,7 +305,7 @@ public final class WordPressConfigManager {
 
     private static boolean isFalse(@NotNull List<String> contents, @NotNull String name) {
         final String value = constantValue(contents, name);
-        return value != null && "false".equalsIgnoreCase(value.trim());
+        return value != null && ("false".equalsIgnoreCase(value.trim()) || "0".equals(value.trim()));
     }
 
     private static @Nullable String constantValue(@NotNull List<String> contents, @NotNull String name) {
@@ -361,7 +365,7 @@ public final class WordPressConfigManager {
                 + "(?:if\\s*\\(\\s*!\\s*defined\\s*\\(\\s*(['\"])" + quotedName + "\\1\\s*\\)\\s*\\)\\s*(?:\\{\\s*)?)?"
                 + "(?<statement>(?:defined\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*\\)\\s*\\|\\|\\s*)?"
                 + "define\\s*\\(\\s*(['\"])" + quotedName + "\\4\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;)"
-                + "(?=[\\t ]*(?://|/\\*|\\}|\\R|$))");
+                + "(?=[\\t ]*(?://|#|/\\*|\\}|\\R|$))");
     }
 
     private static @NotNull String insertDefinition(@NotNull String content, @NotNull String definition) {

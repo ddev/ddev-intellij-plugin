@@ -13,6 +13,17 @@ final class WordPressConfigManagerTest {
     private Path projectRoot;
 
     @Test
+    void updatesDebugConstantWithTrailingPhpHashComment() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        Files.writeString(config, "<?php\ndefine( 'WP_DEBUG', false ); # local setting\n"
+                + "require_once ABSPATH . 'wp-settings.php';\n");
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config))
+                .containsOnlyOnce("WP_DEBUG")
+                .contains("true", "# local setting");
+    }
+
+    @Test
     void overridesTheDdevDefaultsInWpConfigAndLeavesTheGeneratedFileAlone() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config.php");
         Files.writeString(config, """
@@ -265,5 +276,23 @@ final class WordPressConfigManagerTest {
                 .isEqualTo(new WordPressConfigManager.DebugState(false, false));
         WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
         assertThat(Files.readString(config)).startsWith(examples + "define('WP_DEBUG', true);");
+    }
+
+    @Test
+    void readsNumericDebugSettings() throws Exception {
+        Files.writeString(this.projectRoot.resolve("wp-config.php"),
+                "<?php\ndefine('WP_DEBUG', 1);\ndefine('WP_DEBUG_LOG', 1);\ndefine('WP_DEBUG_DISPLAY', 0);\n");
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, true));
+    }
+
+    @Test
+    void refusesToWriteToAConfigOutsideTheProject() throws Exception {
+        Path site = Files.createDirectory(this.projectRoot.resolve("site"));
+        Path config = Files.writeString(this.projectRoot.resolve("wp-config.php"), "<?php\n");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                WordPressConfigManager.setDebugMode(site, "..", WordPressConfigManager.DebugMode.ENABLED))
+                .isInstanceOf(java.io.IOException.class);
+        assertThat(config).hasContent("<?php\n");
     }
 }

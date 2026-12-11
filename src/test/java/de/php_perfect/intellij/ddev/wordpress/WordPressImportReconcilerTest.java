@@ -18,6 +18,13 @@ import static org.mockito.Mockito.*;
 
 final class WordPressImportReconcilerTest {
     @Test
+    void leavesOtherPortsOnTheSameHostAlone() {
+        assertThat(apply("https://example.com", "https://local.ddev.site:8443",
+                "https://example.com/foo https://example.com:9000/api //example.com:9000/api"))
+                .isEqualTo("https://local.ddev.site:8443/foo https://example.com:9000/api //example.com:9000/api");
+    }
+
+    @Test
     void detectsPrefixOnlyForAWordPressTableSetAndPrefersRootOnMultisite() {
         assertThat(WordPressImportReconciler.detectPrefix(List.of(
                 "client_options", "client_posts", "client_users"))).isEqualTo("client_");
@@ -211,5 +218,17 @@ final class WordPressImportReconcilerTest {
         assertThat(settings.wordpressUrlImportPolicy).isEqualTo("Never");
         WordPressImportReconciler.persistPolicyChoice(settings, 1, false);
         assertThat(settings.wordpressUrlImportPolicy).isEqualTo("Never");
+    }
+
+    @Test
+    void skipsUnrelatedInstallationsWhenChoosingATablePrefix() {
+        assertThat(WordPressImportReconciler.detectPrefix(List.of(
+                "wp_options", "wp_posts", "client_options", "client_posts"))).isNull();
+    }
+
+    @Test
+    void preservesOriginsInUserInfo() {
+        assertThat(apply("https://example.com", "https://local.ddev.site", "https://example.com@other.test"))
+                .isEqualTo("https://example.com@other.test");
     }
 }

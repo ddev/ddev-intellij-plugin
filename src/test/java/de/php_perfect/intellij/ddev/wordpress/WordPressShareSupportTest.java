@@ -259,4 +259,25 @@ final class WordPressShareSupportTest {
         }
         assertThat(Files.readString(config)).isEqualTo(original);
     }
+
+    @Test
+    void retainsRecoveryDataWhenAPlaceholderIsMissingOrDuplicated() throws Exception {
+        final String original = "<?php\ndefine('WP_HOME', 'https://local.test');\n";
+        final Path config = Files.writeString(this.projectRoot.resolve("wp-config.php"), original);
+        final Path state = this.projectRoot.resolve(".ddev/.ddev-intellij-share-state.json");
+        final var session = WordPressShareSupport.start(this.projectRoot, "https://demo.example.test");
+        assertThat(session).isNotNull();
+        final String active = Files.readString(config);
+        final String placeholder = active.lines().filter(line -> line.contains(":0 */;")).findFirst().orElseThrow();
+        Files.writeString(config, active.replace(placeholder, ""));
+        session.close();
+        assertThat(state).exists();
+        Files.writeString(config, active + placeholder);
+        WordPressShareSupport.restoreStaleSession(this.projectRoot);
+        assertThat(state).exists();
+        Files.writeString(config, active);
+        WordPressShareSupport.restoreStaleSession(this.projectRoot);
+        assertThat(state).doesNotExist();
+        assertThat(config).hasContent(original);
+    }
 }

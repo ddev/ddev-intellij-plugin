@@ -199,13 +199,16 @@ public final class WordPressShareSupport {
             cause.addSuppressed(rollback);
         }
         try {
-            if (!pluginExisted) {
+            if (!pluginExisted && Files.exists(plugin)) {
                 Files.deleteIfExists(plugin);
             } else if (originalPlugin != null) {
                 Files.write(plugin, originalPlugin);
             }
         } catch (IOException rollback) {
             cause.addSuppressed(rollback);
+        }
+        if (cause.getSuppressed().length != 0) {
+            return;
         }
         try {
             Files.deleteIfExists(stateFile);
@@ -234,6 +237,11 @@ public final class WordPressShareSupport {
         Files.writeString(stateFile, GSON.toJson(state), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
     }
 
+    private static boolean appearsOnce(@NotNull String text, @NotNull String token) {
+        final int index = text.indexOf(token);
+        return index >= 0 && index == text.lastIndexOf(token);
+    }
+
     private static boolean restoreFiles(@NotNull Path config, @NotNull Map<String, String> replacements,
                                         @NotNull Path plugin, byte @Nullable [] originalPlugin) throws IOException {
         if (!Files.isRegularFile(config)) {
@@ -245,7 +253,7 @@ public final class WordPressShareSupport {
                 .filter(entry -> "".equals(entry.getValue()) && entry.getKey() != null
                         && entry.getKey().stripLeading().startsWith("/* DDEV share ")
                         && entry.getKey().contains("define( 'WP_SHARED_URL'")
-                        && current.contains(entry.getKey()))
+                        && appearsOnce(current, entry.getKey()))
                 .map(Map.Entry::getKey).findFirst().orElse(null);
         if (definitions == null) {
             return false;
@@ -256,7 +264,8 @@ public final class WordPressShareSupport {
             if (definitions.equals(entry.getKey())) {
                 continue;
             }
-            if (entry.getKey() == null || !entry.getKey().startsWith(marker + ":") || entry.getValue() == null) {
+            if (entry.getKey() == null || !entry.getKey().startsWith(marker + ":") || entry.getValue() == null
+                    || !appearsOnce(current, entry.getKey())) {
                 return false;
             }
             restored = restored.replace(entry.getKey(), entry.getValue());
