@@ -16,7 +16,7 @@ final class CommandLineRedactorTest {
         final String description = CommandLineRedactor.describe(commandLine);
 
         assertThat(description).contains("--admin_password=<redacted>", "--token <redacted>")
-                .contains("https://user:<redacted>@example.com/packages")
+                .contains("https://<redacted>@example.com/packages")
                 .doesNotContain("correct horse", "secret-token", "repository-secret");
     }
 
@@ -42,7 +42,7 @@ final class CommandLineRedactorTest {
                 .contains("API_KEY=<redacted>")
                 .contains("APP_ENV=local")
                 .contains("PWD=/var/www/html")
-                .contains("mysql://admin:<redacted>@127.0.0.1:3306/app")
+                .contains("mysql://<redacted>@127.0.0.1:3306/app")
                 .contains("https://<redacted>@github.com/ddev/repo.git")
                 .contains("https://example.com/no-creds")
                 .doesNotContain("SECRET", "env-secret", "tok-123", "key-456", "p@ss@word", "ghp_onlytoken");
@@ -106,7 +106,7 @@ final class CommandLineRedactorTest {
                 .contains("--password=<redacted>")
                 .contains("--token <redacted>")
                 .contains("--dbpassword=<redacted>")
-                .contains("https://user:<redacted>@example.com/repo")
+                .contains("https://<redacted>@example.com/repo")
                 .doesNotContain("db-super-secret", "tok-999", "flag-secret", "next-secret", "suffix-secret", "url-secret");
     }
 
@@ -131,7 +131,7 @@ final class CommandLineRedactorTest {
         final String description = CommandLineRedactor.describe(commandLine);
 
         assertThat(description)
-                .contains("https://user:<redacted>@host")
+                .contains("https://<redacted>@host")
                 .contains("other@bar")
                 .doesNotContain("pass");
     }
@@ -196,7 +196,7 @@ final class CommandLineRedactorTest {
                 "curl -H 'Authorization: Bearer tok-xyz' -u alice:curl-pass 'https://u:p,a;s)s@host/api' && "
                         + "psql 'host=db user=pg password=pg-secret'");
         assertThat(CommandLineRedactor.describe(curlAndPsql))
-                .contains("Authorization: <redacted>", "-u <redacted>", "https://u:<redacted>@host/api",
+                .contains("Authorization: <redacted>", "-u <redacted>", "https://<redacted>@host/api",
                         "host=db user=pg password=<redacted>")
                 .doesNotContain("tok-xyz", "curl-pass", "p,a;s)s", "pg-secret");
     }
@@ -220,8 +220,16 @@ final class CommandLineRedactorTest {
                 "--url=https://alice:p=ss@example.test/?id=123&api_key=another&token=last");
 
         assertThat(CommandLineRedactor.describe(command))
-                .contains("user:<redacted>@example.test/?token=<redacted>",
-                        "alice:<redacted>@example.test/?id=123&api_key=<redacted>&token=<redacted>")
+                .contains("<redacted>@example.test/?token=<redacted>",
+                        "<redacted>@example.test/?id=123&api_key=<redacted>&token=<redacted>")
                 .doesNotContain("dummy123", "sample", "p=ss", "another", "last");
+    }
+
+    @Test
+    void hidesTokensInTheUsernamePosition() {
+        var command = new GeneralCommandLine("ddev", "exec", "--", "git", "clone",
+                "https://SAMPLE_TOKEN:x-oauth-basic@example.invalid/org/repo.git");
+        assertThat(CommandLineRedactor.describe(command)).contains("https://<redacted>@example.invalid/org/repo.git")
+                .doesNotContain("SAMPLE_TOKEN", "x-oauth-basic");
     }
 }
