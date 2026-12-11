@@ -73,6 +73,15 @@ public final class Homebrew {
         return null;
     }
 
+    public static @Nullable String findInstalledDdev(@NotNull String brewBinary) {
+        try {
+            final Path sibling = Path.of(brewBinary).resolveSibling("ddev");
+            return isExecutableFile(sibling) ? sibling.toString() : null;
+        } catch (InvalidPathException ignored) {
+            return null;
+        }
+    }
+
     private static boolean isExecutableFile(@NotNull Path path) {
         return Files.isRegularFile(path) && Files.isExecutable(path);
     }

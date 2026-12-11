@@ -5,7 +5,9 @@ import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
 import de.php_perfect.intellij.ddev.cmd.Runner;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.util.Homebrew;
 import org.jetbrains.annotations.NotNull;
@@ -28,13 +30,23 @@ public final class Installers {
                     DdevIntegrationBundle.message("ddev.run.installDdev"),
                     () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
                         if (!project.isDisposed()) {
-                            // Call initialize() (not reinitialize()) so PATH autodetection runs after install.
-                            DdevStateManager.getInstance(project).initialize();
+                            activateInstalledDdev(project, brew);
                         }
                     }));
             return;
         }
 
         BrowserUtil.browse(DDEV_INSTALL_DOCS);
+    }
+
+    private static void activateInstalledDdev(@NotNull Project project, @NotNull String brewBinary) {
+        final String installedDdev = Homebrew.findInstalledDdev(brewBinary);
+        if (BinaryLocator.getInstance().findInPath(project) == null && installedDdev != null) {
+            DdevSettingsState.getInstance(project).ddevBinary = installedDdev;
+            DdevStateManager.getInstance(project).reinitialize();
+            return;
+        }
+        // Call initialize() so PATH autodetection runs after install.
+        DdevStateManager.getInstance(project).initialize();
     }
 }

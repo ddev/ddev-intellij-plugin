@@ -44,5 +44,12 @@ final class HomebrewTest {
         // Directories must not be treated as executable brew binaries.
         final Path brewDir = Files.createDirectories(this.temp.resolve("dir-brew/bin/brew"));
         assertThat(Homebrew.find(List.of(brewDir))).isNull();
+
+        // Installed ddev sibling is returned only when present and executable.
+        assertThat(Homebrew.findInstalledDdev(brew.toString())).isNull();
+        Files.writeString(brewDdev, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(brewDdev, PosixFilePermissions.fromString("rwx------"));
+        assertThat(Homebrew.findInstalledDdev(brew.toString())).isEqualTo(brewDdev.toString());
+        assertThat(Homebrew.findInstalledDdev("bad\0path")).isNull();
     }
 }
