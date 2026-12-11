@@ -17,6 +17,7 @@ import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -77,14 +78,12 @@ public final class DdevRunnerImpl implements DdevRunner {
         final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project).withParameters(FLAG_YES);
 
         final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        if (settings.omitSnapshotOnDelete || settings.deleteDdevFolderOnDelete) {
-            commandLine.addParameters(FLAG_OMIT_SNAPSHOT);
-        }
+        commandLine.addParameter(deleteSnapshotFlag(settings));
 
         final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
         runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (deleteDdevFolder) {
-                this.deleteDdevFolder(project.getBasePath());
+                this.deleteDdevFolder(DdevProjectRoot.of(project));
                 if (!project.isDisposed()) {
                     DdevStateManager.getInstance(project).updateConfiguration();
                 }
@@ -159,7 +158,7 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void importDatabase(@NotNull Project project, @NotNull String filePath) {
-        final String workingDirectory = project.getBasePath();
+        final String workingDirectory = DdevProjectRoot.of(project);
         final Description description = DdevStateManager.getInstance(project).getState().getDescription();
         final String projectName = description != null ? description.getName() : null;
         final String projectType = description != null ? description.getType() : null;
@@ -189,7 +188,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void exportDatabase(@NotNull Project project, @Nullable String workingDirectory, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
         final Runner runner = Runner.getInstance(project);
-        final String effectiveWorkingDirectory = workingDirectory != null ? workingDirectory : project.getBasePath();
+        final String effectiveWorkingDirectory = workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project);
         runner.run(this.createCommandLine("export-db", project, workingDirectory).withParameters("--file="
                 + WslAware.toCommandPath(filePath, effectiveWorkingDirectory)), title);
     }
@@ -225,9 +224,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project).withParameters(projectName, FLAG_YES);
 
         final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        if (settings.omitSnapshotOnDelete || settings.deleteDdevFolderOnDelete) {
-            commandLine.addParameters(FLAG_OMIT_SNAPSHOT);
-        }
+        commandLine.addParameter(deleteSnapshotFlag(settings));
 
         final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
         runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
@@ -245,6 +242,12 @@ public final class DdevRunnerImpl implements DdevRunner {
                 afterCompletion.run();
             }
         }));
+    }
+
+    private static @NotNull String deleteSnapshotFlag(@NotNull DdevSettingsState settings) {
+        // Override DDEV's global omit_snapshot_on_delete when the confirmation promises a backup.
+        return settings.omitSnapshotOnDelete || settings.deleteDdevFolderOnDelete
+                ? FLAG_OMIT_SNAPSHOT : FLAG_OMIT_SNAPSHOT + "=false";
     }
 
     public static @NotNull String deleteConfirmationMessage(@NotNull Project project, @NotNull String projectName) {
@@ -278,7 +281,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     private static boolean targetsIdeProject(@NotNull Project project, @Nullable String workingDirectory) {
-        return workingDirectory == null || FileUtil.pathsEqual(workingDirectory, project.getBasePath());
+        return workingDirectory == null || FileUtil.pathsEqual(workingDirectory, DdevProjectRoot.of(project));
     }
 
     private void openConfig(@NotNull Project project) {
@@ -334,7 +337,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         return new PtyCommandLine(List.of(Objects.requireNonNull(state.getDdevBinary()), ddevAction))
                 .withInitialRows(30)
                 .withInitialColumns(120)
-                .withWorkDirectory(workingDirectory != null ? workingDirectory : project.getBasePath())
+                .withWorkDirectory(workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project))
                 .withCharset(StandardCharsets.UTF_8)
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
     }

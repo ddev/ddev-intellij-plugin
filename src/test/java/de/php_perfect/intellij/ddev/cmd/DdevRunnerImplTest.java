@@ -103,11 +103,24 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         new DdevRunnerImpl().delete(getProject());
 
         Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), afterSuccess.capture());
-        Assertions.assertEquals("ddev delete --yes", commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals("ddev delete --yes --omit-snapshot=false", commandLine.getValue().getCommandLineString());
 
         afterSuccess.getValue().run();
 
         Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void namedDeleteOverridesTheGlobalSnapshotDefaultUnlessExplicitlySkipped() {
+        final DdevRunnerImpl runner = new DdevRunnerImpl();
+        final ArgumentCaptor<GeneralCommandLine> commands = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        runner.deleteProject(getProject(), "my-site", null, null);
+        DdevSettingsState.getInstance(getProject()).omitSnapshotOnDelete = true;
+        runner.deleteProject(getProject(), "my-site", null, null);
+
+        Mockito.verify(this.runner, Mockito.times(2)).runOnSuccess(commands.capture(), Mockito.anyString(), Mockito.any());
+        Assertions.assertEquals("ddev delete my-site --yes --omit-snapshot=false", commands.getAllValues().getFirst().getCommandLineString());
+        Assertions.assertEquals("ddev delete my-site --yes --omit-snapshot", commands.getAllValues().getLast().getCommandLineString());
     }
 
     @Test
