@@ -14,6 +14,7 @@ import org.jetbrains.plugins.terminal.TerminalTabState;
 import org.jetbrains.plugins.terminal.TerminalToolWindowManager;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public final class DdevServiceTerminalAction extends DdevAwareAction {
@@ -71,7 +72,9 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
             return List.of();
         }
 
-        return description.getServices().keySet().stream()
+        return description.getServices().entrySet().stream()
+                .filter(entry -> entry.getValue() != null && entry.getValue().isTerminalAvailable())
+                .map(Map.Entry::getKey)
                 .filter(name -> !NON_CONTAINER_SERVICES.contains(name))
                 .sorted()
                 .toList();

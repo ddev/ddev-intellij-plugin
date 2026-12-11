@@ -8,6 +8,7 @@ import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Service;
+import de.php_perfect.intellij.ddev.cmd.parser.JsonParserImpl;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.terminal.DdevTerminalRunner;
 import org.jetbrains.plugins.terminal.TerminalTabState;
@@ -55,6 +56,16 @@ final class DdevServiceTerminalActionTest extends BasePlatformTestCase {
         stubServices(Map.of("web", new Service("ddev-site-web", null, null), "solr", new Service("ddev-site-solr", null, null)));
         assertThat(action.isActive(getProject())).isTrue();
         assertThat(action.getActionUpdateThread()).isEqualTo(ActionUpdateThread.BGT);
+    }
+
+    @Test
+    void excludesStoppedServicesButSupportsOlderDescriptions() throws Exception {
+        final Description description = new JsonParserImpl().parse("""
+                {"raw":{"status":"running","services":{"web":{"status":"running"},"redis":{"status":"stopped"},"db":{},"worker":{"status":"exited"}}}}
+                """, Description.class);
+        stubServices(description.getServices());
+
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).containsExactly("db", "web");
     }
 
     @Test
