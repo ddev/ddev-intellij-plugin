@@ -5,7 +5,6 @@ import com.intellij.execution.configurations.PtyCommandLine;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
-import com.intellij.openapi.util.io.FileUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
@@ -20,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -221,7 +221,18 @@ public final class CmsProjectInstaller {
             mergedLines.addAll(Files.readAllLines(sourceEntry, StandardCharsets.UTF_8));
             Files.write(targetEntry, mergedLines, StandardCharsets.UTF_8);
         }
-        FileUtil.delete(sourceEntry);
+        deleteRecursively(sourceEntry);
+    }
+
+    private static void deleteRecursively(@NotNull Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (var stream = Files.walk(root)) {
+            for (final Path path : stream.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
     }
 
     static @NotNull Path resolveWithinProject(@NotNull Path projectRoot, @NotNull String relativePath) {
