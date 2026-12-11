@@ -40,9 +40,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final String CMD_XDEBUG = "xdebug";
     private static final String CMD_ADD_ON = "add-on";
     private static final String CMD_SNAPSHOT = "snapshot";
-    // Valid DDEV project name: valid DNS hostname chars, no leading/trailing hyphen or dot.
-    private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
-    private static final Pattern OMIT_DB_LIST_ITEM_PATTERN = Pattern.compile("^\\s+-\\s*[\"']?db[\"']?(?:\\s+#.*)?\\s*$");
+    private static final Pattern OMIT_DB_LIST_ITEM_PATTERN = Pattern.compile("^\\s*-\\s*[\"']?db[\"']?(?:\\s+#.*)?\\s*$");
     private static final Pattern OMIT_DB_INLINE_PATTERN = Pattern.compile("^omit_containers\\s*:\\s*\\[[^\\]]*\\bdb\\b[^\\]]*\\](?:\\s+#.*)?\\s*$");
     private static final String FLAG_YES = "--yes";
     private static final String KEY_RUN_START = "ddev.run.start";
@@ -213,7 +211,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     public static boolean isValidProjectName(@Nullable String name) {
-        return name != null && !name.contains("..") && VALID_PROJECT_NAME.matcher(name).matches();
+        return DdevProjectName.isValid(name);
     }
 
     @Override
@@ -297,13 +295,14 @@ public final class DdevRunnerImpl implements DdevRunner {
                     continue;
                 }
                 final boolean isTopLevel = !line.startsWith(" ") && !line.startsWith("\t");
-                if (isTopLevel) {
+                if (inOmitContainersBlock && OMIT_DB_LIST_ITEM_PATTERN.matcher(line).matches()) {
+                    return true;
+                }
+                if (isTopLevel && !line.startsWith("-")) {
                     if (OMIT_DB_INLINE_PATTERN.matcher(line).matches()) {
                         return true;
                     }
                     inOmitContainersBlock = line.matches("^omit_containers\\s*:\\s*(?:#.*)?$");
-                } else if (inOmitContainersBlock && OMIT_DB_LIST_ITEM_PATTERN.matcher(line).matches()) {
-                    return true;
                 }
             }
             return false;
@@ -367,13 +366,18 @@ public final class DdevRunnerImpl implements DdevRunner {
         }
     }
 
-    private static @Nullable List<String> listRunningProjects(@NotNull String binary, @NotNull Project project) {
+    static @Nullable List<String> listRunningProjects(@NotNull String binary, @NotNull Project project) {
         try {
-            return Ddev.getInstance().listProjects(binary, project).stream()
-                    .filter(DdevProject::isRunning)
-                    .map(DdevProject::getName)
-                    .filter(Objects::nonNull)
-                    .toList();
+            final List<String> restart = new java.util.ArrayList<>();
+            for (DdevProject entry : Ddev.getInstance().listProjects(binary, project)) {
+                if (entry == null || entry.getStatus() == null || entry.getName() == null || entry.getName().isBlank()) {
+                    return null;
+                }
+                if (entry.isRunning()) {
+                    restart.add(entry.getName());
+                }
+            }
+            return restart;
         } catch (CommandFailedException exception) {
             return null;
         }

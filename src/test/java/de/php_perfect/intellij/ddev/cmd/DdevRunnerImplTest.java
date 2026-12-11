@@ -74,6 +74,13 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void rejectsInvalidHostnameLabelsBeforeUnlisting() {
+        Assertions.assertTrue(DdevRunnerImpl.isValidProjectName("test.example"));
+        Assertions.assertFalse(DdevRunnerImpl.isValidProjectName("test-.example"));
+        Assertions.assertFalse(DdevRunnerImpl.isValidProjectName("new.-demo"));
+    }
+
+    @Test
     void start() throws InterruptedException {
         this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.start(getProject()), "ddev start", "DDEV Start");
     }
@@ -638,5 +645,22 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         afterCompletion.getValue().run();
 
         Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void refusesDiskCleanupWithAnUnknownStatusOrMissingName() throws Exception {
+        Mockito.when(this.ddev.listProjects("ddev", getProject()))
+                .thenReturn(List.of(DdevProject.builder().name("a").build()))
+                .thenReturn(List.of(DdevProject.builder().status(Description.Status.RUNNING).build()));
+        Assertions.assertNull(DdevRunnerImpl.listRunningProjects("ddev", getProject()));
+        Assertions.assertNull(DdevRunnerImpl.listRunningProjects("ddev", getProject()));
+    }
+
+    @Test
+    void recognizesAnUnindentedYamlSequence(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        final Path config = Files.createDirectory(root.resolve(".ddev")).resolve("config.yaml");
+        Files.writeString(config, "name: example\nomit_containers:\n- ddev-ssh-agent\n- db\n");
+        Assertions.assertFalse(DdevRunnerImpl.hasDatabase(
+                Description.builder().status(Description.Status.STOPPED).build(), root.toString()));
     }
 }
