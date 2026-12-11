@@ -53,6 +53,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && indexEntry.hashEquals(hash)
                 && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
+            this.setDefaultIfNeeded(interpreter, null, false);
             this.updateComposerInterpreterIfNeeded(interpreter, null, false);
             return;
         }
