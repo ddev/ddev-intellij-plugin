@@ -240,6 +240,19 @@ public final class DdevRunnerImpl implements DdevRunner {
             try {
                 final Description description = Ddev.getInstance().describeProject(binary, project, currentName);
                 final boolean hasDatabase = hasDatabase(description, targetDir);
+                if (Ddev.getInstance().listProjects(binary, project).stream()
+                        .anyMatch(item -> newName.equalsIgnoreCase(item.getName()))) {
+                    ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                            DdevIntegrationBundle.message("renameProject.nameInUse", newName),
+                            DdevIntegrationBundle.message(KEY_RENAME_TITLE)), project.getDisposed());
+                    return;
+                }
+                if (hasDatabase && !Ddev.getInstance().supportsSeedSnapshot(binary, project, targetDir)) {
+                    ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
+                            DdevIntegrationBundle.message("renameProject.seedUnsupported"),
+                            DdevIntegrationBundle.message(KEY_RENAME_TITLE)), project.getDisposed());
+                    return;
+                }
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (!project.isDisposed()) {
                         this.runRenameProject(project, binary, targetDir, currentName, newName, hasDatabase, afterCompletion);
@@ -391,16 +404,30 @@ public final class DdevRunnerImpl implements DdevRunner {
             }
             notifyAfterSnapshot.run();
         };
+        final GeneralCommandLine start = this.createCommandLine(CMD_START, project, workingDirectory);
+        if (hasDatabase) {
+            // An unlisted project can still own the destination volume. Only seed a new one.
+            start.withParameters("--seed-snapshot=" + snapshotName);
+        }
         final Runnable stopOldProject = () -> runner.runWithOutcome(
                 this.createCommandLine(CMD_STOP, project).withParameters("--unlist", currentName),
                 DdevIntegrationBundle.message("ddev.run.renameProject.stop", currentName),
                 () -> runner.runWithOutcome(this.createCommandLine(CMD_CONFIG, project, workingDirectory)
                                 .withParameters("--project-name=" + newName),
                         DdevIntegrationBundle.message("ddev.run.renameProject", newName),
-                        () -> runner.runWithOutcome(this.createCommandLine(CMD_START, project, workingDirectory),
-                                DdevIntegrationBundle.message(KEY_RUN_START),
-                                () -> finishRenameProject(project, workingDirectory, newName, snapshotName, hasDatabase,
-                                        afterCompletion),
+                        () -> runner.runWithOutcome(start, DdevIntegrationBundle.message(KEY_RUN_START),
+                                () -> {
+                                    if (hasDatabase && workingDirectory != null) {
+                                        ApplicationManager.getApplication().executeOnPooledThread(
+                                                () -> deleteTemporarySnapshot(Path.of(workingDirectory), snapshotName));
+                                    }
+                                    if (targetsIdeProject(project, workingDirectory)) {
+                                        this.updateConfiguration(project);
+                                    }
+                                    if (afterCompletion != null) {
+                                        afterCompletion.run();
+                                    }
+                                },
                                 notifyAfterConfig),
                         notifyAfterSnapshot),
                 notifyAfterSnapshot);
@@ -436,45 +463,6 @@ public final class DdevRunnerImpl implements DdevRunner {
                     DdevIntegrationBundle.message("renameProject.snapshotUnverified", name),
                     DdevIntegrationBundle.message(KEY_RENAME_TITLE)), project.getDisposed());
         });
-    }
-
-    private void finishRenameProject(@NotNull Project project, @Nullable String workingDirectory,
-                                     @NotNull String newName, @NotNull String snapshotName, boolean hasDatabase,
-                                     @Nullable Runnable afterCompletion) {
-        final Runnable complete = () -> {
-            if (targetsIdeProject(project, workingDirectory)) {
-                this.updateConfiguration(project);
-            }
-            if (afterCompletion != null) {
-                afterCompletion.run();
-            }
-        };
-
-        if (!hasDatabase) {
-            complete.run();
-            return;
-        }
-
-        Runner.getInstance(project).runWithOutcome(
-                this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters("restore", snapshotName),
-                DdevIntegrationBundle.message("ddev.run.renameProject.restore"),
-                () -> {
-                    final String projectRoot = workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project);
-                    if (projectRoot != null) {
-                        ApplicationManager.getApplication().executeOnPooledThread(
-                                () -> deleteTemporarySnapshot(Path.of(projectRoot), snapshotName));
-                    }
-                    complete.run();
-                },
-                () -> {
-                    // Keep the temporary snapshot so the user can restore it manually, but refresh state for the rename.
-                    complete.run();
-                    if (!project.isDisposed()) {
-                        Messages.showErrorDialog(project,
-                                DdevIntegrationBundle.message("renameProject.restoreFailed", newName, snapshotName),
-                                DdevIntegrationBundle.message(KEY_RENAME_TITLE));
-                    }
-                });
     }
 
     private static void deleteTemporarySnapshot(@NotNull Path projectRoot, @NotNull String snapshotName) {

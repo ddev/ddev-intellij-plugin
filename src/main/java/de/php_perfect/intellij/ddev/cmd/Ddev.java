@@ -11,6 +11,9 @@ import java.util.List;
 public interface Ddev {
     @NotNull Version version(@NotNull String binary, @NotNull Project project) throws CommandFailedException;
 
+    boolean supportsSeedSnapshot(@NotNull String binary, @NotNull Project project,
+                                 @Nullable String workingDirectory) throws CommandFailedException;
+
     @NotNull Versions detailedVersions(@NotNull String binary, @NotNull Project project) throws CommandFailedException;
 
     @NotNull Description describe(@NotNull String binary, @NotNull Project project) throws CommandFailedException;

@@ -39,7 +39,7 @@ public final class DdevImpl implements Ddev {
 
     @Override
     public @NotNull Version version(@NotNull String binary, @NotNull Project project) throws CommandFailedException {
-        final String versionString = this.executeVersionCommand(binary, project);
+        final String versionString = this.executePlainCommand(createDdevCommandLine(binary, "--version", project, false));
 
         if (versionString.isBlank()) {
             throw new CommandFailedException("DDEV returned no output for 'ddev --version'");
@@ -132,9 +132,14 @@ public final class DdevImpl implements Ddev {
                 .toList();
     }
 
-    private @NotNull String executeVersionCommand(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
-        final GeneralCommandLine commandLine = createDdevCommandLine(binary, "--version", project, false);
+    @Override
+    public boolean supportsSeedSnapshot(@NotNull String binary, @NotNull Project project,
+                                        @Nullable String workingDirectory) throws CommandFailedException {
+        final GeneralCommandLine help = createDdevCommandLine(binary, List.of("start", "--help"), project, false, workingDirectory);
+        return executePlainCommand(help).lines().anyMatch(line -> line.stripLeading().startsWith("--seed-snapshot "));
+    }
 
+    private @NotNull String executePlainCommand(@NotNull GeneralCommandLine commandLine) throws CommandFailedException {
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, VERSION_COMMAND_TIMEOUT, false);
 

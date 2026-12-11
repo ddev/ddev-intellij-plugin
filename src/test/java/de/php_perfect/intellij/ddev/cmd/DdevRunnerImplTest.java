@@ -55,6 +55,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.when(this.stateManager.getState()).thenReturn(state);
 
         final Project project = getProject();
+        Mockito.when(this.ddev.supportsSeedSnapshot(Mockito.eq("ddev"), Mockito.eq(project), Mockito.nullable(String.class)))
+                .thenReturn(true);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, this.ddev, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, Runner.class, this.runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevStateManager.class, this.stateManager, getTestRootDisposable());
@@ -312,7 +314,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameProjectSnapshotsStopsConfiguresStartsAndRestoresDatabase() throws Exception {
+    void renameSeedsOnlyANewDatabaseFromTheVerifiedSnapshot() throws Exception {
         final Path tempRoot = Files.createTempDirectory("ddev-rename-test");
         Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
         try {
@@ -341,12 +343,12 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             });
 
             Assertions.assertEquals(0, done.getCount());
-            Assertions.assertEquals(5, commands.size());
+            Assertions.assertEquals(4, commands.size());
             Assertions.assertTrue(commands.get(0).startsWith("ddev snapshot --name rename__"));
             Assertions.assertEquals("ddev stop --unlist old-site", commands.get(1));
             Assertions.assertEquals("ddev config --project-name=new-site", commands.get(2));
-            Assertions.assertEquals("ddev start", commands.get(3));
-            Assertions.assertTrue(commands.get(4).startsWith("ddev snapshot restore rename__"));
+            final String snapshot = commands.getFirst().substring("ddev snapshot --name ".length());
+            Assertions.assertEquals("ddev start --seed-snapshot=" + snapshot, commands.get(3));
         } finally {
             DdevProjectFiles.deleteDdevConfig(tempRoot);
             Files.deleteIfExists(tempRoot);
@@ -354,7 +356,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameProjectReportsFailedRestoreAndPreservesSnapshot() throws Exception {
+    void renameKeepsBackupAndDoesNotRestoreOverAnUnlistedDestination() throws Exception {
         final Path tempRoot = Files.createTempDirectory("ddev-rename-fail-restore");
         final Path snapshotDir = Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
         try {
@@ -378,7 +380,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
                     final String snapName = cmd.substring("ddev snapshot --name ".length());
                     snapshotFile.set(Files.createFile(snapshotDir.resolve(snapName + "-mariadb_10.11.gz")));
                     inv.getArgument(2, Runnable.class).run();
-                } else if (cmd.startsWith("ddev snapshot restore ")) {
+                } else if (cmd.startsWith("ddev start --seed-snapshot=")) {
                     inv.getArgument(3, Runnable.class).run();
                 } else {
                     inv.getArgument(2, Runnable.class).run();
@@ -389,11 +391,13 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", done::countDown);
             Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
                 ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-                return done.getCount() == 0 && dialogShown.getCount() == 0;
+                return dialogShown.getCount() == 0;
             });
 
+            Assertions.assertEquals(1, done.getCount(), "A refused seed must not report success");
+            Mockito.verify(this.runner, Mockito.times(4)).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
             Assertions.assertNotNull(snapshotFile.get());
-            Assertions.assertTrue(Files.exists(snapshotFile.get()), "Snapshot must be preserved when restore fails");
+            Assertions.assertTrue(Files.exists(snapshotFile.get()), "Snapshot must be preserved when seeding fails");
             Assertions.assertNotNull(errorMessage.get());
             Assertions.assertTrue(errorMessage.get().contains("new-site"));
             Assertions.assertTrue(errorMessage.get().contains("rename__"));
@@ -404,44 +408,26 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameProjectFailureAfterConfigReportsSnapshotName() throws Exception {
-        final Path tempRoot = Files.createTempDirectory("ddev-rename-fail-start");
-        Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
-        try {
-            final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", "db", 3306);
-            Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
-                    .thenReturn(Description.builder().name("old-site").databaseInfo(dbInfo).build());
-            final java.util.concurrent.atomic.AtomicReference<String> errorMessage = new java.util.concurrent.atomic.AtomicReference<>();
+    void renameAbortsBeforeUnlistingForOlderDdevAndRegisteredDestinations() throws Exception {
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                .thenReturn(Description.builder().name("old-site").status(Description.Status.STOPPED).build());
+        Mockito.when(this.ddev.listProjects("ddev", getProject()))
+                .thenReturn(List.of(), List.of(DdevProject.builder().name("new-site").build()));
+        Mockito.when(this.ddev.supportsSeedSnapshot(Mockito.anyString(), Mockito.any(), Mockito.anyString()))
+                .thenReturn(false);
+        for (String expected : List.of("--seed-snapshot", "already registered")) {
             final CountDownLatch dialogShown = new CountDownLatch(1);
-            TestDialogManager.setTestDialog(msg -> {
-                errorMessage.set(msg);
+            TestDialogManager.setTestDialog(message -> {
+                Assertions.assertTrue(message.contains(expected), message);
                 dialogShown.countDown();
                 return 0;
             });
-
-            Mockito.doAnswer(inv -> {
-                final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
-                registerCreatedSnapshot(tempRoot, cmd);
-                if (cmd.equals("ddev start")) {
-                    inv.getArgument(3, Runnable.class).run();
-                } else {
-                    inv.getArgument(2, Runnable.class).run();
-                }
-                return null;
-            }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
-
-            new DdevRunnerImpl().renameProject(getProject(), tempRoot.toString(), "old-site", "new-site", null);
+            new DdevRunnerImpl().renameProject(getProject(), "/site", "old-site", "new-site", null);
             Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
                 ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
                 return dialogShown.getCount() == 0;
             });
-
-            Assertions.assertNotNull(errorMessage.get());
-            Assertions.assertTrue(errorMessage.get().contains("new-site"));
-            Assertions.assertTrue(errorMessage.get().contains("rename__"));
-        } finally {
-            DdevProjectFiles.deleteDdevConfig(tempRoot);
-            Files.deleteIfExists(tempRoot);
+            Mockito.verifyNoInteractions(this.runner);
         }
     }
 

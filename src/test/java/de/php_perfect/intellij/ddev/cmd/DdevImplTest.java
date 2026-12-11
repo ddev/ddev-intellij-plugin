@@ -51,6 +51,15 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void detectsSeedSupportFromStartFlags() throws CommandFailedException {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("ddev start --help", new ProcessOutput("  --seed-snapshot string   Seed database", "", 0, false, false));
+        Assertions.assertTrue(new DdevImpl().supportsSeedSnapshot("ddev", getProject(), null));
+        executor.addProcessOutput("ddev start --help", new ProcessOutput("  --reset-database", "", 0, false, false));
+        Assertions.assertFalse(new DdevImpl().supportsSeedSnapshot("ddev", getProject(), null));
+    }
+
+    @Test
     void version() throws CommandFailedException {
         final Version expected = new Version("v1.22.0");
         final ProcessOutput processOutput = new ProcessOutput("ddev version v1.22.0", "", 0, false, false);
