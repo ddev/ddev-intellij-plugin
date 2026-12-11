@@ -28,12 +28,14 @@ import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.messages.MessageBusConnection;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.DescriptionChangedListener;
 import de.php_perfect.intellij.ddev.StateChangedListener;
 import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevProject;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.DdevRunnerImpl;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
@@ -106,7 +108,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
             @Override
             public void treeWillCollapse(TreeExpansionEvent event) {
-                // Nothing to do on collapse.
+                DdevProjectsPanel.this.onTreeNodeCollapsing(event.getPath().getLastPathComponent());
             }
         });
 
@@ -148,8 +150,30 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         final MessageBusConnection connection = ideProject.getMessageBus().connect(parentDisposable);
         connection.subscribe(StateInitializedListener.STATE_INITIALIZED, state -> this.refreshLater());
         connection.subscribe(StateChangedListener.DDEV_CHANGED, state -> this.refreshLater());
+        connection.subscribe(DescriptionChangedListener.DESCRIPTION_CHANGED, this::onDescriptionChanged);
 
         this.refresh();
+    }
+
+    private void onDescriptionChanged(@Nullable Description description) {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (description != null && description.getName() != null) {
+                this.cachedServices.remove(description.getName());
+            } else {
+                this.cachedServices.clear();
+            }
+            this.refresh();
+        }, this.ideProject.getDisposed());
+    }
+
+    private void onTreeNodeCollapsing(@Nullable Object node) {
+        if (node instanceof DefaultMutableTreeNode treeNode && treeNode.getUserObject() instanceof ServicesGroup servicesGroup) {
+            this.cachedServices.remove(servicesGroup.projectName);
+            servicesGroup.loaded = false;
+            treeNode.removeAllChildren();
+            treeNode.add(new DefaultMutableTreeNode(LoadingItem.INSTANCE));
+            this.treeModel.reload(treeNode);
+        }
     }
 
     private void onTreeNodeExpanding(@Nullable Object node) {
@@ -648,14 +672,15 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         @Override
         protected void perform(@NotNull DdevProject selected) {
+            final String projectName = Objects.requireNonNull(selected.getName());
             final boolean confirmed = MessageDialogBuilder.yesNo(
                     DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
-                    DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", selected.getName())
+                    DdevRunnerImpl.deleteConfirmationMessage(DdevProjectsPanel.this.ideProject, projectName)
             ).ask(DdevProjectsPanel.this.ideProject);
 
             if (confirmed) {
                 DdevRunner.getInstance().deleteProject(DdevProjectsPanel.this.ideProject,
-                        Objects.requireNonNull(selected.getName()), selected.getAppRoot(), DdevProjectsPanel.this::refreshLater);
+                        projectName, selected.getAppRoot(), DdevProjectsPanel.this::refreshLater);
             }
         }
     }

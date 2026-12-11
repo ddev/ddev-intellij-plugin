@@ -119,6 +119,10 @@ public final class DdevRunnerImpl implements DdevRunner {
                 () -> this.runAfterProjectCommand(project, afterCompletion));
     }
 
+    public static @NotNull String deleteConfirmationMessage(@NotNull Project project, @NotNull String projectName) {
+        return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", projectName);
+    }
+
     private void runAfterProjectCommand(@NotNull Project project, @Nullable Runnable afterCompletion) {
         this.updateDescription(project);
 

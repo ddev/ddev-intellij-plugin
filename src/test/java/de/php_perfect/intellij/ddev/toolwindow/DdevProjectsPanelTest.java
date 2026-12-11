@@ -16,11 +16,13 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentManager;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.DescriptionChangedListener;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevProject;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.DdevRunnerImpl;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Service;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
@@ -435,6 +437,27 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         Mockito.verify(this.ddev, Mockito.times(3))
                 .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
 
+        // External description updates (e.g. add-on installed in terminal) invalidate the services cache.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            getProject().getMessageBus().syncPublisher(DescriptionChangedListener.DESCRIPTION_CHANGED)
+                    .onDescriptionChanged(Description.builder().name("site-a").build());
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(4))
+                .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
+
+        // Collapsing and re-expanding the Services node reloads fresh services.
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final DefaultMutableTreeNode nodeA = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            final DefaultMutableTreeNode servicesNode = (DefaultMutableTreeNode) nodeA.getChildAt(2);
+            final TreePath servicesPath = new TreePath(servicesNode.getPath());
+            panel.getTree().collapsePath(servicesPath);
+            panel.getTree().expandPath(servicesPath);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(5))
+                .describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a"));
+
         // Stopping a project evicts its cached services.
         ApplicationManager.getApplication().invokeAndWait(() -> {
             panel.rebuildTree(List.of(stoppedA));
@@ -477,7 +500,7 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
 
     @Test
     void deleteConfirmationWarnsAboutDatabaseRemoval() {
-        final String message = DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", "my-site");
+        final String message = DdevRunnerImpl.deleteConfirmationMessage(getProject(), "my-site");
         assertThat(message).contains("my-site").contains("database").contains("snapshot");
     }
 
