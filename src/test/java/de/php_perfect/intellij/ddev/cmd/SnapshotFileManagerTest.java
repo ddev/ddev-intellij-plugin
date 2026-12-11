@@ -24,6 +24,17 @@ final class SnapshotFileManagerTest {
     }
 
     @Test
+    void deletesZstSnapshotsCreatedByDdev125() throws Exception {
+        final Path snapshots = Files.createDirectories(this.projectRoot.resolve(".ddev/db_snapshots"));
+        final Path zstSnapshot = Files.createFile(snapshots.resolve("ddev125-mariadb_11.8.zst"));
+        final Path other = Files.createFile(snapshots.resolve("keep-postgres_17.zst"));
+
+        assertThat(SnapshotFileManager.deleteSnapshot(this.projectRoot, "ddev125")).isTrue();
+        assertThat(zstSnapshot).doesNotExist();
+        assertThat(other).exists();
+    }
+
+    @Test
     void doesNotDeleteSnapshotsWithCollidingPrefixNames() throws Exception {
         final Path snapshots = Files.createDirectories(this.projectRoot.resolve(".ddev/db_snapshots"));
         final Path exact = Files.createFile(snapshots.resolve("backup-mariadb_10.11.gz"));
