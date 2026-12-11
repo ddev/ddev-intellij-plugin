@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +38,25 @@ final class LauncherWriterTest {
         assertThat(names()).containsExactly("wp");
         assertThat(result.writtenBashLaunchers()).as("unchanged launchers are not rewritten").isEmpty();
         assertThat(result.allBashLaunchers()).containsExactly(this.directory.resolve("wp"));
+    }
+
+    @Test
+    void replacesChangedLaunchersWithANewFile() throws Exception {
+        LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site", "/usr/bin/ddev",
+                List.of(new ExposedCommands.Launcher("wp", "wp")), true);
+        final Path wp = this.directory.resolve("wp");
+        final Object initialFileKey = Files.readAttributes(wp, BasicFileAttributes.class).fileKey();
+
+        final LauncherWriter.WriteResult result = LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX,
+                "renamed-site", "/site", "/usr/bin/ddev",
+                List.of(new ExposedCommands.Launcher("wp", "wp")), true);
+
+        assertThat(result.writtenBashLaunchers()).containsExactly(wp);
+        assertThat(names()).containsExactly("wp");
+        assertThat(Files.readString(wp)).contains("project='renamed-site'");
+        if (initialFileKey != null) {
+            assertThat(Files.readAttributes(wp, BasicFileAttributes.class).fileKey()).isNotEqualTo(initialFileKey);
+        }
     }
 
     private List<String> names() throws Exception {
