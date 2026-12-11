@@ -107,25 +107,7 @@ public final class WordPressShareSupport {
             Files.createDirectories(plugin.getParent());
             Files.writeString(plugin, SHARE_PLUGIN, StandardCharsets.UTF_8);
         } catch (IOException exception) {
-            try {
-                Files.writeString(config, originalConfig, StandardCharsets.UTF_8);
-            } catch (IOException rollback) {
-                exception.addSuppressed(rollback);
-            }
-            try {
-                if (!pluginExisted) {
-                    Files.deleteIfExists(plugin);
-                } else if (originalPlugin != null) {
-                    Files.write(plugin, originalPlugin);
-                }
-            } catch (IOException rollback) {
-                exception.addSuppressed(rollback);
-            }
-            try {
-                Files.deleteIfExists(stateFile);
-            } catch (IOException rollback) {
-                exception.addSuppressed(rollback);
-            }
+            rollbackShareStart(config, originalConfig, plugin, pluginExisted, originalPlugin, stateFile, exception);
             throw exception;
         }
 
@@ -160,6 +142,30 @@ public final class WordPressShareSupport {
             }
         }
         Files.deleteIfExists(stateFile);
+    }
+
+    private static void rollbackShareStart(@NotNull Path config, @NotNull String originalConfig, @NotNull Path plugin,
+                                           boolean pluginExisted, byte @Nullable [] originalPlugin,
+                                           @NotNull Path stateFile, @NotNull IOException cause) {
+        try {
+            Files.writeString(config, originalConfig, StandardCharsets.UTF_8);
+        } catch (IOException rollback) {
+            cause.addSuppressed(rollback);
+        }
+        try {
+            if (!pluginExisted) {
+                Files.deleteIfExists(plugin);
+            } else if (originalPlugin != null) {
+                Files.write(plugin, originalPlugin);
+            }
+        } catch (IOException rollback) {
+            cause.addSuppressed(rollback);
+        }
+        try {
+            Files.deleteIfExists(stateFile);
+        } catch (IOException rollback) {
+            cause.addSuppressed(rollback);
+        }
     }
 
     private static @Nullable Path findShareConfig(@NotNull Path projectRoot, @Nullable String docroot) {

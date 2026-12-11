@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class WordPressShareSupportTest {
     @TempDir
@@ -142,6 +143,20 @@ final class WordPressShareSupportTest {
         WordPressShareSupport.restoreStaleSession(this.projectRoot);
         assertThat(wpConfig).hasContent(wpOriginal);
         assertThat(this.projectRoot.resolve("wp-content/mu-plugins/ddev-intellij-share.php")).doesNotExist();
+        assertThat(this.projectRoot.resolve(".ddev/.ddev-intellij-share-state.json")).doesNotExist();
+    }
+
+    @Test
+    void rollsBackConfigAndStateFileWhenMuPluginWriteFails() throws Exception {
+        final Path wpConfig = this.projectRoot.resolve("wp-config.php");
+        final String original = "<?php\ndefine( 'WP_HOME', 'https://local.ddev.site' );\n";
+        Files.writeString(wpConfig, original);
+        // Block wp-content/mu-plugins directory creation with a regular file.
+        Files.writeString(this.projectRoot.resolve("wp-content"), "not-a-directory");
+
+        assertThatThrownBy(() -> WordPressShareSupport.start(this.projectRoot, "https://public.ngrok.app"))
+                .isInstanceOf(java.io.IOException.class);
+        assertThat(wpConfig).hasContent(original);
         assertThat(this.projectRoot.resolve(".ddev/.ddev-intellij-share-state.json")).doesNotExist();
     }
 }
