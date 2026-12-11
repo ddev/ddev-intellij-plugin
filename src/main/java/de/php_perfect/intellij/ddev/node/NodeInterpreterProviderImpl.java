@@ -54,6 +54,8 @@ public final class NodeInterpreterProviderImpl implements NodeInterpreterProvide
                 && indexEntry.hashEquals(hash)
                 && targetSdkId.equals(existingManaged.getSdkId())
                 && existingManaged.getRemoteConnectionType() instanceof DdevCredentialsType) {
+            // A project may have acquired a new enclosing config without changing SDK identity.
+            existingManaged.setPathMappings(newSdkData.getPathMappings());
             if (isUnsetOrBroken(interpreterManager)) {
                 interpreterManager.setInterpreterRef(NodeJsInterpreterRef.create(targetSdkId));
             }

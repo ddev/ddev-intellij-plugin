@@ -54,6 +54,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && indexEntry.hashEquals(hash)
                 && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
+            // The indexed name/version is unchanged when an enclosing DDEV root moves.
+            this.updateRemoteMapping(interpreter);
             this.updateComposerInterpreterIfNeeded(interpreter, null);
             return;
         }
@@ -90,12 +92,28 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     }
 
     private void updateRemoteMapping(@NotNull PhpInterpreter interpreter) {
-        final var pathMapping = new PathMappingSettings.PathMapping(DdevProjectRoot.of(this.project), DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
+        final String root = DdevProjectRoot.of(this.project);
+        if (root == null) {
+            return;
+        }
+        final var manager = RemoteMappingsManager.getInstance(this.project);
+        final var current = manager.getForServer("php", interpreter.getId());
+        if (current != null && current.getSettings().stream().anyMatch(mapping ->
+                root.equals(mapping.getLocalRoot()) && DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT.equals(mapping.getRemoteRoot()))) {
+            return;
+        }
+        final var pathMapping = new PathMappingSettings.PathMapping(root, DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
         final var mappings = new RemoteMappingsManager.Mappings();
         mappings.setServerId("php", interpreter.getId());
-        mappings.setSettings(List.of(pathMapping));
-
-        RemoteMappingsManager.getInstance(project).setForServer(mappings);
+        final List<PathMappingSettings.PathMapping> paths = new java.util.ArrayList<>();
+        paths.add(pathMapping);
+        if (current != null) {
+            current.getSettings().stream()
+                    .filter(mapping -> !DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT.equals(mapping.getRemoteRoot()))
+                    .forEach(paths::add);
+        }
+        mappings.setSettings(paths);
+        manager.setForServer(mappings);
     }
 
     private void updateComposerInterpreterIfNeeded(

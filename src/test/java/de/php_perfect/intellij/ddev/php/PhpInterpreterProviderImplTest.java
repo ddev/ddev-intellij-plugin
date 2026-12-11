@@ -289,4 +289,24 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 ((PhpRemoteSdkAdditionalData) localReplacement.getPhpSdkAdditionalData()).getRemoteConnectionType()
         );
     }
+
+    @Test
+    void refreshesAStaleProjectRootEvenWhenTheInterpreterIsUnchanged() {
+        final var config = new DdevInterpreterConfig("acol", "php8.1");
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        provider.registerInterpreter(config);
+        final var interpreter = PhpInterpretersManagerImpl.getInstance(getProject()).getInterpreters().getFirst();
+        final var manager = RemoteMappingsManager.getInstance(getProject());
+        final var stale = new RemoteMappingsManager.Mappings();
+        stale.setServerId("php", interpreter.getId());
+        stale.setSettings(List.of(
+                new com.intellij.util.PathMappingSettings.PathMapping("/old/subfolder", "/var/www/html"),
+                new com.intellij.util.PathMappingSettings.PathMapping("/other", "/mnt/shared")));
+        manager.setForServer(stale);
+        provider.registerInterpreter(config);
+        final var updated = manager.getForServer("php", interpreter.getId()).getSettings();
+        Assertions.assertEquals(2, updated.size());
+        Assertions.assertEquals(de.php_perfect.intellij.ddev.util.DdevProjectRoot.of(getProject()), updated.getFirst().getLocalRoot());
+        Assertions.assertEquals("/mnt/shared", updated.getLast().getRemoteRoot());
+    }
 }
