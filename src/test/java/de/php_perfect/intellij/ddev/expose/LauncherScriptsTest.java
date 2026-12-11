@@ -36,7 +36,8 @@ final class LauncherScriptsTest {
         this.bin = Files.createDirectories(this.temp.resolve("bin"));
         this.log = this.temp.resolve("ddev.log");
         this.activeProjects = this.temp.resolve("active-projects.json");
-        this.activeProjects("{\"level\":\"info\",\"raw\":[{\"name\":\"site\",\"status\":\"running\"}]}");
+        this.activeProjects("{\"raw\":[{\"name\":\"site\",\"status\":\"running\",\"approot\":"
+                + new com.google.gson.Gson().toJson(this.projectRoot.toString()) + "}]}");
         executable(this.bin.resolve("ddev"), """
                 #!/usr/bin/env bash
                 if [ "$1" = "list" ]; then
@@ -53,6 +54,21 @@ final class LauncherScriptsTest {
                 printf '%s\\n' "/var/www/html/src/Foo.php:12 error" '{"file":"\\/var\\/www\\/html\\/a.php"}'
                 exit "${FAKE_EXIT:-0}"
                 """);
+    }
+
+    @Test
+    void refusesAnotherRunningCheckoutWithTheSameName() throws Exception {
+        this.activeProjects("{\"raw\":[{\"name\":\"site\",\"status\":\"running\",\"approot\":\"/other/checkout\"}]}");
+        final Process process = this.start(this.projectRoot, 0, "status");
+        assertThat(process.waitFor()).isNotZero();
+        assertThat(this.log).doesNotExist();
+    }
+
+    @Test
+    void stagesAnExistingOutsideFileGivenByRelativePath() throws Exception {
+        final Path external = Files.writeString(this.temp.resolve("outside.txt"), "old ");
+        this.run(this.projectRoot, 0, "../outside.txt");
+        assertThat(external).hasContent("old edited");
     }
 
     @Test
@@ -299,5 +315,24 @@ final class LauncherScriptsTest {
         assertThat(this.recorded().getLast()).startsWith("/var/www/html/.ddev/.exposed-");
         assertThat(Files.readString(config)).isEqualTo("exampleeditededited");
         assertThat(this.projectRoot.resolve(".ddev")).isEmptyDirectory();
+    }
+
+    @Test
+    void resolvesDotSegmentsBeforeDecidingWhichFilesNeedStaging() throws Exception {
+        final Path external = Files.writeString(this.temp.resolve("outside.ini"), "a");
+        this.run(this.projectRoot, 0, "--config=../outside.ini");
+        this.run(this.projectRoot, 0, this.projectRoot.resolve("../outside.ini").toString());
+        assertThat(external).hasContent("aeditededited");
+        final Path inner = Files.createDirectory(this.projectRoot.resolve("inner"));
+        Files.writeString(this.projectRoot.resolve("inside.ini"), "b");
+        this.run(inner, 0, "--config=../inside.ini");
+        assertThat(this.recorded().getLast()).isEqualTo("--config=../inside.ini");
+    }
+
+    @Test
+    void refusesToGuessTheRootOfARunningProject() throws Exception {
+        this.activeProjects("{\"raw\":[{\"name\":\"site\",\"status\":\"running\"}]}");
+        this.run(this.projectRoot, 1);
+        assertThat(this.log).doesNotExist();
     }
 }

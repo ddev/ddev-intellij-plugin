@@ -64,7 +64,7 @@ final class LauncherScripts {
             fi
 
             is_running() {
-              local active
+              local active active_root
               [ -n "$project" ] || return 1
               active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) || return 1
               # Avoid recursing into a user-exposed jq or python3 launcher.
@@ -75,22 +75,29 @@ final class LauncherScripts {
               PATH=${PATH%:}
               # Read name and status from the same project, never from nested services or another row.
               if command -v jq >/dev/null 2>&1; then
-                jq -es --arg name "$project" 'any(.[] | .raw[]?; .name == $name and .status == "running")' <<<"$active" >/dev/null
+                active_root=$(jq -ers --arg name "$project" '
+                  [.[] | .raw[]? | select(.name == $name and .status == "running") | .approot]
+                  | select(length == 1) | .[0] | select(type == "string" and length > 0)' <<<"$active") || return 1
               elif command -v python3 >/dev/null 2>&1; then
-                python3 -I -c '
+                active_root=$(python3 -I -c '
             import json, sys
             rows = [json.loads(line).get("raw") for line in sys.stdin if line.strip()]
-            sys.exit(not any(p.get("name") == sys.argv[1] and p.get("status") == "running"
-                             for row in rows if isinstance(row, list) for p in row if isinstance(p, dict)))' "$project" <<<"$active"
+            roots = [p.get("approot") for row in rows if isinstance(row, list) for p in row
+                     if isinstance(p, dict) and p.get("name") == sys.argv[1] and p.get("status") == "running"]
+            if len(roots) != 1 or not isinstance(roots[0], str): sys.exit(1)
+            print(roots[0])' "$project" <<<"$active") || return 1
               elif command -v powershell.exe >/dev/null 2>&1; then
-                DDEV_EXPECTED_PROJECT="$project" powershell.exe -NoProfile -NonInteractive -Command '
+                active_root=$(DDEV_EXPECTED_PROJECT="$project" powershell.exe -NoProfile -NonInteractive -Command '
                   $entries = $input | ForEach-Object { ($_ | ConvertFrom-Json -ErrorAction Stop).raw }
-                  if (-not ($entries | Where-Object { $_.name -ceq $env:DDEV_EXPECTED_PROJECT -and $_.status -eq "running" })) { exit 1 }
-                ' <<<"$active"
+                  $matches = @($entries | Where-Object { $_.name -ceq $env:DDEV_EXPECTED_PROJECT -and $_.status -eq "running" })
+                  if ($matches.Count -ne 1) { exit 1 }
+                  [Console]::Write($matches[0].approot)
+                ' <<<"$active") || return 1
               else
                 echo "Cannot read DDEV project status. Install jq or Python 3 to use exposed commands." >&2
                 return 1
               fi
+              [ -n "$active_root" ] && [ "$active_root" -ef "$approot" ]
             }
             if ! is_running; then
               echo "The DDEV project ${project} is not running or its status is unavailable. Check it with: ddev list" >&2
@@ -134,6 +141,15 @@ final class LauncherScripts {
                 /*|[A-Za-z]:[\\\\/]*) ;;
                 *=*) prefix="${arg%%=*}="; value=${arg#*=} ;;
               esac
+              # Resolve existing paths before cd, retaining relative arguments inside the mount.
+              if [ -f "$value" ] && [[ "$value" == */* ]]; then
+                parent=$(cd -P -- "${value%/*}/" 2>/dev/null && pwd -P) || exit 1
+                resolved="$parent/${value##*/}"
+                case "$value" in
+                  /*|[A-Za-z]:/*) value=$resolved ;;
+                  *) if ! to_container "$resolved" >/dev/null; then value=$resolved; fi ;;
+                esac
+              fi
               if container_path=$(to_container "$value"); then
                 args+=("$prefix$container_path")
                 continue
@@ -199,7 +215,9 @@ final class LauncherScripts {
                 $listOutput = & $ddev list --active-only --json-output 2>$null
                 if ($project -and $LASTEXITCODE -eq 0 -and $listOutput) {
                     $entries = $listOutput | ForEach-Object { ($_ | ConvertFrom-Json -ErrorAction Stop).raw }
-                    $active = $entries | Where-Object { $_.name -ceq $project -and $_.status -eq 'running' }
+                    $running = @($entries | Where-Object { $_.name -ceq $project -and $_.status -eq 'running' })
+                    $active = $running.Count -eq 1 -and $running[0].approot -and
+                        ([IO.Path]::GetFullPath($running[0].approot).TrimEnd('\\') -eq [IO.Path]::GetFullPath($approot).TrimEnd('\\'))
                 }
             } catch {
                 $active = $null
@@ -225,6 +243,12 @@ final class LauncherScripts {
                 if ($eqIndex -gt 0 -and $argument -notmatch '^(?:[A-Za-z]:)?[\\\\/]') {
                     $prefix = $argument.Substring(0, $eqIndex + 1)
                     $value = $argument.Substring($eqIndex + 1)
+                }
+                if ($value -match '[\\\\/]' -and (Test-Path -LiteralPath $value -PathType Leaf -ErrorAction SilentlyContinue)) {
+                    $resolved = (Get-Item -LiteralPath $value -ErrorAction Stop).FullName
+                    if ([IO.Path]::IsPathRooted($value) -or -not (ConvertTo-ContainerPath $resolved)) {
+                        $value = $resolved
+                    }
                 }
                 $containerPath = ConvertTo-ContainerPath $value
                 if ($containerPath) {
