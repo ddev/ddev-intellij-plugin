@@ -39,9 +39,23 @@ public final class CommandLineRedactor {
             "authorization", "proxy-authorization", "x-api-key", "api-key", "cookie", "x-auth-token"
     );
 
+    private static final Set<String> DDEV_ACTIONS = Set.of(
+            "--version", "version", "describe", "list", "exec", "share", "start", "stop", "restart",
+            "delete", "config", "snapshot", "import-db", "export-db", "add-on", "wp", "mysql", "ssh"
+    );
+
     private CommandLineRedactor() {
     }
 
+    /** Diagnostic logs must not echo arbitrary arguments, including unknown tools and nested scripts. */
+    public static @NotNull String summary(@NotNull GeneralCommandLine commandLine) {
+        final List<String> args = commandLine.getParametersList().getList();
+        final String operation = !args.isEmpty() && DDEV_ACTIONS.contains(args.getFirst())
+                ? "ddev " + args.getFirst() : "external command";
+        return operation + " (argCount=" + args.size() + ")";
+    }
+
+    /** Best-effort formatting for previews. Use summary for logs and exceptions. */
     public static @NotNull String describe(@NotNull GeneralCommandLine commandLine) {
         final List<String> parts = new ArrayList<>();
         final String exePath = commandLine.getExePath();
@@ -79,7 +93,8 @@ public final class CommandLineRedactor {
             } else if (!afterDoubleDash && SHELL_COMMAND_FLAGS.contains(token)) {
                 nextIsShellCommand = true;
                 result.add(token);
-            } else if (isTrailingShellCommand(afterDoubleDash, i, tokens.size(), token)) {
+            } else if (isTrailingShellCommand(afterDoubleDash || ("exec".equals(currentCommand) && containsWhitespace(token)),
+                    i, tokens.size(), token)) {
                 result.add(redactShellCommand(token, depth));
             } else {
                 final boolean wasOptionArg = skipNextCommandArg;
@@ -116,7 +131,8 @@ public final class CommandLineRedactor {
     }
 
     private static boolean isTrailingShellCommand(boolean afterDoubleDash, int index, int size, @NotNull String token) {
-        return afterDoubleDash && index == size - 1 && looksLikeShellCommand(token) && redactSensitiveHeader(token) == null;
+        return afterDoubleDash && index == size - 1 && !token.startsWith("-") && looksLikeShellCommand(token)
+                && redactSensitiveHeader(token) == null && redactSensitiveAssignment(token) == null;
     }
 
     private static String updateCurrentCommand(String currentCommand, @NotNull String token) {
@@ -149,6 +165,10 @@ public final class CommandLineRedactor {
         }
         if ("curl".equals(currentCommand) && (token.startsWith("-u") || token.startsWith("-U")) && token.length() > 2) {
             return token.substring(0, 2) + REDACTED;
+        }
+        final int equals = token.indexOf('=');
+        if ("curl".equals(currentCommand) && equals > 0 && CURL_USER_FLAGS.contains(token.substring(0, equals))) {
+            return token.substring(0, equals + 1) + REDACTED;
         }
         return redactSensitiveAssignment(token);
     }

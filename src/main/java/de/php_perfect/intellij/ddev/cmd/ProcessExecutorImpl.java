@@ -27,7 +27,7 @@ public class ProcessExecutorImpl implements ProcessExecutor {
                 outputReference.set(output);
 
                 if (LOG.isDebugEnabled()) {
-                    LOG.debug("command: " + CommandLineRedactor.describe(patchedCommandLine)
+                    LOG.debug("command: " + CommandLineRedactor.summary(patchedCommandLine)
                             + " exited with code " + output.getExitCode());
                 }
             } catch (ExecutionException e) {

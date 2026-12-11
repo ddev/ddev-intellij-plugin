@@ -74,16 +74,18 @@ final class RunnerImplTest extends BasePlatformTestCase {
     @Test
     void unstartableCommandIsLogged() throws InterruptedException {
         final String missingBinary = Path.of(System.getProperty("java.io.tmpdir"), "missing-ddev-" + System.nanoTime()).toString();
-        final GeneralCommandLine commandLine = new GeneralCommandLine(missingBinary, "start")
+        final GeneralCommandLine commandLine = new GeneralCommandLine(missingBinary, "start", "--token=PRIVATE_VALUE")
                 .withWorkDirectory(System.getProperty("java.io.tmpdir"));
         final CountDownLatch logged = new CountDownLatch(1);
         final AtomicReference<String> message = new AtomicReference<>();
+        final AtomicReference<Throwable> cause = new AtomicReference<>();
 
         LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
             @Override
             public boolean processWarn(@NotNull String category, @NotNull String warning, @Nullable Throwable t) {
                 if (warning.startsWith("An error occurred running")) {
                     message.set(warning);
+                    cause.set(t);
                     logged.countDown();
                     return false;
                 }
@@ -94,6 +96,9 @@ final class RunnerImplTest extends BasePlatformTestCase {
             Assertions.assertTrue(logged.await(30, TimeUnit.SECONDS));
         });
 
-        Assertions.assertTrue(message.get().contains(missingBinary));
+        Assertions.assertTrue(message.get().contains("ddev start (argCount=2)"));
+        Assertions.assertFalse(message.get().contains(missingBinary));
+        Assertions.assertFalse(message.get().contains("PRIVATE_VALUE"));
+        Assertions.assertNull(cause.get(), "Process creation errors can include the entire unredacted command");
     }
 }

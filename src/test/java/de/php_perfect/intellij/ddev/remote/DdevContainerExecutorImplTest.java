@@ -263,6 +263,10 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         Assertions.assertTrue(summary.contains("argCount=3"), summary);
         Assertions.assertFalse(summary.contains("exec-app-key"), summary);
         Assertions.assertFalse(summary.contains("EXEC_SECRET"), summary);
+        final String custom = DdevContainerExecutorImpl.describeExecSummary(
+                "custom --token=PRIVATE", "/PRIVATE", Map.of("NAME=PRIVATE", "value"),
+                "bash -c PRIVATE", List.of("PRIVATE"));
+        Assertions.assertFalse(custom.contains("PRIVATE"), custom);
     }
 
     @Test

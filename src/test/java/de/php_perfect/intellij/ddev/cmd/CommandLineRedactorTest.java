@@ -242,4 +242,31 @@ final class CommandLineRedactorTest {
         assertThat(CommandLineRedactor.describe(command)).contains("https://<redacted>@example.invalid/org/repo.git")
                 .doesNotContain("SAMPLE_TOKEN", "x-oauth-basic");
     }
+
+    @Test
+    void redactsCurlEqualsForm() {
+        final var command = new GeneralCommandLine("ddev", "exec", "--", "curl",
+                "--user=demo:SAMPLE_ONE", "--proxy-user=demo:SAMPLE_TWO", "https://example.test");
+        assertThat(CommandLineRedactor.describe(command)).doesNotContain("SAMPLE_ONE", "SAMPLE_TWO");
+    }
+
+    @Test
+    void redactsSingleArgumentExec() {
+        final var command = new GeneralCommandLine("ddev", "exec", "mysql -u root -pSAMPLE_ONLY app");
+        assertThat(CommandLineRedactor.describe(command)).doesNotContain("SAMPLE_ONLY");
+    }
+
+    @Test
+    void diagnosticsOmitUnknownArgumentsAndExecutablePathsWithoutChangingExecution() {
+        final GeneralCommandLine opaque = new GeneralCommandLine("/path/PRIVATE/ddev", "exec", "--",
+                "app", "opaque-value", "payload=PRIVATE\nsecond line");
+        final String before = opaque.getCommandLineString();
+        assertThat(CommandLineRedactor.summary(opaque)).isEqualTo("ddev exec (argCount=5)");
+        assertThat(opaque.getCommandLineString()).isEqualTo(before);
+        assertThat(CommandLineRedactor.summary(new GeneralCommandLine(
+                "wsl.exe", "--distribution", "PRIVATE", "sh", "-c", "echo PRIVATE")))
+                .isEqualTo("external command (argCount=5)");
+        assertThat(CommandLineRedactor.summary(new GeneralCommandLine("ddev", "custom-PRIVATE", "PRIVATE")))
+                .isEqualTo("external command (argCount=2)");
+    }
 }
