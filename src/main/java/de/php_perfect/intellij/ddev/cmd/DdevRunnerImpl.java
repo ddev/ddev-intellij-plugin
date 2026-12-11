@@ -13,6 +13,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.version.Version;
 import de.php_perfect.intellij.ddev.state.State;
 import org.jetbrains.annotations.NotNull;
@@ -93,7 +94,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         }, processHandler -> {
             shareProcess.set(processHandler);
             shareManager.setShareProcessHandler(processHandler,
-                    workingDirectory != null ? workingDirectory : project.getBasePath());
+                    workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project));
         });
     }
 
@@ -157,7 +158,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         return new PtyCommandLine(List.of(Objects.requireNonNull(state.getDdevBinary()), ddevAction))
                 .withInitialRows(30)
                 .withInitialColumns(120)
-                .withWorkDirectory(workingDirectory != null ? workingDirectory : project.getBasePath())
+                .withWorkDirectory(workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project))
                 .withCharset(StandardCharsets.UTF_8)
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
     }

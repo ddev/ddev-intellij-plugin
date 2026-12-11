@@ -6,6 +6,7 @@ import com.intellij.openapi.ui.popup.JBPopupFactory;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.ShareProviders;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -20,7 +21,7 @@ public final class ShareProviderChooser {
     }
 
     public static void share(@NotNull Project project, @Nullable String workingDirectory) {
-        final String projectRoot = workingDirectory != null ? workingDirectory : project.getBasePath();
+        final String projectRoot = workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project);
 
         // Discover custom .ddev/share-providers scripts off the EDT.
         ApplicationManager.getApplication().executeOnPooledThread(() -> {

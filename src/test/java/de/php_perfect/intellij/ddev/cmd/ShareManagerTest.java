@@ -48,6 +48,20 @@ final class ShareManagerTest extends BasePlatformTestCase {
     }
 
     @Test
+    void ignoresProviderErrorsUntilTheActualTunnelIsReady() {
+        final ProcessHandler handler = mock(ProcessHandler.class);
+        ShareManager.getInstance(getProject()).setShareProcessHandler(handler);
+        final ProcessListener listener = captureListener(handler);
+        listener.onTextAvailable(new ProcessEvent(handler,
+                "failed to request quick Tunnel: Post https://api.trycloudflare.com/tunnel: timed out\n"), ProcessOutputTypes.STDERR);
+        listener.onTextAvailable(new ProcessEvent(handler, "https://api.trycloudflare.com\n"), ProcessOutputTypes.STDERR);
+        verify(this.notifier, never()).notifyShareUrl(anyString());
+
+        listener.onTextAvailable(new ProcessEvent(handler, "Tunnel URL: http://demo.example.test\n"), ProcessOutputTypes.STDOUT);
+        verify(this.notifier).notifyShareUrl("http://demo.example.test");
+    }
+
+    @Test
     void detectsAMissingTunnelBinary() {
         assertThat(ShareManager.extractMissingTool("Error: cloudflared not found in PATH.\n")).isEqualTo("cloudflared");
         assertThat(ShareManager.extractMissingTool(

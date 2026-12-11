@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.io.FileUtil;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -24,11 +25,12 @@ import java.util.regex.Pattern;
 public final class ShareManager implements Disposable {
     private static final @NotNull Pattern ANSI_ESCAPE_PATTERN = Pattern.compile("\\u001B\\[[;?0-9]*[ -/]*[@-~]");
     private static final @NotNull Pattern TUNNEL_URL_PATTERN = Pattern.compile(
-            "Tunnel URL:\\s*(https://[^\\s]+)");
+            "Tunnel URL:\\s*(https?://[^\\s]+)");
     private static final @NotNull Pattern FORWARDING_URL_PATTERN = Pattern.compile(
-            "Forwarding\\s+(https://[^\\s]+)\\s+->");
+            "Forwarding\\s+(https?://[^\\s]+)\\s+->");
     private static final @NotNull Pattern PROVIDER_URL_PATTERN = Pattern.compile(
-            "https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+){0,10}(?:\\.ngrok(?:-free)?\\.(?:io|app|dev)|\\.trycloudflare\\.com)");
+            "(?im)^\\h*(?:connected at\\h+)?(https://(?!api\\.trycloudflare\\.com\\b)"
+                    + "[a-z0-9-]+(?:\\.[a-z0-9-]+){0,10}(?:\\.ngrok(?:-free)?\\.(?:io|app|dev)|\\.trycloudflare\\.com))\\h*$");
     private static final @NotNull Pattern SHARE_ERROR_PATTERN = Pattern.compile(
             "ERR_NGROK_\\d+");
     // Printed by DDEV's built-in share provider scripts when their tunnel binary is missing.
@@ -44,7 +46,7 @@ public final class ShareManager implements Disposable {
     }
 
     public void setShareProcessHandler(@Nullable ProcessHandler processHandler) {
-        this.setShareProcessHandler(processHandler, this.project.getBasePath());
+        this.setShareProcessHandler(processHandler, DdevProjectRoot.of(this.project));
     }
 
     /**
@@ -138,14 +140,13 @@ public final class ShareManager implements Disposable {
 
     static @Nullable String extractShareUrl(@NotNull CharSequence text) {
         final String clean = stripAnsi(text);
-        for (Pattern pattern : List.of(TUNNEL_URL_PATTERN, FORWARDING_URL_PATTERN)) {
+        for (Pattern pattern : List.of(TUNNEL_URL_PATTERN, FORWARDING_URL_PATTERN, PROVIDER_URL_PATTERN)) {
             final Matcher matcher = pattern.matcher(clean);
             if (matcher.find()) {
                 return matcher.group(1);
             }
         }
-        final Matcher matcher = PROVIDER_URL_PATTERN.matcher(clean);
-        return matcher.find() ? matcher.group() : null;
+        return null;
     }
 
     static @Nullable String extractMissingTool(@NotNull CharSequence text) {
