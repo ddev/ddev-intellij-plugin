@@ -1,27 +1,22 @@
 package de.php_perfect.intellij.ddev.actions;
 
-import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
-import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.ui.SimpleListCellRenderer;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Snapshot;
-import de.php_perfect.intellij.ddev.cmd.SnapshotFileManager;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
-import java.io.IOException;
-import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
@@ -51,19 +46,9 @@ public final class SnapshotChooser {
         DdevRunner.getInstance().restoreSnapshot(project, workingDirectory, name);
     }
 
-    /**
-     * DDEV has no CLI command for deleting a single snapshot, so the snapshot files are removed
-     * from {@code .ddev/db_snapshots} directly.
-     */
     public static void delete(@NotNull Project project, @NotNull String binary, @Nullable String workingDirectory) {
-        final String projectRoot = workingDirectory != null ? workingDirectory : project.getBasePath();
-
-        if (projectRoot == null) {
-            return;
-        }
-
         choose(project, binary, workingDirectory, DdevIntegrationBundle.message("snapshot.delete.popupTitle"),
-                snapshot -> confirmAndDelete(project, Path.of(projectRoot), snapshot));
+                snapshot -> confirmAndDelete(project, workingDirectory, snapshot));
     }
 
     static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary,
@@ -76,19 +61,6 @@ public final class SnapshotChooser {
             DdevNotifier.getInstance(project).notifySnapshotListFailed();
             return null;
         }
-    }
-
-    static void deleteSnapshotFiles(@NotNull Project project, @NotNull Path projectRoot, @NotNull String name) {
-        try {
-            if (!SnapshotFileManager.deleteSnapshot(projectRoot, name)) {
-                DdevNotifier.getInstance(project).notifySnapshotDeleteFailed(name,
-                        DdevIntegrationBundle.message("snapshot.delete.notFound"));
-            }
-        } catch (IOException exception) {
-            DdevNotifier.getInstance(project).notifySnapshotDeleteFailed(name, String.valueOf(exception.getMessage()));
-        }
-
-        LocalFileSystem.getInstance().refreshAndFindFileByNioFile(projectRoot.resolve(".ddev").resolve("db_snapshots"));
     }
 
     private static void choose(@NotNull Project project, @NotNull String binary, @Nullable String workingDirectory,
@@ -130,7 +102,8 @@ public final class SnapshotChooser {
         }.queue();
     }
 
-    private static void confirmAndDelete(@NotNull Project project, @NotNull Path projectRoot, @NotNull Snapshot snapshot) {
+    private static void confirmAndDelete(@NotNull Project project, @Nullable String workingDirectory,
+                                         @NotNull Snapshot snapshot) {
         final String name = snapshot.getName();
 
         if (name == null || !MessageDialogBuilder.yesNo(
@@ -140,6 +113,6 @@ public final class SnapshotChooser {
             return;
         }
 
-        ApplicationManager.getApplication().executeOnPooledThread(() -> deleteSnapshotFiles(project, projectRoot, name));
+        DdevRunner.getInstance().deleteSnapshot(project, workingDirectory, name);
     }
 }

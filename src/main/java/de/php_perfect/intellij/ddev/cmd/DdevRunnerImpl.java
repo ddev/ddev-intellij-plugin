@@ -33,6 +33,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final String CMD_DELETE = "delete";
     private static final String CMD_RESTART = "restart";
     private static final String FLAG_YES = "--yes";
+    private static final String FLAG_CLEANUP = "--cleanup";
     private static final String FLAG_OMIT_SNAPSHOT = "--omit-snapshot";
 
     @Override
@@ -136,6 +137,14 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     @Override
+    public void deleteSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName) {
+        final String title = DdevIntegrationBundle.message("ddev.run.deleteSnapshot");
+        final Runner runner = Runner.getInstance(project);
+        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)
+                .withParameters(FLAG_CLEANUP, "--name", snapshotName, FLAG_YES), title);
+    }
+
+    @Override
     public void clearSnapshots(@NotNull Project project) {
         this.clearSnapshots(project, null, null);
     }
@@ -144,7 +153,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void clearSnapshots(@NotNull Project project, @Nullable String workingDirectory, @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.clearSnapshots");
         final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters("--cleanup", FLAG_YES),
+        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters(FLAG_CLEANUP, FLAG_YES),
                 title, afterCompletion);
     }
 
@@ -236,6 +245,17 @@ public final class DdevRunnerImpl implements DdevRunner {
                 afterCompletion.run();
             }
         }));
+    }
+
+    public static @NotNull String deleteConfirmationMessage(@NotNull Project project, @NotNull String projectName) {
+        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        if (settings.deleteDdevFolderOnDelete) {
+            return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message.deleteDdev", projectName);
+        }
+        if (settings.omitSnapshotOnDelete) {
+            return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message.omitSnapshot", projectName);
+        }
+        return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", projectName);
     }
 
     private void runAfterProjectCommand(@NotNull Project project, @Nullable Runnable afterCompletion) {

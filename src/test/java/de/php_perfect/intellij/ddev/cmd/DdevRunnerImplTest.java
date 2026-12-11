@@ -151,6 +151,11 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.verify(this.runner).run(restoreCaptor.capture(), Mockito.eq("DDEV Restore Snapshot"), Mockito.any(Runnable.class));
         Assertions.assertEquals("ddev snapshot restore before-update", restoreCaptor.getValue().getCommandLineString());
 
+        ddevRunner.deleteSnapshot(getProject(), null, "before-update");
+        final ArgumentCaptor<GeneralCommandLine> deleteSnapCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.verify(this.runner).run(deleteSnapCaptor.capture(), Mockito.eq("DDEV Delete Snapshot"));
+        Assertions.assertEquals("ddev snapshot --cleanup --name before-update --yes", deleteSnapCaptor.getValue().getCommandLineString());
+
         ddevRunner.clearSnapshots(getProject());
         final ArgumentCaptor<GeneralCommandLine> clearCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
         Mockito.verify(this.runner).run(clearCaptor.capture(), Mockito.eq("DDEV Clear Snapshots"), Mockito.isNull());

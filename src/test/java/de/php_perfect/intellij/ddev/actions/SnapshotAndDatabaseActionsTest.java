@@ -33,7 +33,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.io.File;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -145,19 +144,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void snapshotChooserDeletesFilesOrNotifiesWhenMissing() throws Exception {
-        final Path snapshotsDir = Files.createDirectories(this.tempDir.resolve(".ddev/db_snapshots"));
-        final Path snapshotFile = Files.createFile(snapshotsDir.resolve("snap1-mariadb_10.11.gz"));
-
-        SnapshotChooser.deleteSnapshotFiles(getProject(), this.tempDir, "snap1");
-        assertThat(snapshotFile).doesNotExist();
-        Mockito.verifyNoInteractions(this.notifier);
-
-        SnapshotChooser.deleteSnapshotFiles(getProject(), this.tempDir, "missing");
-        Mockito.verify(this.notifier).notifySnapshotDeleteFailed(Mockito.eq("missing"), Mockito.anyString());
-    }
-
-    @Test
     @SuppressWarnings("unchecked")
     void restoreAndDeleteSnapshotActionsRunThroughPopupChooser() throws Exception {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
@@ -197,7 +183,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         deleteAction.actionPerformed(event(deleteAction));
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         callbackCaptor.getValue().consume(snap);
-        Mockito.verifyNoInteractions(this.notifier);
+        Mockito.verify(this.runner, Mockito.never()).deleteSnapshot(Mockito.any(), Mockito.any(), Mockito.any());
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        callbackCaptor.getValue().consume(snap);
+        Mockito.verify(this.runner).deleteSnapshot(getProject(), null, "snap-restore");
 
         // Empty snapshot list shows info dialog without creating popup
         Mockito.when(this.ddev.listSnapshots(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("/empty")))
