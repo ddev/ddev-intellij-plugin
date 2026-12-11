@@ -8,7 +8,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,7 +33,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = false;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = false;
         this.runner = Mockito.mock(DdevRunner.class);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevRunner.class, this.runner, getTestRootDisposable());
     }
@@ -43,7 +43,8 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         getProject().putUserData(AutoStartStop.START_CHECKED, null);
         getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, null);
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = false;
+        getProject().putUserData(AutoStartStop.AUTO_START_LAUNCHED, null);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = false;
         super.tearDown();
     }
 
@@ -57,7 +58,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         listener.onStateInitialized(stoppedState);
         Mockito.verifyNoInteractions(this.runner);
 
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
 
         // Unavailable or unconfigured state does nothing.
         listener.onStateInitialized(stateWith(false, true, Description.Status.STOPPED));
@@ -72,7 +73,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
 
     @Test
     void startListenerDoesNotStartOrStopManuallyStartedProject() {
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
         final ProjectLocks locks = new ProjectLocks(this.locksDir);
         final AutoStartStop.StartListener startListener = new AutoStartStop.StartListener(getProject(), locks);
 
@@ -96,7 +97,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
 
     @Test
     void startListenerDoesNotStartUnhealthyOrMissingConfigStatuses() {
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
         final ProjectLocks locks = new ProjectLocks(this.locksDir);
         final AutoStartStop.StartListener startListener = new AutoStartStop.StartListener(getProject(), locks);
 
@@ -121,7 +122,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         assertThatCode(() -> stopListener.projectClosing(getProject())).doesNotThrowAnyException();
         assertThat(launched).isEmpty();
 
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
         final State running = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(running.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
         Mockito.when(running.getDescription()).thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
@@ -155,7 +156,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
 
         locks.acquire(key, getProject());
         getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, key);
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = false;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = false;
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
 
         stopListener.projectClosing(getProject());
@@ -166,7 +167,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
 
     @Test
     void stopListenerHandlesExecutionFailureGracefully() {
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
         final State running = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(running.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
         Mockito.when(running.getDescription()).thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
@@ -190,7 +191,7 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         assertThat(AutoStartStop.lockKey(Description.builder().name("  ").build(), "/work/sub")).isEqualTo("/work/sub");
         assertThat(AutoStartStop.lockKey(Description.builder().name("site").build(), "/work/sub")).isEqualTo("ddev:site");
 
-        DdevSettingsState.getInstance(getProject()).automaticallyStartProject = true;
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
         final List<GeneralCommandLine> launched = new ArrayList<>();
         final AutoStartStop.StopListener stopListener = new AutoStartStop.StopListener(new ProjectLocks(this.locksDir), launched::add);
 
@@ -223,6 +224,51 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     void defaultConstructorsInstantiateListeners() {
         assertThat(new AutoStartStop.StartListener(getProject())).isNotNull();
         assertThat(new AutoStartStop.StopListener()).isNotNull();
+    }
+
+    @Test
+    void startListenerSkipsUntrustedProjectAndJoinsActiveLockWhenDisabled() {
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
+
+        final AutoStartStop.StartListener untrustedListener = new AutoStartStop.StartListener(getProject(), locks, p -> false);
+        untrustedListener.onStateInitialized(stateWith(true, true, Description.Status.STOPPED));
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(getProject().getUserData(AutoStartStop.ACQUIRED_LOCK_KEY)).isNull();
+
+        // Another window already auto-started the project -> second window joins the lock even with auto-start off.
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = false;
+        locks.acquire("ddev:my-site", "other-window", ProcessHandle.current().pid());
+        new AutoStartStop.StartListener(getProject(), locks, p -> true)
+                .onStateInitialized(stateWith(true, true, Description.Status.RUNNING));
+        assertThat(getProject().getUserData(AutoStartStop.ACQUIRED_LOCK_KEY)).isEqualTo("ddev:my-site");
+    }
+
+    @Test
+    void stopListenerStopsProjectWhenAutoStartIsStillInFlight() {
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
+        final State stopped = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED).getState();
+        Mockito.when(stopped.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        Mockito.when(stopped.getDescription()).thenReturn(Description.builder().name("my-site").status(Description.Status.STOPPED).build());
+
+        new AutoStartStop.StartListener(getProject(), locks, p -> true).onStateInitialized(stopped);
+        Mockito.verify(this.runner).start(getProject());
+
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        new AutoStartStop.StopListener(locks, launched::add).projectClosing(getProject());
+        assertThat(launched).hasSize(1);
+        assertThat(launched.getFirst().getParametersList().getList()).containsExactly("stop", "my-site");
+    }
+
+    @Test
+    void workspaceSettingsStoresAutoStartLocally() {
+        final DdevWorkspaceSettings stored = new DdevWorkspaceSettings();
+        stored.automaticallyStartProject = true;
+        final DdevWorkspaceSettings loaded = new DdevWorkspaceSettings();
+        loaded.loadState(stored);
+        assertThat(loaded.getState()).isSameAs(loaded);
+        assertThat(loaded.automaticallyStartProject).isTrue();
     }
 
     private State stateWith(boolean available, boolean configured, Description.Status status) {

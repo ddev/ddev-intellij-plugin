@@ -2,18 +2,20 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectCloseListener;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.Key;
 import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -25,6 +27,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /**
  * Starts the DDEV project when its IDE window opens and stops it when the last window using an
@@ -35,6 +38,7 @@ public final class AutoStartStop {
     private static final Logger LOG = Logger.getInstance(AutoStartStop.class);
     static final Key<Boolean> START_CHECKED = Key.create("de.php_perfect.intellij.ddev.autoStartChecked");
     static final Key<String> ACQUIRED_LOCK_KEY = Key.create("de.php_perfect.intellij.ddev.autoStartLockKey");
+    static final Key<Boolean> AUTO_START_LAUNCHED = Key.create("de.php_perfect.intellij.ddev.autoStartLaunched");
 
     @FunctionalInterface
     interface ProcessLauncher {
@@ -69,22 +73,26 @@ public final class AutoStartStop {
     public static final class StartListener implements StateInitializedListener {
         private final @NotNull Project project;
         private final @NotNull ProjectLocks locks;
+        private final @NotNull Predicate<Project> trustCheck;
 
         public StartListener(@NotNull Project project) {
-            this(project, ProjectLocks.shared());
+            this(project, ProjectLocks.shared(), TrustedProjects::isProjectTrusted);
         }
 
         StartListener(@NotNull Project project, @NotNull ProjectLocks locks) {
+            this(project, locks, TrustedProjects::isProjectTrusted);
+        }
+
+        StartListener(@NotNull Project project, @NotNull ProjectLocks locks, @NotNull Predicate<Project> trustCheck) {
             this.project = project;
             this.locks = locks;
+            this.trustCheck = trustCheck;
         }
 
         @Override
         public void onStateInitialized(@NotNull State state) {
             final String projectRoot = this.project.getBasePath();
-
-            if (!DdevSettingsState.getInstance(this.project).automaticallyStartProject
-                    || !state.isAvailable() || !state.isConfigured() || projectRoot == null) {
+            if (!state.isAvailable() || !state.isConfigured() || projectRoot == null) {
                 return;
             }
 
@@ -94,22 +102,30 @@ public final class AutoStartStop {
                 return;
             }
 
-            // The state is initialized again on every reload; only the first one may start or join.
+            final String key = lockKey(description, projectRoot);
+            if (this.project.getUserData(ACQUIRED_LOCK_KEY) == null && this.locks.joinIfActive(key, this.project)) {
+                this.project.putUserData(ACQUIRED_LOCK_KEY, key);
+                this.project.putUserData(START_CHECKED, Boolean.TRUE);
+                return;
+            }
+
+            if (!DdevWorkspaceSettings.getInstance(this.project).automaticallyStartProject
+                    || !this.trustCheck.test(this.project)) {
+                return;
+            }
+
+            // The state is initialized again on every reload; only the first one may start.
             if (this.project.getUserData(START_CHECKED) != null) {
                 return;
             }
             this.project.putUserData(START_CHECKED, Boolean.TRUE);
 
             final Description.Status status = description.getStatus();
-            final String key = lockKey(description, projectRoot);
             if (status == Description.Status.STOPPED || status == Description.Status.PAUSED) {
                 this.locks.acquire(key, this.project);
                 this.project.putUserData(ACQUIRED_LOCK_KEY, key);
+                this.project.putUserData(AUTO_START_LAUNCHED, Boolean.TRUE);
                 DdevRunner.getInstance().start(this.project);
-            } else if ((status == Description.Status.RUNNING || status == Description.Status.STARTING)
-                    && this.locks.joinIfActive(key, this.project)) {
-                // Only join if another live IDE window auto-started this project; leave manually started projects alone.
-                this.project.putUserData(ACQUIRED_LOCK_KEY, key);
             }
         }
     }
@@ -162,13 +178,15 @@ public final class AutoStartStop {
         @Override
         public void projectClosing(@NotNull Project project) {
             final String lockKey = project.getUserData(ACQUIRED_LOCK_KEY);
+            final boolean startInFlight = Boolean.TRUE.equals(project.getUserData(AUTO_START_LAUNCHED));
             if (lockKey == null) {
                 return;
             }
             project.putUserData(ACQUIRED_LOCK_KEY, null);
+            project.putUserData(AUTO_START_LAUNCHED, null);
 
             final String projectRoot = project.getBasePath();
-            final boolean autoStopEnabled = DdevSettingsState.getInstance(project).automaticallyStartProject;
+            final boolean autoStopEnabled = DdevWorkspaceSettings.getInstance(project).automaticallyStartProject;
             final State state = DdevStateManager.getInstance(project).getState();
             final Description description = state.getDescription();
             final String ddevBinary = state.getDdevBinary();
@@ -178,7 +196,8 @@ public final class AutoStartStop {
                     && projectRoot != null
                     && ddevBinary != null && !ddevBinary.isBlank()
                     && projectName != null && !projectName.isBlank()
-                    && (status == Description.Status.RUNNING || status == Description.Status.STARTING);
+                    && (status == Description.Status.RUNNING || status == Description.Status.STARTING || startInFlight)
+                    && !isUsedByAnotherOpenProject(project, lockKey);
             final String window = project.getLocationHash();
 
             ensureShutdownHookRegistered();
@@ -207,6 +226,26 @@ public final class AutoStartStop {
                     PENDING_STOPS.remove(stopTask);
                 }
             });
+        }
+
+        private static boolean isUsedByAnotherOpenProject(@NotNull Project closing, @NotNull String lockKey) {
+            for (Project open : ProjectManager.getInstance().getOpenProjects()) {
+                if (open == closing || open.isDisposed()) {
+                    continue;
+                }
+                final String otherKey = open.getUserData(ACQUIRED_LOCK_KEY);
+                if (lockKey.equals(otherKey)) {
+                    return true;
+                }
+                final String otherRoot = open.getBasePath();
+                if (otherRoot != null) {
+                    final Description otherDescription = DdevStateManager.getInstance(open).getState().getDescription();
+                    if (lockKey.equals(lockKey(otherDescription, otherRoot))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 }
