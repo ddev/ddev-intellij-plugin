@@ -2,6 +2,10 @@ package de.php_perfect.intellij.ddev.expose;
 
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /**
  * Generates the launchers that run an exposed command inside the web container.
  *
@@ -14,6 +18,7 @@ import org.jetbrains.annotations.NotNull;
  */
 final class LauncherScripts {
     static final @NotNull String POWERSHELL_LAUNCHER = "ddev-exposed.ps1";
+    private static final @NotNull Pattern PLACEHOLDER = Pattern.compile("@([A-Z_]+)@");
 
     private static final @NotNull String BASH = """
             #!/usr/bin/env bash
@@ -37,13 +42,6 @@ final class LauncherScripts {
             esac
             approot_physical=$(cd "$approot" 2>/dev/null && pwd -P) || approot_physical=$approot
 
-            if [ -n "$project" ] \\
-                && active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) \\
-                && ! printf '%s\\n' "$active" | grep -Fq "\\"name\\":\\"${project}\\""; then
-              echo "The DDEV project ${project} is not running. Start it with: ddev start" >&2
-              exit 1
-            fi
-
             to_container() {
               local path=$1
               if [ -n "$approot_windows" ]; then
@@ -59,6 +57,18 @@ final class LauncherScripts {
                 *) return 1 ;;
               esac
             }
+
+            if ! dir=$(to_container "$current"); then
+              echo "Current directory ($current) is outside the DDEV project root ($approot); refusing to run $command in $container_root." >&2
+              exit 1
+            fi
+
+            if [ -n "$project" ] \\
+                && active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) \\
+                && ! printf '%s\\n' "$active" | grep -Fq "\\"name\\":\\"${project}\\""; then
+              echo "The DDEV project ${project} is not running. Start it with: ddev start" >&2
+              exit 1
+            fi
 
             tmpdir=""
             copies=()
@@ -81,8 +91,6 @@ final class LauncherScripts {
             trap cleanup EXIT
             trap 'exit 130' INT
             trap 'exit 143' TERM
-
-            dir=$(to_container "$current") || dir=$container_root
 
             args=()
             for arg in "$@"; do
@@ -134,6 +142,24 @@ final class LauncherScripts {
             $command = $args[0]
             $arguments = @($args | Select-Object -Skip 1)
 
+            function ConvertTo-ContainerPath([string] $Path) {
+                $normalized = $Path.Replace('/', '\\')
+                if ($normalized.Equals($approot, [StringComparison]::OrdinalIgnoreCase)) {
+                    return $containerRoot
+                }
+                if ($normalized.StartsWith($approot + '\\', [StringComparison]::OrdinalIgnoreCase)) {
+                    return $containerRoot + $normalized.Substring($approot.Length).Replace('\\', '/')
+                }
+                return $null
+            }
+
+            $currentDir = (Get-Location).ProviderPath
+            $dir = ConvertTo-ContainerPath $currentDir
+            if (-not $dir) {
+                [Console]::Error.WriteLine("Current directory ($currentDir) is outside the DDEV project root ($approot); refusing to run $command in $containerRoot.")
+                exit 1
+            }
+
             if ($project) {
                 $previousNonInteractive = $env:DDEV_NONINTERACTIVE
                 $env:DDEV_NONINTERACTIVE = 'true'
@@ -158,22 +184,6 @@ final class LauncherScripts {
                     } catch {
                     }
                 }
-            }
-
-            function ConvertTo-ContainerPath([string] $Path) {
-                $normalized = $Path.Replace('/', '\\')
-                if ($normalized.Equals($approot, [StringComparison]::OrdinalIgnoreCase)) {
-                    return $containerRoot
-                }
-                if ($normalized.StartsWith($approot + '\\', [StringComparison]::OrdinalIgnoreCase)) {
-                    return $containerRoot + $normalized.Substring($approot.Length).Replace('\\', '/')
-                }
-                return $null
-            }
-
-            $dir = ConvertTo-ContainerPath (Get-Location).ProviderPath
-            if (-not $dir) {
-                $dir = $containerRoot
             }
 
             $tmp = $null
@@ -243,14 +253,15 @@ final class LauncherScripts {
      */
     static @NotNull String bash(@NotNull String projectName, @NotNull String approot, @NotNull String ddevBinary,
                                 @NotNull String command, boolean quietFlag) {
-        return BASH
-                .replace("@COMMAND_COMMENT@", comment(command))
-                .replace("@PROJECT_COMMENT@", comment(projectName))
-                .replace("@PROJECT@", shellQuote(projectName))
-                .replace("@APPROOT@", shellQuote(approot))
-                .replace("@DDEV@", shellQuote(ddevBinary))
-                .replace("@COMMAND@", shellQuote(command))
-                .replace("@QUIET@", quietFlag ? " --quiet" : "");
+        return render(BASH, Map.of(
+                "COMMAND_COMMENT", comment(command),
+                "PROJECT_COMMENT", comment(projectName),
+                "PROJECT", shellQuote(projectName),
+                "APPROOT", shellQuote(approot),
+                "DDEV", shellQuote(ddevBinary),
+                "COMMAND", shellQuote(command),
+                "QUIET", quietFlag ? " --quiet" : ""
+        ));
     }
 
     /**
@@ -259,13 +270,26 @@ final class LauncherScripts {
     static @NotNull String powershell(@NotNull String projectName, @NotNull String approot, @NotNull String ddevBinary,
                                       boolean quietFlag) {
         // UTF-8 BOM ensures Windows PowerShell 5.1 decodes non-ASCII project paths as UTF-8.
-        return "\uFEFF" + POWERSHELL
-                .replace("@PROJECT_COMMENT@", comment(projectName))
-                .replace("@PROJECT@", powershellQuote(projectName))
-                .replace("@APPROOT@", powershellQuote(approot))
-                .replace("@DDEV@", powershellQuote(ddevBinary))
-                .replace("@QUIET_PS@", quietFlag ? ", '--quiet'" : "")
-                .replace("\n", "\r\n");
+        return "\uFEFF" + render(POWERSHELL, Map.of(
+                "PROJECT_COMMENT", comment(projectName),
+                "PROJECT", powershellQuote(projectName),
+                "APPROOT", powershellQuote(approot),
+                "DDEV", powershellQuote(ddevBinary),
+                "QUIET_PS", quietFlag ? ", '--quiet'" : ""
+        )).replace("\n", "\r\n");
+    }
+
+    private static @NotNull String render(@NotNull String template, @NotNull Map<String, String> values) {
+        final Matcher matcher = PLACEHOLDER.matcher(template);
+        final StringBuilder rendered = new StringBuilder(template.length());
+        while (matcher.find()) {
+            final String replacement = values.get(matcher.group(1));
+            if (replacement != null) {
+                matcher.appendReplacement(rendered, Matcher.quoteReplacement(replacement));
+            }
+        }
+        matcher.appendTail(rendered);
+        return rendered.toString();
     }
 
     /**

@@ -82,7 +82,7 @@ final class LauncherScriptsTest {
     @Test
     void translatesProjectPathsInArgumentsWithoutManglingSiblings() throws Exception {
         final Path sibling = this.temp.resolve("it's & site-backup/out.sql");
-        this.run(this.temp, 0, this.projectRoot.resolve("src/Foo.php").toString(),
+        this.run(this.projectRoot, 0, this.projectRoot.resolve("src/Foo.php").toString(),
                 "--config=" + this.projectRoot.resolve("phpstan.neon"),
                 sibling.toString(),
                 "--out=" + sibling);
@@ -93,11 +93,21 @@ final class LauncherScriptsTest {
     }
 
     @Test
+    void refusesToRunOutsideTheProjectRoot() throws Exception {
+        final Process process = this.start(this.temp, 0, "status");
+        final String error = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertThat(process.waitFor()).isEqualTo(1);
+        assertThat(error).contains("outside the DDEV project root");
+        assertThat(this.log).doesNotExist();
+    }
+
+    @Test
     void copiesFilesOutsideTheProjectInAndBackOut() throws Exception {
         final Path outside = this.temp.resolve("report.txt");
         Files.writeString(outside, "original ");
 
-        this.run(this.temp, 0, outside.toString());
+        this.run(this.projectRoot, 0, outside.toString());
 
         final String copied = this.recorded().get(this.recorded().size() - 1);
         assertThat(copied).startsWith("/var/www/html/.ddev/.exposed-").endsWith("-report.txt");
@@ -109,7 +119,7 @@ final class LauncherScriptsTest {
 
     @Test
     void preservesRedirectedOutputUnmodifiedAndKeepsTheExitCode() throws Exception {
-        final String output = this.run(this.temp, 3, "cli", "info");
+        final String output = this.run(this.projectRoot, 3, "cli", "info");
 
         assertThat(output).isEqualTo("/var/www/html/src/Foo.php:12 error\n{\"file\":\"\\/var\\/www\\/html\\/a.php\"}\n");
     }
@@ -133,7 +143,7 @@ final class LauncherScriptsTest {
                 sleep 1
                 """);
 
-        final Process process = this.start(this.temp, 0, outside.toString());
+        final Process process = this.start(this.projectRoot, 0, outside.toString());
         assertThat(process.waitFor()).isEqualTo(143);
         assertThat(Files.readString(outside)).isEqualTo("hello saved");
         try (var files = Files.list(this.projectRoot.resolve(".ddev"))) {
@@ -149,14 +159,28 @@ final class LauncherScriptsTest {
         final String ps = LauncherScripts.powershell("site", "C:\\Users\\mü\\site", "ddev.exe", true);
         assertThat(ps)
                 .startsWith("\uFEFF")
-                .contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($argument)");
+                .contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($argument)")
+                .contains("outside the DDEV project root");
+    }
+
+    @Test
+    void doesNotReExpandPlaceholdersInProjectName() {
+        final String bash = LauncherScripts.bash("evil@APPROOT@", "/tmp/my site", "/usr/bin/ddev", "wp", true);
+        assertThat(bash)
+                .contains("project='evil@APPROOT@'")
+                .contains("approot='/tmp/my site'");
+
+        final String ps = LauncherScripts.powershell("evil@APPROOT@", "C:\\my site", "ddev.exe", true);
+        assertThat(ps)
+                .contains("$project = 'evil@APPROOT@'")
+                .contains("$approot = ('C:\\my site').Replace('/', '\\').TrimEnd('\\')");
     }
 
     @Test
     void refusesToStartAStoppedProject() throws Exception {
         this.activeProjects("{\"level\":\"info\",\"raw\":[{\"name\":\"other\",\"status\":\"running\"}]}");
 
-        final Process process = this.start(this.temp, 0);
+        final Process process = this.start(this.projectRoot, 0);
         final String error = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
 
         assertThat(process.waitFor()).isEqualTo(1);
@@ -167,7 +191,7 @@ final class LauncherScriptsTest {
     @Test
     void omitsTheQuietFlagForDdevVersionsWithoutIt() throws Exception {
         this.writeLauncher(false);
-        this.run(this.temp, 0);
+        this.run(this.projectRoot, 0);
 
         assertThat(this.recorded()).containsExactly(this.projectRoot.toString(), "exec", "--raw", "--dir",
                 "/var/www/html", "--", "wp");

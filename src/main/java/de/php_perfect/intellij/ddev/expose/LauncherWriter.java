@@ -4,9 +4,11 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -104,16 +106,38 @@ final class LauncherWriter {
             final Path path = directory.resolve(file.getKey());
             final boolean isBashLauncher = bashLaunchers.contains(file.getKey());
             if (!Files.isRegularFile(path) || !file.getValue().equals(Files.readString(path, StandardCharsets.UTF_8))) {
-                Files.writeString(path, file.getValue(), StandardCharsets.UTF_8);
+                writeAtomically(directory, path, file.getValue(), isBashLauncher);
                 if (isBashLauncher) {
                     written.add(path);
                 }
-            }
-            if (isBashLauncher && Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
+            } else if (isBashLauncher && Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
                 Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(OWNER_RWX));
             }
         }
         return written;
+    }
+
+    private static void writeAtomically(@NotNull Path directory, @NotNull Path target, @NotNull String content,
+                                        boolean isBashLauncher) throws IOException {
+        final Path tempFile = Files.createTempFile(directory, ".tmp-", null);
+        try {
+            Files.writeString(tempFile, content, StandardCharsets.UTF_8);
+            if (isBashLauncher && Files.getFileAttributeView(tempFile, PosixFileAttributeView.class) != null) {
+                Files.setPosixFilePermissions(tempFile, PosixFilePermissions.fromString(OWNER_RWX));
+            }
+            moveAtomically(tempFile, target);
+        } catch (IOException exception) {
+            Files.deleteIfExists(tempFile);
+            throw exception;
+        }
+    }
+
+    private static void moveAtomically(@NotNull Path source, @NotNull Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private LauncherWriter() {
