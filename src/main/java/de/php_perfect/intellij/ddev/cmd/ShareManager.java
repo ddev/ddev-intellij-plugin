@@ -162,7 +162,7 @@ public final class ShareManager implements Disposable {
         private final @NotNull ProcessHandler handler;
         private final @Nullable String workingDirectory;
         private final @NotNull StringBuilder pendingLine = new StringBuilder();
-        private int totalProcessed = 0;
+        private boolean skippingLongLine;
         private boolean notified = false;
 
         private ShareUrlNotifyingListener(@NotNull ProcessHandler handler, @Nullable String workingDirectory) {
@@ -172,7 +172,7 @@ public final class ShareManager implements Disposable {
 
         @Override
         public synchronized void onTextAvailable(@NotNull ProcessEvent event, @NotNull Key outputType) {
-            if (this.notified || this.totalProcessed > MAX_BUFFER_LENGTH || !isCurrent(this.handler)) {
+            if (this.notified || !isCurrent(this.handler)) {
                 return;
             }
 
@@ -180,15 +180,21 @@ public final class ShareManager implements Disposable {
             if (chunk == null || chunk.isEmpty()) {
                 return;
             }
-            this.pendingLine.append(chunk);
-            this.totalProcessed += chunk.length();
-
-            int lineEnd;
-            while ((lineEnd = findLineBreak(this.pendingLine)) >= 0) {
-                final String line = this.pendingLine.substring(0, lineEnd);
-                this.pendingLine.delete(0, lineEnd + 1);
-                if (this.inspectLine(line)) {
-                    return;
+            // Bound each incomplete line, not the lifetime of a long-running provider.
+            for (int i = 0; i < chunk.length(); i++) {
+                final char ch = chunk.charAt(i);
+                if (ch == '\n' || ch == '\r') {
+                    this.skippingLongLine = false;
+                    final String line = this.pendingLine.toString();
+                    this.pendingLine.setLength(0);
+                    if (this.inspectLine(line)) {
+                        return;
+                    }
+                } else if (this.pendingLine.length() >= MAX_BUFFER_LENGTH) {
+                    this.pendingLine.setLength(0);
+                    this.skippingLongLine = true;
+                } else if (!this.skippingLongLine) {
+                    this.pendingLine.append(ch);
                 }
             }
         }
@@ -232,16 +238,6 @@ public final class ShareManager implements Disposable {
                 return true;
             }
             return false;
-        }
-
-        private static int findLineBreak(@NotNull StringBuilder sb) {
-            for (int i = 0; i < sb.length(); i++) {
-                final char ch = sb.charAt(i);
-                if (ch == '\n' || ch == '\r') {
-                    return i;
-                }
-            }
-            return -1;
         }
     }
 }

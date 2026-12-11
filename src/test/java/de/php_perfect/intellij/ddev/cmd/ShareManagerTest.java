@@ -148,4 +148,15 @@ final class ShareManagerTest extends BasePlatformTestCase {
         verify(handler).addProcessListener(captor.capture());
         return captor.getValue();
     }
+
+    @Test
+    void stillDetectsShareEventsAfterVerboseOrOversizedOutput() {
+        final ProcessHandler handler = mock(ProcessHandler.class);
+        ShareManager.getInstance(getProject()).setShareProcessHandler(handler);
+        final ProcessListener listener = captureListener(handler);
+        listener.onTextAvailable(new ProcessEvent(handler, "waiting\n".repeat(9000)), ProcessOutputTypes.STDERR);
+        listener.onTextAvailable(new ProcessEvent(handler, "x".repeat(70000)), ProcessOutputTypes.STDERR);
+        listener.onTextAvailable(new ProcessEvent(handler, "\rTunnel URL: https://ready.test\n"), ProcessOutputTypes.STDOUT);
+        verify(this.notifier).notifyShareUrl("https://ready.test");
+    }
 }
