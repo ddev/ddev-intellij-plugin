@@ -24,12 +24,19 @@ public final class CommandLineRedactor {
             "mysqlimport", "mariadb-import", "sshpass", "7z", "7za"
     );
     private static final Set<String> PASSWORD_UPPER_P_COMMANDS = Set.of("unzip", "zip");
+    private static final Set<String> CURL_USER_FLAGS = Set.of("-u", "-U", "--user", "--proxy-user");
     private static final Set<String> SENSITIVE_KEY_SEGMENTS = Set.of(
-            "password", "passwd", "pass", "passphrase", "secret", "token", "apikey", "key",
+            "password", "passwd", "pass", "passphrase", "pw", "pat", "secret", "token", "apikey", "key",
             "credential", "credentials", "authorization", "auth"
     );
     private static final List<String> SENSITIVE_KEY_SUFFIXES = List.of(
             "password", "passwd", "passphrase", "secret", "token", "apikey"
+    );
+    private static final Set<String> NON_SENSITIVE_PASS_SUFFIXES = Set.of(
+            "bypass", "compass", "surpass", "trespass"
+    );
+    private static final Set<String> SENSITIVE_HEADERS = Set.of(
+            "authorization", "proxy-authorization", "x-api-key", "api-key", "cookie", "x-auth-token"
     );
 
     private CommandLineRedactor() {
@@ -97,7 +104,7 @@ public final class CommandLineRedactor {
             result.add(token);
             return true;
         }
-        result.add(redactCommandSubstitutions(redactUrlCredentials(token), depth));
+        result.add(redactInlineKeyValues(redactCommandSubstitutions(redactUrlCredentials(token), depth)));
         return false;
     }
 
@@ -138,7 +145,54 @@ public final class CommandLineRedactor {
         if (isUpperPasswordCommand(currentCommand) && token.startsWith("-P") && token.length() > 2) {
             return "-P" + REDACTED;
         }
+        if ("curl".equals(currentCommand) && (token.startsWith("-u") || token.startsWith("-U")) && token.length() > 2) {
+            return token.substring(0, 2) + REDACTED;
+        }
+        return redactSensitiveHeader(token);
+    }
+
+    private static String redactSensitiveHeader(@NotNull String token) {
+        final int colon = token.indexOf(':');
+        if (colon <= 0 || token.contains("://")) {
+            return null;
+        }
+        final String headerName = token.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+        if (SENSITIVE_HEADERS.contains(headerName)) {
+            return token.substring(0, colon) + ": " + REDACTED;
+        }
         return null;
+    }
+
+    private static @NotNull String redactInlineKeyValues(@NotNull String token) {
+        if (token.indexOf('=') < 0 || !containsWhitespace(token)) {
+            return token;
+        }
+        final StringBuilder result = new StringBuilder(token.length());
+        int i = 0;
+        while (i < token.length()) {
+            if (Character.isWhitespace(token.charAt(i))) {
+                result.append(token.charAt(i++));
+                continue;
+            }
+            int end = i;
+            while (end < token.length() && !Character.isWhitespace(token.charAt(end))) {
+                end++;
+            }
+            final String part = token.substring(i, end);
+            final String redacted = redactSensitiveAssignment(part);
+            result.append(redacted != null ? redacted : part);
+            i = end;
+        }
+        return result.toString();
+    }
+
+    private static boolean containsWhitespace(@NotNull String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isWhitespace(text.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isShortPasswordCommand(String currentCommand) {
@@ -362,6 +416,9 @@ public final class CommandLineRedactor {
         if ("-P".equals(parameter)) {
             return isUpperPasswordCommand(currentCommand);
         }
+        if ("curl".equals(currentCommand) && CURL_USER_FLAGS.contains(parameter)) {
+            return true;
+        }
         return parameter.indexOf('=') < 0 && parameter.startsWith("--") && isSensitiveKey(parameter);
     }
 
@@ -421,7 +478,7 @@ public final class CommandLineRedactor {
                 return true;
             }
         }
-        return false;
+        return normalized.endsWith("pass") && !NON_SENSITIVE_PASS_SUFFIXES.contains(normalized);
     }
 
     /**
@@ -480,8 +537,7 @@ public final class CommandLineRedactor {
         for (int i = start; i < text.length(); i++) {
             final char ch = text.charAt(i);
             if (ch == '/' || ch == '?' || ch == '#' || ch == '\'' || ch == '"'
-                    || ch == ';' || ch == ',' || ch == ')' || ch == ']' || ch == '>'
-                    || Character.isWhitespace(ch)) {
+                    || ch == ']' || ch == '>' || Character.isWhitespace(ch)) {
                 return i;
             }
         }

@@ -255,6 +255,14 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         Assertions.assertTrue(described.contains("--author=Jane"), described);
         Assertions.assertFalse(described.contains("exec-app-key"), described);
         Assertions.assertFalse(described.contains("EXEC_SECRET"), described);
+
+        final String summary = DdevContainerExecutorImpl.describeExecSummary(
+                "web", "/var/www/html", env, "mysql", List.of("-uroot", "-pEXEC_SECRET", "--author=Jane"));
+        Assertions.assertTrue(summary.contains("executable=mysql"), summary);
+        Assertions.assertTrue(summary.contains("envKeys=[APP_KEY, PWD]"), summary);
+        Assertions.assertTrue(summary.contains("argCount=3"), summary);
+        Assertions.assertFalse(summary.contains("exec-app-key"), summary);
+        Assertions.assertFalse(summary.contains("EXEC_SECRET"), summary);
     }
 
     @Test

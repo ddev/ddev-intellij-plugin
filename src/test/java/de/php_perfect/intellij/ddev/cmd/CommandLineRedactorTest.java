@@ -182,5 +182,22 @@ final class CommandLineRedactorTest {
         assertThat(CommandLineRedactor.describe(deeplyNested))
                 .contains("<redacted>")
                 .doesNotContain("deep-secret");
+
+        final GeneralCommandLine moreCredentials = new GeneralCommandLine(
+                "env", "DBPASS=s1", "GITHUB_PAT=s2", "DB_PW=s3",
+                "ddev", "drush", "--dbpass=s4", "--db-su-pw=s5", "--bypass=true");
+        assertThat(CommandLineRedactor.describe(moreCredentials))
+                .contains("DBPASS=<redacted>", "GITHUB_PAT=<redacted>", "DB_PW=<redacted>",
+                        "--dbpass=<redacted>", "--db-su-pw=<redacted>", "--bypass=true")
+                .doesNotContain("s1", "s2", "s3", "s4", "s5");
+
+        final GeneralCommandLine curlAndPsql = new GeneralCommandLine(
+                "bash", "-c",
+                "curl -H 'Authorization: Bearer tok-xyz' -u alice:curl-pass 'https://u:p,a;s)s@host/api' && "
+                        + "psql 'host=db user=pg password=pg-secret'");
+        assertThat(CommandLineRedactor.describe(curlAndPsql))
+                .contains("Authorization: <redacted>", "-u <redacted>", "https://u:<redacted>@host/api",
+                        "host=db user=pg password=<redacted>")
+                .doesNotContain("tok-xyz", "curl-pass", "p,a;s)s", "pg-secret");
     }
 }
