@@ -1,6 +1,14 @@
 package de.php_perfect.intellij.ddev.wordpress;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
+import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
@@ -11,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,6 +49,9 @@ public final class WordPressConfigManager {
     public record DebugState(boolean enabled, boolean silent) {
     }
 
+    public record UpdateResult(@NotNull Path config, boolean removedDdevGenerated) {
+    }
+
     private WordPressConfigManager() {
     }
 
@@ -50,6 +62,24 @@ public final class WordPressConfigManager {
 
     public static @NotNull Path documentRoot(@NotNull Path projectRoot, @Nullable String docroot) {
         return docroot == null || docroot.isBlank() ? projectRoot : projectRoot.resolve(docroot).normalize();
+    }
+
+    public static boolean isBedrock(@NotNull Path projectRoot, @Nullable String docroot) {
+        if (Files.isRegularFile(projectRoot.resolve("config/application.php"))
+                && (Files.isRegularFile(projectRoot.resolve("web/wp-config.php"))
+                || Files.isDirectory(projectRoot.resolve("web/app")))) {
+            return true;
+        }
+        final Path wpConfig = findFile(projectRoot, docroot, WP_CONFIG);
+        if (wpConfig == null) {
+            return false;
+        }
+        try {
+            final String content = Files.readString(wpConfig);
+            return content.contains("config/application.php") || content.contains("Roots\\WPConfig\\Config");
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     public static @Nullable Path findFile(@NotNull Path projectRoot, @Nullable String docroot,
@@ -102,6 +132,11 @@ public final class WordPressConfigManager {
      * definition in wp-config.php takes precedence.
      */
     public static @Nullable DebugState readDebugState(@NotNull Path projectRoot, @Nullable String docroot) throws IOException {
+        return readDebugState(null, projectRoot, docroot);
+    }
+
+    public static @Nullable DebugState readDebugState(@Nullable Project project, @NotNull Path projectRoot,
+                                                      @Nullable String docroot) throws IOException {
         final Path config = findFile(projectRoot, docroot, WP_CONFIG);
         final Path ddevConfig = findFile(projectRoot, docroot, WP_CONFIG_DDEV);
 
@@ -112,7 +147,7 @@ public final class WordPressConfigManager {
         final List<String> contents = new ArrayList<>();
         for (Path file : new Path[]{config, ddevConfig}) {
             if (file != null) {
-                contents.add(Files.readString(file));
+                contents.add(readCurrentContent(project, file));
             }
         }
         final boolean enabled = isTrue(contents, "WP_DEBUG");
@@ -126,13 +161,86 @@ public final class WordPressConfigManager {
 
     public static @NotNull Path setDebugMode(@NotNull Path projectRoot, @Nullable String docroot,
                                              @NotNull DebugMode mode) throws IOException {
+        return setDebugMode(null, projectRoot, docroot, mode).config();
+    }
+
+    public static @NotNull UpdateResult setDebugMode(@Nullable Project project, @NotNull Path projectRoot,
+                                                     @Nullable String docroot, @NotNull DebugMode mode)
+            throws IOException {
+        if (isBedrock(projectRoot, docroot)) {
+            throw new IOException("Bedrock manages WordPress constants in config/application.php and .env.");
+        }
         final Path config = findFile(projectRoot, docroot, WP_CONFIG);
 
         if (config == null) {
             throw new IOException("No wp-config.php found in " + projectRoot);
         }
 
-        String content = takeOwnership(Files.readString(config));
+        if (project != null && ApplicationManager.getApplication() != null) {
+            final UpdateResult documentResult = tryUpdateViaDocument(project, config, mode);
+            if (documentResult != null) {
+                return documentResult;
+            }
+        }
+
+        final String original = Files.readString(config);
+        final boolean removedDdevGenerated = DDEV_GENERATED_LINE.matcher(original).find();
+        final String updated = applyDebugMode(original, mode);
+        Files.writeString(config, updated);
+        return new UpdateResult(config, removedDdevGenerated);
+    }
+
+    private static @Nullable UpdateResult tryUpdateViaDocument(@NotNull Project project, @NotNull Path config,
+                                                               @NotNull DebugMode mode) {
+        VirtualFile virtualFile = LocalFileSystem.getInstance().findFileByNioFile(config);
+        if (virtualFile == null) {
+            virtualFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(config);
+        }
+        if (virtualFile == null) {
+            return null;
+        }
+        final VirtualFile targetFile = virtualFile;
+        final AtomicBoolean applied = new AtomicBoolean(false);
+        final AtomicBoolean removedSignature = new AtomicBoolean(false);
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            if (project.isDisposed()) {
+                return;
+            }
+            final FileDocumentManager documentManager = FileDocumentManager.getInstance();
+            final Document document = documentManager.getDocument(targetFile);
+            if (document == null) {
+                return;
+            }
+            final String original = document.getText();
+            removedSignature.set(DDEV_GENERATED_LINE.matcher(original).find());
+            final String updated = applyDebugMode(original, mode);
+            WriteCommandAction.writeCommandAction(project)
+                    .withName(DdevIntegrationBundle.message("wordpress.debug.undoName"))
+                    .run(() -> document.setText(updated));
+            documentManager.saveDocument(document);
+            applied.set(true);
+        });
+        return applied.get() ? new UpdateResult(config, removedSignature.get()) : null;
+    }
+
+    private static @NotNull String readCurrentContent(@Nullable Project project, @NotNull Path file) throws IOException {
+        if (project != null && ApplicationManager.getApplication() != null) {
+            final VirtualFile virtualFile = LocalFileSystem.getInstance().findFileByNioFile(file);
+            if (virtualFile != null) {
+                final String cached = ReadAction.compute(() -> {
+                    final Document doc = FileDocumentManager.getInstance().getCachedDocument(virtualFile);
+                    return doc != null ? doc.getText() : null;
+                });
+                if (cached != null) {
+                    return cached;
+                }
+            }
+        }
+        return Files.readString(file);
+    }
+
+    private static @NotNull String applyDebugMode(@NotNull String original, @NotNull DebugMode mode) {
+        String content = takeOwnership(original);
         content = setBoolean(content, "WP_DEBUG", mode != DebugMode.DISABLED, false);
 
         if (mode == DebugMode.SILENT) {
@@ -146,9 +254,7 @@ public final class WordPressConfigManager {
                 content = setBoolean(content, CONST_WP_DEBUG_DISPLAY, true, false);
             }
         }
-
-        Files.writeString(config, content);
-        return config;
+        return content;
     }
 
     private static @NotNull String enableDebugLog(@NotNull String content) {
@@ -252,8 +358,11 @@ public final class WordPressConfigManager {
     static @NotNull Pattern constantPattern(@NotNull String name) {
         final String quotedName = Pattern.quote(name);
         return Pattern.compile("(?m)^(?<indent>[\\t ]*)"
-                + "(?:defined\\s*\\(\\s*(['\"])" + quotedName + "\\2\\s*\\)\\s*\\|\\|\\s*)?"
-                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;"
+                + "(?:"
+                + "defined\\s*\\(\\s*(['\"])" + quotedName + "\\2\\s*\\)\\s*\\|\\|\\s*"
+                + "|if\\s*\\(\\s*!\\s*defined\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*\\)\\s*\\)\\s*(?:\\{\\s*)?"
+                + ")?"
+                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\4\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;(?:\\s*\\})?"
                 + "(?:[\\t ]*(?://[^\\r\\n]*|/\\*[^*\\r\\n]*\\*/))?[\\t ]*(?=\\R|$)");
     }
 

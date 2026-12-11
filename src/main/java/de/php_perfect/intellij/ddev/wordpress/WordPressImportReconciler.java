@@ -21,8 +21,11 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -65,8 +68,10 @@ public final class WordPressImportReconciler {
                     return;
                 }
 
-                final String siteUrl = execute(binary, workingDirectory, List.of(CMD_MYSQL, "-Nse",
-                        "SELECT option_value FROM `" + prefix + TABLE_OPTIONS + "` WHERE option_name='siteurl' LIMIT 1;"));
+                final String urlRows = execute(binary, workingDirectory, List.of(CMD_MYSQL, "-Nse",
+                        "SELECT option_name, option_value FROM `" + prefix + TABLE_OPTIONS
+                                + "` WHERE option_name IN ('siteurl', 'home');"));
+                final String sourceUrl = resolveSourceUrlFromRows(urlRows);
                 final Description description = Ddev.getInstance().describeProject(binary, project, projectName);
                 final String targetUrl = description.getPrimaryUrl();
                 if (targetUrl == null || targetUrl.isBlank()) {
@@ -75,7 +80,7 @@ public final class WordPressImportReconciler {
 
                 final Target target = new Target(project, binary, workingDirectory);
                 ApplicationManager.getApplication().invokeLater(() -> reconcileOnEdt(
-                        target, tables, prefix, targetPrefix, siteUrl.trim(), targetUrl), project.getDisposed());
+                        target, tables, prefix, targetPrefix, sourceUrl, targetUrl), project.getDisposed());
             } catch (CommandFailedException | ExecutionException exception) {
                 ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(project,
                         DdevIntegrationBundle.message("wordpress.import.inspect.failed"),
@@ -217,22 +222,86 @@ public final class WordPressImportReconciler {
         }
 
         statements.add("START TRANSACTION");
-        // Only {prefix}user_roles is prefix-scoped in wp_options; core options like
-        // wp_page_for_privacy_policy always use a literal "wp_" name regardless of table prefix.
+        final List<String> subSitePrefixes = findMultisiteSubPrefixes(tables, from);
+        // Only {prefix}user_roles is prefix-scoped in options tables (root and multisite sub-sites).
         statements.add("UPDATE `" + to + TABLE_OPTIONS + "` SET option_name='" + to
                 + "user_roles' WHERE option_name='" + from + "user_roles'");
+        for (String subPrefix : subSitePrefixes) {
+            statements.add("UPDATE `" + to + subPrefix + TABLE_OPTIONS + "` SET option_name='" + to + subPrefix
+                    + "user_roles' WHERE option_name='" + from + subPrefix + "user_roles'");
+        }
 
         final Set<String> normalizedTables = tables.stream().map(String::trim).collect(Collectors.toSet());
         if (normalizedTables.contains(from + "usermeta")) {
-            final String metaKeyList = PREFIXED_USERMETA_KEYS.stream()
-                    .map(suffix -> "'" + from + suffix + "'")
-                    .collect(Collectors.joining(", "));
+            final List<String> metaKeys = new ArrayList<>();
+            for (String suffix : PREFIXED_USERMETA_KEYS) {
+                metaKeys.add("'" + from + suffix + "'");
+            }
+            for (String subPrefix : subSitePrefixes) {
+                for (String suffix : PREFIXED_USERMETA_KEYS) {
+                    metaKeys.add("'" + from + subPrefix + suffix + "'");
+                }
+            }
             statements.add("UPDATE `" + to + "usermeta` SET meta_key=CONCAT('" + to
                     + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE meta_key IN ("
-                    + metaKeyList + ")");
+                    + String.join(", ", metaKeys) + ")");
         }
         statements.add("COMMIT");
         return String.join(";", statements) + ";";
+    }
+
+    private static @NotNull List<String> findMultisiteSubPrefixes(@NotNull List<String> tables, @NotNull String from) {
+        final Pattern subSiteOptions = Pattern.compile("^" + Pattern.quote(from) + "(\\d+_)" + TABLE_OPTIONS + "$");
+        final List<String> result = new ArrayList<>();
+        for (String table : tables.stream().map(String::trim).sorted().toList()) {
+            final Matcher matcher = subSiteOptions.matcher(table);
+            if (matcher.matches()) {
+                result.add(matcher.group(1));
+            }
+        }
+        return result;
+    }
+
+    static @NotNull String resolveSourceUrlFromRows(@NotNull String rowsOutput) {
+        final Map<String, String> options = new LinkedHashMap<>();
+        String fallback = "";
+        for (String rawLine : rowsOutput.lines().toList()) {
+            final String line = rawLine.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            final int tab = line.indexOf('\t');
+            if (tab > 0) {
+                options.put(line.substring(0, tab).trim(), line.substring(tab + 1).trim());
+            } else if (fallback.isEmpty()) {
+                fallback = line;
+            }
+        }
+        final String siteUrl = options.getOrDefault("siteurl", fallback);
+        final String homeUrl = options.getOrDefault("home", "");
+        return resolveSourceBaseUrl(siteUrl, homeUrl);
+    }
+
+    /**
+     * Resolves the base URL to replace: for subdirectory core installs ({@code siteurl = home + "/wp"}),
+     * replaces {@code home} so {@code home} is updated and the {@code /wp} segment is preserved.
+     */
+    static @NotNull String resolveSourceBaseUrl(@NotNull String siteUrl, @Nullable String homeUrl) {
+        final String cleanSite = stripTrailingSlashes(siteUrl.trim());
+        final String cleanHome = homeUrl == null ? "" : stripTrailingSlashes(homeUrl.trim());
+        if (cleanSite.isEmpty()) {
+            return cleanHome;
+        }
+        if (cleanHome.isEmpty()) {
+            return cleanSite;
+        }
+        final String normSite = normalizeUrl(cleanSite);
+        final String normHome = normalizeUrl(cleanHome);
+        if (normSite.equalsIgnoreCase(normHome)
+                || normSite.regionMatches(true, 0, normHome + "/", 0, normHome.length() + 1)) {
+            return cleanHome;
+        }
+        return cleanSite;
     }
 
     private static @NotNull String normalizeUrl(@NotNull String url) {

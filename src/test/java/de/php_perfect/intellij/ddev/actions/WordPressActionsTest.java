@@ -4,9 +4,13 @@ import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -16,6 +20,7 @@ import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.Runner;
+import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.wordpress.WordPressConfigManager;
 import de.php_perfect.intellij.ddev.wordpress.WordPressImportReconciler;
@@ -131,6 +136,35 @@ final class WordPressActionsTest extends BasePlatformTestCase {
         awaitDebugState(true, false);
         disable.actionPerformed(event(disable));
         awaitDebugState(false, false);
+    }
+
+    @Test
+    void debugActionPreservesUnsavedDocumentEditsAndNotifiesOnOwnershipTakeover() throws Exception {
+        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
+        ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, notifier, getTestRootDisposable());
+        Files.writeString(this.wpConfig, "<?php\n// #ddev-generated\ndefine( 'WP_DEBUG', false );\n");
+
+        final VirtualFile vFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(this.wpConfig);
+        assertThat(vFile).isNotNull();
+        vFile.refresh(false, false);
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            FileDocumentManager.getInstance().reloadFiles(vFile);
+            final Document document = FileDocumentManager.getInstance().getDocument(vFile);
+            assertThat(document).isNotNull();
+            // Unsaved in-memory edit must survive debug toggle.
+            WriteCommandAction.runWriteCommandAction(getProject(),
+                    () -> document.insertString(document.getTextLength(), "// unsaved-editor-note\n"));
+        });
+
+        final DdevWordPressEnableDebugAction enable = new DdevWordPressEnableDebugAction();
+        enable.actionPerformed(event(enable));
+        awaitDebugState(true, false);
+
+        assertThat(Files.readString(this.wpConfig))
+                .contains("define( 'WP_DEBUG', true );")
+                .contains("// unsaved-editor-note")
+                .doesNotContain("#ddev-generated");
+        Mockito.verify(notifier).notifyWordPressConfigOwnershipTaken();
     }
 
     @Test

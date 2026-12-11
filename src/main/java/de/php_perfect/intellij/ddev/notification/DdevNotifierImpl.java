@@ -161,4 +161,16 @@ public final class DdevNotifierImpl implements DdevNotifier {
                 )
                 .notify(this.project), ModalityState.nonModal());
     }
+
+    @Override
+    public void notifyWordPressConfigOwnershipTaken() {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(NON_STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.WordPressConfigOwnershipTaken.title"),
+                        DdevIntegrationBundle.message("notification.WordPressConfigOwnershipTaken.text"),
+                        NotificationType.INFORMATION
+                )
+                .notify(this.project), ModalityState.nonModal());
+    }
 }

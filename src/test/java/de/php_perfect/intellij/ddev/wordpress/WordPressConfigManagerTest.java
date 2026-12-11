@@ -193,4 +193,39 @@ final class WordPressConfigManagerTest {
         assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
                 .isEqualTo(new WordPressConfigManager.DebugState(true, false));
     }
+
+    @Test
+    void updatesOneLineIfNotDefinedGuardsWithoutInsertingDuplicates() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        Files.writeString(config, """
+                <?php
+                if (!defined('WP_DEBUG')) define('WP_DEBUG', false);
+                if ( ! defined( 'WP_DEBUG_DISPLAY' ) ) { define( 'WP_DEBUG_DISPLAY', false ); }
+                """);
+
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(false, false));
+
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        final String updated = Files.readString(config);
+        assertThat(updated)
+                .contains("if (!defined('WP_DEBUG')) define('WP_DEBUG', true);")
+                .contains("if ( ! defined( 'WP_DEBUG_DISPLAY' ) ) { define( 'WP_DEBUG_DISPLAY', true ); }");
+        assertThat(updated.split("WP_DEBUG'", -1)).hasSize(3);
+    }
+
+    @Test
+    void detectsBedrockAndRefusesToRewriteItsWpConfig() throws Exception {
+        Files.createDirectories(this.projectRoot.resolve("config"));
+        Files.createDirectories(this.projectRoot.resolve("web"));
+        Files.writeString(this.projectRoot.resolve("config/application.php"), "<?php\nConfig::apply();\n");
+        final Path webConfig = this.projectRoot.resolve("web/wp-config.php");
+        Files.writeString(webConfig, "<?php\nrequire_once dirname(__DIR__) . '/config/application.php';\n");
+
+        assertThat(WordPressConfigManager.isBedrock(this.projectRoot, "web")).isTrue();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> WordPressConfigManager.setDebugMode(this.projectRoot, "web", WordPressConfigManager.DebugMode.ENABLED))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("Bedrock");
+    }
 }

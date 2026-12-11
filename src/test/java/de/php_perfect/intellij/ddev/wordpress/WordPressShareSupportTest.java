@@ -159,4 +159,17 @@ final class WordPressShareSupportTest {
         assertThat(wpConfig).hasContent(original);
         assertThat(this.projectRoot.resolve(".ddev/.ddev-intellij-share-state.json")).doesNotExist();
     }
+
+    @Test
+    void skipsBedrockProjectsWithoutModifyingWpConfig() throws Exception {
+        Files.createDirectories(this.projectRoot.resolve("config"));
+        Files.createDirectories(this.projectRoot.resolve("web"));
+        Files.writeString(this.projectRoot.resolve("config/application.php"), "<?php\nConfig::apply();\n");
+        final Path webConfig = this.projectRoot.resolve("web/wp-config.php");
+        final String original = "<?php\nrequire_once dirname(__DIR__) . '/config/application.php';\n";
+        Files.writeString(webConfig, original);
+
+        assertThat(WordPressShareSupport.start(this.projectRoot, "web", "https://public.ngrok.app")).isNull();
+        assertThat(webConfig).hasContent(original);
+    }
 }

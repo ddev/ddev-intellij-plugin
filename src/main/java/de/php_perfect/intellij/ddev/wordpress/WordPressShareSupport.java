@@ -63,6 +63,9 @@ public final class WordPressShareSupport {
     public static @Nullable Session start(@NotNull Path projectRoot, @Nullable String docroot,
                                           @NotNull String shareUrl) throws IOException {
         restoreStaleSession(projectRoot);
+        if (WordPressConfigManager.isBedrock(projectRoot, docroot)) {
+            return null;
+        }
         final Path config = findShareConfig(projectRoot, docroot);
         if (config == null) {
             return null;

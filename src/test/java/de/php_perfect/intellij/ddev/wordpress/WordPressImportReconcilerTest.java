@@ -45,6 +45,18 @@ final class WordPressImportReconcilerTest {
     }
 
     @Test
+    void buildsPrefixMigrationIncludingMultisiteSubSiteRoleAndUsermetaKeys() {
+        final String sql = WordPressImportReconciler.buildPrefixRenameSql(
+                List.of("old_options", "old_posts", "old_usermeta", "old_2_options", "old_2_posts", "old_10_options"),
+                "old_", "wp_");
+        assertThat(sql)
+                .contains("UPDATE `wp_options` SET option_name='wp_user_roles' WHERE option_name='old_user_roles';")
+                .contains("UPDATE `wp_2_options` SET option_name='wp_2_user_roles' WHERE option_name='old_2_user_roles';")
+                .contains("UPDATE `wp_10_options` SET option_name='wp_10_user_roles' WHERE option_name='old_10_user_roles';")
+                .contains("'old_2_capabilities'", "'old_2_user_level'", "'old_10_capabilities'");
+    }
+
+    @Test
     void rejectsUnsafePrefixes() {
         final List<String> tables = List.of("wp_options");
         assertThatThrownBy(() -> WordPressImportReconciler.buildPrefixRenameSql(
@@ -78,6 +90,16 @@ final class WordPressImportReconcilerTest {
         assertThat(apply("https://example.com/blog", "https://example.ddev.site",
                 "https://example.com/blog/post https://example.com/blogger https:\\/\\/example.com\\/blog"))
                 .isEqualTo("https://example.ddev.site/post https://example.com/blogger https:\\/\\/example.ddev.site");
+    }
+
+    @Test
+    void preservesSubdirectorySegmentAndRewritesHomeUrlOnSubdirectoryInstall() {
+        final String base = WordPressImportReconciler.resolveSourceUrlFromRows(
+                "siteurl\thttps://prod.example.com/wp\nhome\thttps://prod.example.com\n");
+        assertThat(base).isEqualTo("https://prod.example.com");
+        assertThat(apply(base, "https://local.ddev.site",
+                "home=https://prod.example.com siteurl=https://prod.example.com/wp link=https://prod.example.com/about"))
+                .isEqualTo("home=https://local.ddev.site siteurl=https://local.ddev.site/wp link=https://local.ddev.site/about");
     }
 
     /**
