@@ -53,6 +53,30 @@ final class InstallersTest extends BasePlatformTestCase {
     }
 
     @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void preservesOverrideSelectedWhileInstallationIsRunning(@TempDir Path temp) throws Exception {
+        final Path bin = Files.createDirectories(temp.resolve("bin"));
+        final Path keg = Files.createDirectories(temp.resolve("Cellar/ddev/1/bin")).resolve("ddev");
+        Files.writeString(keg, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(keg, PosixFilePermissions.fromString("rwx------"));
+        Files.createSymbolicLink(bin.resolve("ddev"), keg);
+        final CountDownLatch refreshed = new CountDownLatch(1);
+        Mockito.doAnswer(i -> { refreshed.countDown(); return null; }).when(this.stateManager).initialize();
+        Mockito.doAnswer(i -> { refreshed.countDown(); return null; }).when(this.stateManager).reinitialize();
+        Mockito.when(this.binaryLocator.findInPath(getProject())).thenReturn(null);
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(Homebrew::find).thenReturn(bin.resolve("brew").toString());
+            Installers.installDdev(getProject());
+        }
+        final ArgumentCaptor<Runnable> completion = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), completion.capture());
+        DdevSettingsState.setConfiguredBinary(getProject(), "/custom/ddev");
+        completion.getValue().run();
+        assertThat(refreshed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(DdevSettingsState.getConfiguredBinary(getProject())).isEqualTo("/custom/ddev");
+    }
+
+    @Test
     void installsDdevViaHomebrewAndInitializesState() throws Exception {
         final CountDownLatch initialized = new CountDownLatch(1);
         Mockito.doAnswer(inv -> {
@@ -69,7 +93,7 @@ final class InstallersTest extends BasePlatformTestCase {
 
             final ArgumentCaptor<GeneralCommandLine> cmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
             final ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
-            Mockito.verify(this.runner).run(cmd.capture(), Mockito.anyString(), callback.capture());
+            Mockito.verify(this.runner).runOnSuccess(cmd.capture(), Mockito.anyString(), callback.capture());
             assertThat(cmd.getValue().getExePath()).isEqualTo("/opt/homebrew/bin/brew");
             assertThat(cmd.getValue().getParametersList().getList()).containsExactly("install", "ddev/ddev/ddev");
 
@@ -105,7 +129,7 @@ final class InstallersTest extends BasePlatformTestCase {
             Installers.installDdev(getProject());
 
             final ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
-            Mockito.verify(this.runner).run(Mockito.any(), Mockito.anyString(), callback.capture());
+            Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), callback.capture());
 
             callback.getValue().run();
             assertThat(reinitialized.await(10, TimeUnit.SECONDS)).isTrue();

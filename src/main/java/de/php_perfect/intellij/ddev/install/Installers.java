@@ -26,7 +26,7 @@ public final class Installers {
         final String brew = Homebrew.find();
 
         if (brew != null) {
-            Runner.getInstance(project).run(new GeneralCommandLine(brew, "install", "ddev/ddev/ddev"),
+            Runner.getInstance(project).runOnSuccess(new GeneralCommandLine(brew, "install", "ddev/ddev/ddev"),
                     DdevIntegrationBundle.message("ddev.run.installDdev"),
                     () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
                         if (!project.isDisposed()) {
@@ -41,7 +41,8 @@ public final class Installers {
 
     private static void activateInstalledDdev(@NotNull Project project, @NotNull String brewBinary) {
         final String installedDdev = Homebrew.findInstalledDdev(brewBinary);
-        if (BinaryLocator.getInstance().findInPath(project) == null && installedDdev != null) {
+        if (installedDdev != null && BinaryLocator.getInstance().findInPath(project) == null
+                && DdevSettingsState.getConfiguredBinary(project).isEmpty()) {
             DdevSettingsState.setConfiguredBinary(project, installedDdev);
             DdevStateManager.getInstance(project).reinitialize();
             return;

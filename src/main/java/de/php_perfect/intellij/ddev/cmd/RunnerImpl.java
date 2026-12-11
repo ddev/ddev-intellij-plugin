@@ -34,6 +34,16 @@ public final class RunnerImpl implements Runner, Disposable {
 
     @Override
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
+        this.launch(commandLine, title, afterCompletion, false);
+    }
+
+    @Override
+    public void runOnSuccess(@NotNull GeneralCommandLine commandLine, @NotNull String title, @NotNull Runnable onSuccess) {
+        this.launch(commandLine, title, onSuccess, true);
+    }
+
+    private void launch(@NotNull GeneralCommandLine commandLine, @NotNull String title,
+                        @Nullable Runnable afterCompletion, boolean successOnly) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
@@ -44,7 +54,11 @@ public final class RunnerImpl implements Runner, Disposable {
                     final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                             .withTitle(title)
                             .withActivateToolWindow(true)
-                            .withAfterCompletion(afterCompletion)
+                            .withAfterCompletion(() -> {
+                                if (afterCompletion != null && (!successOnly || Integer.valueOf(0).equals(processHandler.getExitCode()))) {
+                                    afterCompletion.run();
+                                }
+                            })
                             .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
                     Disposer.register(this, runContentExecutor);
                     runContentExecutor.run();
