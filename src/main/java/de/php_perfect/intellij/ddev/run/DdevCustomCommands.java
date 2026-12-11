@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.run;
 
 import com.intellij.openapi.diagnostic.Logger;
+import de.php_perfect.intellij.ddev.cmd.CommandHelp;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -32,7 +33,8 @@ public final class DdevCustomCommands {
     private DdevCustomCommands() {
     }
 
-    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot, @Nullable String projectType)
+    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot, @Nullable String projectType,
+                                                               @NotNull CommandHelp help)
             throws IOException {
         final Path commandsRoot = projectRoot.resolve(".ddev").resolve("commands");
         final List<Path> containerDirs;
@@ -47,7 +49,7 @@ public final class DdevCustomCommands {
             final String container = containerDir.getFileName().toString();
             for (final Path script : listSortedCommandFiles(containerDir)) {
                 final DdevCustomCommand command = parseCommand(script, container, projectType);
-                if (command != null) {
+                if (command != null && help.isProjectCommand(command.name(), container)) {
                     commandsByName.putIfAbsent(command.name(), command);
                 }
             }
@@ -104,12 +106,13 @@ public final class DdevCustomCommands {
         String usage = null;
         List<String> allowedTypes = List.of();
 
-        try (BufferedReader reader = Files.newBufferedReader(script, StandardCharsets.UTF_8)) {
-            for (int lineNumber = 0; lineNumber < MAX_HEADER_LINES; lineNumber++) {
-                final String line = reader.readLine();
-                if (line == null) {
-                    break;
-                }
+        try {
+            // DDEV rejects CRLF anywhere in the script, including after the directive header.
+            final String content = Files.readString(script, StandardCharsets.UTF_8);
+            if (content.contains("\r\n")) {
+                return null;
+            }
+            for (final String line : content.lines().limit(MAX_HEADER_LINES).toList()) {
                 final String trimmed = line.trim();
                 if (trimmed.startsWith(DESCRIPTION_PREFIX)) {
                     description = trimmed.substring(DESCRIPTION_PREFIX.length()).trim();
@@ -121,6 +124,7 @@ public final class DdevCustomCommands {
             }
         } catch (IOException exception) {
             LOG.debug("Could not read custom DDEV command header from " + script, exception);
+            return null;
         }
 
         if (!matchesProjectType(allowedTypes, projectType)) {

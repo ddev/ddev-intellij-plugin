@@ -21,6 +21,8 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.execution.ParametersListUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
@@ -150,6 +152,18 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
                 : this.getWorkingDirectory().trim();
         if (workDir != null && !workDir.isBlank()) {
             commandLine.withWorkDirectory(workDir);
+        }
+
+        // A managed script may have disappeared or lost its name to a built-in since the last scan.
+        if (this.isManaged()) {
+            try {
+                if (workDir == null || workDir.isBlank() || !Ddev.getInstance()
+                        .commandHelp(ddevBinary, this.getProject(), workDir).isProjectCommand(command, this.getContainer())) {
+                    throw new ExecutionException(DdevIntegrationBundle.message("runConfiguration.ddevCommand.error.notLocal", command));
+                }
+            } catch (CommandFailedException exception) {
+                throw new ExecutionException(DdevIntegrationBundle.message("runConfiguration.ddevCommand.error.notLocal", command), exception);
+            }
         }
 
         final GeneralCommandLine[] patched = new GeneralCommandLine[1];

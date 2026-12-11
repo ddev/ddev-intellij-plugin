@@ -12,6 +12,9 @@ public interface Ddev {
 
     @NotNull Description describe(@NotNull String binary, @NotNull Project project) throws CommandFailedException;
 
+    @NotNull CommandHelp commandHelp(@NotNull String binary, @NotNull Project project,
+                                     @NotNull String workingDirectory) throws CommandFailedException;
+
     static Ddev getInstance() {
         return ApplicationManager.getApplication().getService(Ddev.class);
     }

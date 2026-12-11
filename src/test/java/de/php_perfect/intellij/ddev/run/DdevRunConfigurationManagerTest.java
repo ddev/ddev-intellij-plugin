@@ -2,11 +2,15 @@ package de.php_perfect.intellij.ddev.run;
 
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
+import de.php_perfect.intellij.ddev.cmd.CommandHelp;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.State;
 import org.awaitility.Awaitility;
@@ -41,6 +45,13 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
 
         final Path basePath = Path.of(Objects.requireNonNull(this.getProject().getBasePath()));
         this.commandsDir = basePath.resolve(".ddev/commands");
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        Mockito.when(ddev.commandHelp("ddev", this.getProject(), basePath.toString())).thenReturn(new CommandHelp(List.of(
+                new CommandHelp.Entry("lint", "lint (shell web container command)"),
+                new CommandHelp.Entry("deploy", "deploy (shell host container command)"),
+                new CommandHelp.Entry("pretty-name", "first (shell host container command)"),
+                new CommandHelp.Entry("second", "second (shell host container command)"))));
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
         cleanUpRunConfigurations();
         resetDismissedCommands();
     }
@@ -255,6 +266,7 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
         Files.writeString(configPath, "name: site\ntype: '" + projectType + "' # comment\n");
         final State state = Mockito.mock(State.class);
         Mockito.when(state.isConfigured()).thenReturn(true);
+        Mockito.when(state.getDdevBinary()).thenReturn("ddev");
         return state;
     }
 

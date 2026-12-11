@@ -20,6 +20,9 @@ import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.xmlb.XmlSerializerUtil;
+import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.CommandHelp;
+import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
@@ -27,6 +30,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -163,16 +167,23 @@ public final class DdevRunConfigurationManagerImpl
 
         this.watchedDirectory = FileUtil.toSystemIndependentName(projectRoot) + "/.ddev";
         synchronized (this.syncLock) {
-            this.scanAndSync(Path.of(projectRoot));
+            this.scanAndSync(Path.of(projectRoot), state.getDdevBinary());
         }
     }
 
-    private void scanAndSync(@NotNull Path rootPath) {
+    private void scanAndSync(@NotNull Path rootPath, @Nullable String binary) {
         final String projectType = DdevCustomCommands.readProjectType(rootPath);
         final List<DdevCustomCommand> discovered;
         try {
-            discovered = DdevCustomCommands.discover(rootPath, projectType);
-        } catch (IOException exception) {
+            if (Files.notExists(rootPath.resolve(".ddev/commands"))) {
+                discovered = List.of();
+            } else if (binary == null || binary.isBlank()) {
+                return;
+            } else {
+                final CommandHelp help = Ddev.getInstance().commandHelp(binary, this.project, rootPath.toString());
+                discovered = DdevCustomCommands.discover(rootPath, projectType, help);
+            }
+        } catch (IOException | CommandFailedException exception) {
             // Preserve existing managed configurations when scanning fails.
             LOG.warn("Could not scan DDEV custom commands under " + rootPath + "; keeping existing managed configurations", exception);
             return;

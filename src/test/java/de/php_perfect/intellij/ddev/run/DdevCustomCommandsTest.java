@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.run;
 
+import de.php_perfect.intellij.ddev.cmd.CommandHelp;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
@@ -16,12 +17,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class DdevCustomCommandsTest {
+    private static final CommandHelp HELP = new CommandHelp(List.of(
+            new CommandHelp.Entry("deploy", "Deploy the site (shell host container command)"),
+            new CommandHelp.Entry("lint", "Run linter (shell web container command)"),
+            new CommandHelp.Entry("pretty-name", "file-name (shell host container command)"),
+            new CommandHelp.Entry("fallback", "fallback (shell web container command)"),
+            new CommandHelp.Entry("drush", "Run Drush (shell web container command)"),
+            new CommandHelp.Entry("artisan", "Run Laravel Artisan (shell web container command)"),
+            new CommandHelp.Entry("sync", "sync (shell host container command)"),
+            new CommandHelp.Entry("stop", "Stop and remove the containers of a project"),
+            new CommandHelp.Entry("hello", "hello (shell host container command)"),
+            new CommandHelp.Entry("global", "global (global shell host container command)")));
+
     @TempDir
     private Path projectRoot;
 
     @Test
     void returnsEmptyWhenCommandsDirectoryMissing() throws Exception {
-        assertThat(DdevCustomCommands.discover(this.projectRoot, "php")).isEmpty();
+        assertThat(DdevCustomCommands.discover(this.projectRoot, "php", HELP)).isEmpty();
     }
 
     @Test
@@ -48,7 +61,7 @@ final class DdevCustomCommandsTest {
         Files.writeString(hostDir.resolve("notes.txt"), "notes\n");
         Files.writeString(hostDir.resolve(".secret"), "#!/bin/bash\n");
 
-        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, "php");
+        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, "php", HELP);
 
         assertThat(commands).extracting(DdevCustomCommand::name).containsExactly("deploy", "lint");
         assertThat(commands.get(0).container()).isEqualTo("host");
@@ -67,7 +80,7 @@ final class DdevCustomCommandsTest {
         Files.writeString(webDir.resolve("duplicate"), "## Usage: pretty-name [flags]\n");
         Files.writeString(webDir.resolve("fallback"), "## Usage:  \n");
 
-        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, "php");
+        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, "php", HELP);
         assertThat(commands).extracting(DdevCustomCommand::name).containsExactly("fallback", "pretty-name");
         assertThat(commands.getLast().scriptPath()).isEqualTo(hostDir.resolve("file-name"));
     }
@@ -88,12 +101,12 @@ final class DdevCustomCommandsTest {
                 drush "$@"
                 """);
 
-        assertThat(DdevCustomCommands.discover(this.projectRoot, "laravel"))
+        assertThat(DdevCustomCommands.discover(this.projectRoot, "laravel", HELP))
                 .extracting(DdevCustomCommand::name).containsExactly("artisan");
-        assertThat(DdevCustomCommands.discover(this.projectRoot, "drupal11"))
+        assertThat(DdevCustomCommands.discover(this.projectRoot, "drupal11", HELP))
                 .extracting(DdevCustomCommand::name).containsExactly("drush");
         // Unknown project type includes all commands
-        assertThat(DdevCustomCommands.discover(this.projectRoot, null))
+        assertThat(DdevCustomCommands.discover(this.projectRoot, null, HELP))
                 .extracting(DdevCustomCommand::name).containsExactly("artisan", "drush");
     }
 
@@ -104,7 +117,7 @@ final class DdevCustomCommandsTest {
         Files.writeString(hostDir.resolve("sync"), "#!/bin/bash\n");
         Files.writeString(webDir.resolve("sync"), "#!/bin/bash\n");
 
-        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, null);
+        final List<DdevCustomCommand> commands = DdevCustomCommands.discover(this.projectRoot, null, HELP);
         assertThat(commands).hasSize(1);
         assertThat(commands.getFirst().container()).isEqualTo("host");
     }
@@ -138,10 +151,27 @@ final class DdevCustomCommandsTest {
         Files.setPosixFilePermissions(commandsDir, PosixFilePermissions.fromString("---------"));
         try {
             Assumptions.assumeFalse(Files.isReadable(commandsDir), "Running with elevated privileges that bypass chmod 000");
-            assertThatThrownBy(() -> DdevCustomCommands.discover(this.projectRoot, "php"))
+            assertThatThrownBy(() -> DdevCustomCommands.discover(this.projectRoot, "php", HELP))
                     .isInstanceOf(IOException.class);
         } finally {
             Files.setPosixFilePermissions(commandsDir, PosixFilePermissions.fromString("rwx------"));
         }
+    }
+
+    @Test
+    void rejectsBuiltInsAliasesGlobalCommandsAndWrongContainers() throws Exception {
+        Path host = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/host"));
+        Files.writeString(host.resolve("global"), "#!/bin/bash\n");
+        Files.writeString(host.resolve("lint"), "#!/bin/bash\n");
+        Files.writeString(host.resolve("ls"), "## Usage: ls\n");
+        Files.writeString(host.resolve("stop-helper"), "#!/bin/bash\n## Usage: stop\n## Description: My local helper\necho hello\n");
+        assertThat(DdevCustomCommands.discover(this.projectRoot, "php", HELP)).isEmpty();
+    }
+
+    @Test
+    void rejectsScriptsWithCrLfEvenAfterTheHeader() throws Exception {
+        Path host = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/host"));
+        Files.writeString(host.resolve("hello"), "#!/bin/bash\n## Usage: hello\n" + "#\n".repeat(50) + "echo hello\r\n");
+        assertThat(DdevCustomCommands.discover(this.projectRoot, "php", HELP)).isEmpty();
     }
 }

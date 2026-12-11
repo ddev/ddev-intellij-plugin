@@ -5,6 +5,9 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.RuntimeConfigurationError;
 import com.intellij.execution.configurations.RuntimeConfigurationWarning;
 import com.intellij.execution.executors.DefaultRunExecutor;
+import com.intellij.execution.process.ProcessOutput;
+import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.ApplicationManager;
@@ -41,6 +44,25 @@ final class DdevCommandRunConfigurationTest extends BasePlatformTestCase {
         super.tearDown();
     }
 
+    private void helpFor(String name, String description) {
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        executor.addProcessOutput("/usr/local/bin/ddev help --json-output", new ProcessOutput("""
+                {"raw":{"Commands":[{"Name":"%s","Description":"%s"}]}}
+                """.formatted(name, description), "", 0, false, false));
+    }
+
+    @Test
+    void refusesToLaunchAStaleManagedCommandThatNowResolvesToABuiltIn() {
+        final DdevCommandRunConfiguration config = createConfig();
+        config.setCommand("stop");
+        config.setContainer("host");
+        config.setManaged(true);
+        helpFor("stop", "Stop a project");
+        assertThatThrownBy(config::buildCommandLine).isInstanceOf(ExecutionException.class).hasMessageContaining("local DDEV command");
+        config.setManaged(false);
+        assertThatCode(config::buildCommandLine).doesNotThrowAnyException();
+    }
+
     @Test
     void buildsCommandLineWithArgumentsAndWorkingDirectory() throws Exception {
         final DdevCommandRunConfiguration config = createConfig();
@@ -49,6 +71,7 @@ final class DdevCommandRunConfigurationTest extends BasePlatformTestCase {
         config.setWorkingDirectory("/tmp/custom-work");
         config.setContainer("host");
         config.setManaged(true);
+        helpFor("deploy", "deploy (shell host container command)");
 
         final GeneralCommandLine cmd = config.buildCommandLine();
 
