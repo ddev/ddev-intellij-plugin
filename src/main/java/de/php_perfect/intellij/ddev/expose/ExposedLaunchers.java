@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -50,7 +51,7 @@ public final class ExposedLaunchers {
      * distribution, and the terminal translates it to the distribution's path.
      */
     public static @Nullable String prepare(@NotNull Project project) {
-        final String projectRoot = project.getBasePath();
+        final String projectRoot = DdevProjectRoot.of(project);
         if (projectRoot == null) {
             return null;
         }
@@ -117,7 +118,7 @@ public final class ExposedLaunchers {
         // Fall back to the configured override or "ddev" on PATH so terminals restored at startup
         // still receive launchers; once initialize() finishes, listeners rewrite them with the exact path.
         if (stateBinary == null) {
-            final String configured = DdevSettingsState.getInstance(project).ddevBinary.trim();
+            final String configured = DdevSettingsState.getConfiguredBinary(project);
             return configured.isEmpty() ? "ddev" : configured;
         }
         // Empty string means initialization ran and confirmed DDEV is not installed.

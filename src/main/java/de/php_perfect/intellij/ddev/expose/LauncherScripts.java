@@ -63,30 +63,64 @@ final class LauncherScripts {
               exit 1
             fi
 
-            if [ -n "$project" ] \\
-                && active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) \\
-                && ! printf '%s\\n' "$active" | grep -Fq "\\"name\\":\\"${project}\\""; then
-              echo "The DDEV project ${project} is not running. Start it with: ddev start" >&2
+            is_running() {
+              local active
+              [ -n "$project" ] || return 1
+              active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) || return 1
+              # Avoid recursing into a user-exposed jq or python3 launcher.
+              local launcher_dir=${BASH_SOURCE[0]%/*}
+              local PATH=":$PATH:"
+              PATH=${PATH//":$launcher_dir:"/:}
+              PATH=${PATH#:}
+              PATH=${PATH%:}
+              # Read name and status from the same project, never from nested services or another row.
+              if command -v jq >/dev/null 2>&1; then
+                jq -es --arg name "$project" 'any(.[] | .raw[]?; .name == $name and .status == "running")' <<<"$active" >/dev/null
+              elif command -v python3 >/dev/null 2>&1; then
+                python3 -I -c '
+            import json, sys
+            rows = [json.loads(line).get("raw") for line in sys.stdin if line.strip()]
+            sys.exit(not any(p.get("name") == sys.argv[1] and p.get("status") == "running"
+                             for row in rows if isinstance(row, list) for p in row if isinstance(p, dict)))' "$project" <<<"$active"
+              elif command -v powershell.exe >/dev/null 2>&1; then
+                DDEV_EXPECTED_PROJECT="$project" powershell.exe -NoProfile -NonInteractive -Command '
+                  $entries = $input | ForEach-Object { ($_ | ConvertFrom-Json -ErrorAction Stop).raw }
+                  if (-not ($entries | Where-Object { $_.name -ceq $env:DDEV_EXPECTED_PROJECT -and $_.status -eq "running" })) { exit 1 }
+                ' <<<"$active"
+              else
+                echo "Cannot read DDEV project status. Install jq or Python 3 to use exposed commands." >&2
+                return 1
+              fi
+            }
+            if ! is_running; then
+              echo "The DDEV project ${project} is not running or its status is unavailable. Check it with: ddev list" >&2
               exit 1
             fi
 
             tmpdir=""
+            originals=""
             copies=()
-            restore_copies() {
-              local i
-              for ((i = 0; i < ${#copies[@]}; i += 2)); do
-                if [ -f "${copies[i]}" ]; then
-                  cmp -s "${copies[i]}" "${copies[i+1]}" || cp -p "${copies[i]}" "${copies[i+1]}"
-                fi
-              done
-              copies=()
-            }
             cleanup() {
-              restore_copies
-              if [ -n "$tmpdir" ]; then
-                rm -rf "$tmpdir"
-                tmpdir=""
-              fi
+              local status=$? i copy host baseline keep=""
+              for ((i = 0; i < ${#copies[@]}; i += 2)); do
+                copy=${copies[i]}
+                host=${copies[i+1]}
+                baseline="$originals/$i"
+                [ -f "$copy" ] || continue
+                # A reader must never undo a concurrent edit or recreate a deleted host file.
+                if cmp -s "$copy" "$baseline" || cmp -s "$copy" "$host"; then
+                  continue
+                fi
+                if [ -f "$host" ] && cmp -s "$host" "$baseline" && cp -p "$copy" "$host"; then
+                  continue
+                fi
+                echo "Could not safely update $host. The container version is saved at $copy" >&2
+                keep=yes
+                if [ "$status" -eq 0 ]; then status=1; fi
+              done
+              if [ -n "$originals" ]; then rm -rf "$originals"; fi
+              if [ -n "$tmpdir" ] && [ -z "$keep" ]; then rm -rf "$tmpdir"; fi
+              exit "$status"
             }
             trap cleanup EXIT
             trap 'exit 130' INT
@@ -113,9 +147,11 @@ final class LauncherScripts {
                   if [ -f "$arg" ]; then
                     if [ -z "$tmpdir" ]; then
                       tmpdir=$(mktemp -d "$approot/.ddev/.exposed-XXXXXX") || exit 1
+                      originals=$(mktemp -d "${TMPDIR:-/tmp}/ddev-originals-XXXXXX") || exit 1
                     fi
                     copy="$tmpdir/${#copies[@]}-${arg##*[\\\\/]}"
-                    cp -p "$arg" "$copy" || exit 1
+                    cp -p "$arg" "$originals/${#copies[@]}" || exit 1
+                    cp -p "$originals/${#copies[@]}" "$copy" || exit 1
                     copies+=("$copy" "$arg")
                     args+=("$(to_container "$copy")")
                     continue
@@ -160,30 +196,27 @@ final class LauncherScripts {
                 exit 1
             }
 
-            if ($project) {
-                $previousNonInteractive = $env:DDEV_NONINTERACTIVE
-                $env:DDEV_NONINTERACTIVE = 'true'
-                try {
-                    $listOutput = & $ddev list --active-only --json-output 2>$null
-                    $listExit = $LASTEXITCODE
-                } finally {
-                    if ($null -eq $previousNonInteractive) {
-                        Remove-Item Env:DDEV_NONINTERACTIVE -ErrorAction SilentlyContinue
-                    } else {
-                        $env:DDEV_NONINTERACTIVE = $previousNonInteractive
-                    }
+            $previousNonInteractive = $env:DDEV_NONINTERACTIVE
+            $env:DDEV_NONINTERACTIVE = 'true'
+            $active = $null
+            try {
+                $listOutput = & $ddev list --active-only --json-output 2>$null
+                if ($project -and $LASTEXITCODE -eq 0 -and $listOutput) {
+                    $entries = $listOutput | ForEach-Object { ($_ | ConvertFrom-Json -ErrorAction Stop).raw }
+                    $active = $entries | Where-Object { $_.name -ceq $project -and $_.status -eq 'running' }
                 }
-                if ($listExit -eq 0 -and $listOutput) {
-                    try {
-                        $parsed = ($listOutput -join "`n") | ConvertFrom-Json
-                        $active = @($parsed.raw) | Where-Object { $_.name -eq $project }
-                        if (-not $active) {
-                            [Console]::Error.WriteLine("The DDEV project $project is not running. Start it with: ddev start")
-                            exit 1
-                        }
-                    } catch {
-                    }
+            } catch {
+                $active = $null
+            } finally {
+                if ($null -eq $previousNonInteractive) {
+                    Remove-Item Env:DDEV_NONINTERACTIVE -ErrorAction SilentlyContinue
+                } else {
+                    $env:DDEV_NONINTERACTIVE = $previousNonInteractive
                 }
+            }
+            if (-not $active) {
+                [Console]::Error.WriteLine("The DDEV project $project is not running or its status is unavailable. Check it with: ddev list")
+                exit 1
             }
 
             $tmp = $null
@@ -215,8 +248,9 @@ final class LauncherScripts {
                         New-Item -ItemType Directory -Path $tmp | Out-Null
                     }
                     $copy = Join-Path $tmp ("$($copies.Count)-" + [IO.Path]::GetFileName($argument))
-                    Copy-Item -LiteralPath $argument -Destination $copy
-                    $copies += ,@($copy, $argument)
+                    Copy-Item -LiteralPath $argument -Destination $copy -ErrorAction Stop
+                    $baseline = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
+                    $copies += ,@($copy, $argument, $baseline)
                     $translated += ConvertTo-ContainerPath $copy
                     continue
                 }
@@ -232,12 +266,24 @@ final class LauncherScripts {
                 $status = $LASTEXITCODE
             } finally {
                 Pop-Location
+                $keep = $false
                 foreach ($pair in $copies) {
-                    if ((Test-Path -LiteralPath $pair[0] -PathType Leaf) -and (Get-FileHash -LiteralPath $pair[0]).Hash -ne (Get-FileHash -LiteralPath $pair[1]).Hash) {
-                        Copy-Item -LiteralPath $pair[0] -Destination $pair[1] -Force
+                    $copy, $original, $baseline = $pair
+                    if (-not (Test-Path -LiteralPath $copy -PathType Leaf)) { continue }
+                    try {
+                        $staged = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
+                        if ($staged -eq $baseline) { continue }
+                        $current = (Get-FileHash -LiteralPath $original -ErrorAction Stop).Hash
+                        if ($current -eq $staged) { continue }
+                        if ($current -ne $baseline) { throw "Host file changed" }
+                        Copy-Item -LiteralPath $copy -Destination $original -Force -ErrorAction Stop
+                    } catch {
+                        [Console]::Error.WriteLine("Could not safely update $original. The container version is saved at $copy")
+                        $keep = $true
+                        if ($status -eq 0) { $status = 1 }
                     }
                 }
-                if ($tmp) {
+                if ($tmp -and -not $keep) {
                     Remove-Item -LiteralPath $tmp -Recurse -Force
                 }
             }

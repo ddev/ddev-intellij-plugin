@@ -118,6 +118,56 @@ final class LauncherScriptsTest {
     }
 
     @Test
+    void preservesHostEditsAndKeepsConflictingContainerOutput() throws Exception {
+        final Path outside = this.temp.resolve("report.txt");
+        Files.writeString(outside, "original");
+        executable(this.bin.resolve("ddev"), """
+                #!/usr/bin/env bash
+                if [ "$1" = list ]; then cat "$ACTIVE_PROJECTS_FILE"; exit 0; fi
+                printf 'host' > "$PROJECT_ROOT/../report.txt"
+                for arg in "$@"; do
+                  case "$arg" in
+                    /var/www/html/.ddev/.exposed-*) copy="$PROJECT_ROOT${arg#/var/www/html}" ;;
+                    edit) printf 'container' > "$copy" ;;
+                    delete) rm "$PROJECT_ROOT/../report.txt" ;;
+                  esac
+                done
+                """);
+        this.run(this.projectRoot, 0, outside.toString());
+        assertThat(outside).hasContent("host");
+        this.run(this.projectRoot, 0, outside.toString(), "delete");
+        assertThat(outside).doesNotExist();
+
+        Files.writeString(outside, "original");
+        final Process conflict = this.start(this.projectRoot, 0, outside.toString(), "edit");
+        assertThat(conflict.waitFor()).isEqualTo(1);
+        assertThat(outside).hasContent("host");
+        try (var files = Files.walk(this.projectRoot.resolve(".ddev"))) {
+            final Path retained = files.filter(Files::isRegularFile).findFirst().orElseThrow();
+            assertThat(retained).hasContent("container");
+            assertThat(new String(conflict.getErrorStream().readAllBytes(), StandardCharsets.UTF_8))
+                    .contains(retained.toString());
+        }
+    }
+
+    @Test
+    void requiresPositiveRunningStatusForTheSameProject() throws Exception {
+        this.activeProjects("""
+                {"raw":[{"name":"site","status":"paused","services":{"web":{"status":"running"}}},{"name":"other","status":"running"}]}
+                """);
+        this.run(this.projectRoot, 1);
+        this.activeProjects("not json");
+        this.run(this.projectRoot, 1);
+        executable(this.bin.resolve("ddev"), """
+                #!/usr/bin/env bash
+                if [ "$1" = list ]; then exit 1; fi
+                echo exec > "$DDEV_LOG"
+                """);
+        this.run(this.projectRoot, 1);
+        assertThat(this.log).doesNotExist();
+    }
+
+    @Test
     void preservesRedirectedOutputUnmodifiedAndKeepsTheExitCode() throws Exception {
         final String output = this.run(this.projectRoot, 3, "cli", "info");
 
