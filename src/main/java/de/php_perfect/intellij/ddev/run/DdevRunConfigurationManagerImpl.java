@@ -1,12 +1,18 @@
 package de.php_perfect.intellij.ddev.run;
 
 import com.intellij.execution.RunManager;
+import com.intellij.execution.RunManagerListener;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.execution.configurations.ConfigurationFactory;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.components.PersistentStateComponent;
+import com.intellij.openapi.components.State;
+import com.intellij.openapi.components.Storage;
+import com.intellij.openapi.components.StoragePathMacros;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.util.xmlb.XmlSerializerUtil;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
-import de.php_perfect.intellij.ddev.state.State;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
@@ -20,22 +26,70 @@ import java.util.Set;
 
 /**
  * Keeps IntelliJ Run Configurations synchronized with custom DDEV commands under
- * {@code .ddev/commands/<container>/}, while leaving user-created configurations untouched.
+ * {@code .ddev/commands/<container>/}, while leaving user-created, copied, deleted, and
+ * retargeted configurations untouched.
  */
-public final class DdevRunConfigurationManagerImpl implements DdevRunConfigurationManager {
+@State(
+        name = "de.php_perfect.intellij.ddev.run.DdevRunConfigurationManager",
+        storages = @Storage(StoragePathMacros.WORKSPACE_FILE)
+)
+public final class DdevRunConfigurationManagerImpl
+        implements DdevRunConfigurationManager, PersistentStateComponent<DdevRunConfigurationManagerImpl.SyncState>, Disposable {
     private static final Logger LOG = Logger.getInstance(DdevRunConfigurationManagerImpl.class);
     static final String FOLDER_NAME = "DDEV";
     static final String NAME_PREFIX = "DDEV: ";
 
+    public static final class SyncState {
+        public @NotNull List<String> dismissedCommands = new ArrayList<>();
+    }
+
     private final @NotNull Project project;
     private final @NotNull Object syncLock = new Object();
+    private final @NotNull SyncState syncState = new SyncState();
+    private boolean removingManaged;
 
     public DdevRunConfigurationManagerImpl(@NotNull Project project) {
         this.project = project;
+        project.getMessageBus().connect(this).subscribe(RunManagerListener.TOPIC, new RunManagerListener() {
+            @Override
+            public void runConfigurationRemoved(@NotNull RunnerAndConfigurationSettings settings) {
+                DdevRunConfigurationManagerImpl.this.onConfigurationRemoved(settings);
+            }
+
+            @Override
+            public void runConfigurationChanged(@NotNull RunnerAndConfigurationSettings settings) {
+                DdevRunConfigurationManagerImpl.this.onConfigurationChanged(settings);
+            }
+        });
     }
 
     @Override
-    public void sync(@NotNull State state) {
+    public @NotNull SyncState getState() {
+        synchronized (this.syncLock) {
+            return this.syncState;
+        }
+    }
+
+    @Override
+    public void loadState(@NotNull SyncState state) {
+        synchronized (this.syncLock) {
+            XmlSerializerUtil.copyBean(state, this.syncState);
+        }
+    }
+
+    @Override
+    public void dispose() {
+        // MessageBusConnection is disposed automatically with this service.
+    }
+
+    void resetDismissedCommands() {
+        synchronized (this.syncLock) {
+            this.syncState.dismissedCommands.clear();
+        }
+    }
+
+    @Override
+    public void sync(@NotNull de.php_perfect.intellij.ddev.state.State state) {
         if (this.project.isDisposed() || !DdevSettingsState.getInstance(this.project).autoConfigureRunConfigurations) {
             return;
         }
@@ -55,7 +109,7 @@ public final class DdevRunConfigurationManagerImpl implements DdevRunConfigurati
         try {
             discovered = DdevCustomCommands.discover(rootPath, projectType);
         } catch (IOException exception) {
-            // Preserve existing managed configurations when scanning fails (e.g. transient WSL/permission I/O error).
+            // Preserve existing managed configurations when scanning fails.
             LOG.warn("Could not scan DDEV custom commands under " + rootPath + "; keeping existing managed configurations", exception);
             return;
         }
@@ -67,47 +121,128 @@ public final class DdevRunConfigurationManagerImpl implements DdevRunConfigurati
         }
     }
 
+    private void onConfigurationRemoved(@NotNull RunnerAndConfigurationSettings settings) {
+        synchronized (this.syncLock) {
+            if (this.removingManaged) {
+                return;
+            }
+            if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config && config.isManaged()) {
+                final String origin = originCommand(config);
+                if (!origin.isEmpty() && settings.getName().equals(NAME_PREFIX + origin)) {
+                    this.markDismissed(origin);
+                }
+            }
+        }
+    }
+
+    private void onConfigurationChanged(@NotNull RunnerAndConfigurationSettings settings) {
+        synchronized (this.syncLock) {
+            if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config && config.isManaged()) {
+                this.detachIfRetargeted(config);
+            }
+        }
+    }
+
     private void syncRunManager(@NotNull List<DdevCustomCommand> discovered) {
         final RunManager runManager = RunManager.getInstance(this.project);
         final DdevCommandConfigurationType configurationType = DdevCommandConfigurationType.getInstance();
         final ConfigurationFactory factory = configurationType.getConfigurationFactories()[0];
 
-        final Map<String, List<RunnerAndConfigurationSettings>> managedByCommand = new HashMap<>();
+        final Map<String, RunnerAndConfigurationSettings> managedByCommand = new HashMap<>();
         final Set<String> userCommands = new HashSet<>();
-
-        for (final RunnerAndConfigurationSettings settings : runManager.getConfigurationSettingsList(configurationType)) {
-            if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config) {
-                final String cmd = config.getCommand().trim();
-                if (config.isManaged()) {
-                    managedByCommand.computeIfAbsent(cmd, ignored -> new ArrayList<>()).add(settings);
-                } else {
-                    userCommands.add(cmd);
-                }
-            }
-        }
+        this.classifyExistingConfigurations(runManager, configurationType, managedByCommand, userCommands);
 
         final Set<String> activeCommands = new HashSet<>();
         for (final DdevCustomCommand command : discovered) {
             activeCommands.add(command.name());
-            final List<RunnerAndConfigurationSettings> existingList = managedByCommand.get(command.name());
-            if (existingList != null && !existingList.isEmpty()) {
-                final DdevCommandRunConfiguration config = (DdevCommandRunConfiguration) existingList.getFirst().getConfiguration();
+            final RunnerAndConfigurationSettings existing = managedByCommand.get(command.name());
+            if (existing != null) {
+                final DdevCommandRunConfiguration config = (DdevCommandRunConfiguration) existing.getConfiguration();
                 config.setContainer(command.container());
-                for (int i = 1; i < existingList.size(); i++) {
-                    runManager.removeConfiguration(existingList.get(i));
-                }
-            } else if (!userCommands.contains(command.name())) {
+            } else if (!userCommands.contains(command.name())
+                    && !this.syncState.dismissedCommands.contains(command.name())
+                    && runManager.findConfigurationByName(NAME_PREFIX + command.name()) == null) {
                 createManagedConfiguration(runManager, factory, command);
             }
         }
 
-        for (final Map.Entry<String, List<RunnerAndConfigurationSettings>> entry : managedByCommand.entrySet()) {
-            if (!activeCommands.contains(entry.getKey())) {
-                for (final RunnerAndConfigurationSettings stale : entry.getValue()) {
-                    runManager.removeConfiguration(stale);
+        this.removeStaleManagedConfigurations(runManager, managedByCommand, activeCommands);
+        this.syncState.dismissedCommands.retainAll(activeCommands);
+    }
+
+    private void classifyExistingConfigurations(@NotNull RunManager runManager,
+                                                @NotNull DdevCommandConfigurationType configurationType,
+                                                @NotNull Map<String, RunnerAndConfigurationSettings> managedByCommand,
+                                                @NotNull Set<String> userCommands) {
+        for (final RunnerAndConfigurationSettings settings : runManager.getConfigurationSettingsList(configurationType)) {
+            this.classifyConfiguration(settings, managedByCommand, userCommands);
+        }
+    }
+
+    private void classifyConfiguration(@NotNull RunnerAndConfigurationSettings settings,
+                                       @NotNull Map<String, RunnerAndConfigurationSettings> managedByCommand,
+                                       @NotNull Set<String> userCommands) {
+        if (!(settings.getConfiguration() instanceof DdevCommandRunConfiguration config)) {
+            return;
+        }
+        final String currentCommand = config.getCommand().trim();
+        if (!config.isManaged() || this.detachIfRetargeted(config)) {
+            userCommands.add(currentCommand);
+            return;
+        }
+        final String origin = originCommand(config);
+        if (!settings.getName().equals(NAME_PREFIX + origin) || managedByCommand.containsKey(origin)) {
+            // Copies or renamed configurations belong to the user.
+            unmarkManaged(config);
+            userCommands.add(currentCommand);
+            return;
+        }
+        if (config.getManagedCommand().isEmpty()) {
+            config.setManagedCommand(origin);
+        }
+        managedByCommand.put(origin, settings);
+    }
+
+    private void removeStaleManagedConfigurations(@NotNull RunManager runManager,
+                                                  @NotNull Map<String, RunnerAndConfigurationSettings> managedByCommand,
+                                                  @NotNull Set<String> activeCommands) {
+        this.removingManaged = true;
+        try {
+            for (final Map.Entry<String, RunnerAndConfigurationSettings> entry : managedByCommand.entrySet()) {
+                if (!activeCommands.contains(entry.getKey())) {
+                    runManager.removeConfiguration(entry.getValue());
                 }
             }
+        } finally {
+            this.removingManaged = false;
         }
+    }
+
+    private boolean detachIfRetargeted(@NotNull DdevCommandRunConfiguration config) {
+        final String origin = config.getManagedCommand().trim();
+        final String current = config.getCommand().trim();
+        if (!origin.isEmpty() && !origin.equals(current)) {
+            unmarkManaged(config);
+            this.markDismissed(origin);
+            return true;
+        }
+        return false;
+    }
+
+    private void markDismissed(@NotNull String commandName) {
+        if (!this.syncState.dismissedCommands.contains(commandName)) {
+            this.syncState.dismissedCommands.add(commandName);
+        }
+    }
+
+    private static @NotNull String originCommand(@NotNull DdevCommandRunConfiguration config) {
+        final String origin = config.getManagedCommand().trim();
+        return origin.isEmpty() ? config.getCommand().trim() : origin;
+    }
+
+    private static void unmarkManaged(@NotNull DdevCommandRunConfiguration config) {
+        config.setManaged(false);
+        config.setManagedCommand("");
     }
 
     private static void createManagedConfiguration(@NotNull RunManager runManager,
@@ -120,6 +255,7 @@ public final class DdevRunConfigurationManagerImpl implements DdevRunConfigurati
         config.setCommand(command.name());
         config.setContainer(command.container());
         config.setManaged(true);
+        config.setManagedCommand(command.name());
         runManager.addConfiguration(created);
     }
 }

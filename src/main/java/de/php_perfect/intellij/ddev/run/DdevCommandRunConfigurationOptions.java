@@ -11,6 +11,7 @@ public final class DdevCommandRunConfigurationOptions extends RunConfigurationOp
     private final StoredProperty<String> workingDirectory = string("").provideDelegate(this, "workingDirectory");
     private final StoredProperty<String> container = string("").provideDelegate(this, "container");
     private final StoredProperty<Boolean> managed = property(false).provideDelegate(this, "managed");
+    private final StoredProperty<String> managedCommand = string("").provideDelegate(this, "managedCommand");
 
     public @NotNull String getCommand() {
         final String value = this.command.getValue(this);
@@ -54,6 +55,15 @@ public final class DdevCommandRunConfigurationOptions extends RunConfigurationOp
 
     public void setManaged(boolean value) {
         this.managed.setValue(this, value);
+    }
+
+    public @NotNull String getManagedCommand() {
+        final String value = this.managedCommand.getValue(this);
+        return value != null ? value : "";
+    }
+
+    public void setManagedCommand(@Nullable String value) {
+        this.managedCommand.setValue(this, value != null ? value : "");
     }
 
     @Override

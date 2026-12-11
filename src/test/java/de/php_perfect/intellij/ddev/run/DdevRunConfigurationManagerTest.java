@@ -36,6 +36,7 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
         final Path basePath = Path.of(Objects.requireNonNull(this.getProject().getBasePath()));
         this.commandsDir = basePath.resolve(".ddev/commands");
         cleanUpRunConfigurations();
+        resetDismissedCommands();
     }
 
     @Override
@@ -43,6 +44,7 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             cleanUpRunConfigurations();
+            resetDismissedCommands();
             deleteRecursively(this.commandsDir);
             Files.deleteIfExists(this.commandsDir.getParent().resolve("config.yaml"));
             DdevSettingsState.getInstance(this.getProject()).autoConfigureRunConfigurations = this.originalAutoConfigure;
@@ -138,6 +140,81 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
         }
     }
 
+    @Test
+    void deletedManagedConfigurationIsNotRecreatedOnNextSync() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+
+        final State state = configuredState("php");
+        final DdevRunConfigurationManager manager = DdevRunConfigurationManager.getInstance(this.getProject());
+        manager.sync(state);
+
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
+        final RunnerAndConfigurationSettings managed = runManager.getConfigurationSettingsList(type).getFirst();
+        runManager.removeConfiguration(managed);
+
+        manager.sync(state);
+        assertThat(runManager.getConfigurationSettingsList(type)).isEmpty();
+    }
+
+    @Test
+    void userCopyOfManagedConfigurationIsPreservedAndUnmarked() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+
+        final State state = configuredState("php");
+        final DdevRunConfigurationManager manager = DdevRunConfigurationManager.getInstance(this.getProject());
+        manager.sync(state);
+
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
+        final RunnerAndConfigurationSettings copy = runManager.createConfiguration("DDEV: lint (1)",
+                type.getConfigurationFactories()[0]);
+        final DdevCommandRunConfiguration copyConfig = (DdevCommandRunConfiguration) copy.getConfiguration();
+        copyConfig.setCommand("lint");
+        copyConfig.setArguments("--verbose");
+        copyConfig.setManaged(true);
+        copyConfig.setManagedCommand("lint");
+        runManager.addConfiguration(copy);
+
+        manager.sync(state);
+        assertThat(runManager.getConfigurationSettingsList(type))
+                .extracting(RunnerAndConfigurationSettings::getName)
+                .containsExactlyInAnyOrder("DDEV: lint", "DDEV: lint (1)");
+        assertThat(copyConfig.isManaged()).isFalse();
+
+        // Removing the script deletes only the managed config and keeps the user's copy.
+        Files.deleteIfExists(webDir.resolve("lint"));
+        manager.sync(state);
+        assertThat(runManager.getConfigurationSettingsList(type))
+                .extracting(RunnerAndConfigurationSettings::getName)
+                .containsExactly("DDEV: lint (1)");
+    }
+
+    @Test
+    void retargetedManagedConfigurationIsNotOverwrittenOrRemoved() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+
+        final State state = configuredState("php");
+        final DdevRunConfigurationManager manager = DdevRunConfigurationManager.getInstance(this.getProject());
+        manager.sync(state);
+
+        final RunManager runManager = RunManager.getInstance(this.getProject());
+        final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
+        final RunnerAndConfigurationSettings settings = runManager.getConfigurationSettingsList(type).getFirst();
+        final DdevCommandRunConfiguration config = (DdevCommandRunConfiguration) settings.getConfiguration();
+        config.setCommand("phpstan");
+        config.setArguments("analyse");
+
+        manager.sync(state);
+        assertThat(runManager.getConfigurationSettingsList(type)).containsExactly(settings);
+        assertThat(config.getCommand()).isEqualTo("phpstan");
+        assertThat(config.getArguments()).isEqualTo("analyse");
+        assertThat(config.isManaged()).isFalse();
+    }
+
     private State configuredState(String projectType) throws Exception {
         final Path configPath = this.commandsDir.getParent().resolve("config.yaml");
         Files.createDirectories(configPath.getParent());
@@ -152,6 +229,12 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
         final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
         for (final RunnerAndConfigurationSettings settings : List.copyOf(runManager.getConfigurationSettingsList(type))) {
             runManager.removeConfiguration(settings);
+        }
+    }
+
+    private void resetDismissedCommands() {
+        if (DdevRunConfigurationManager.getInstance(this.getProject()) instanceof DdevRunConfigurationManagerImpl impl) {
+            impl.resetDismissedCommands();
         }
     }
 

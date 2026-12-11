@@ -80,6 +80,14 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
         this.getOptions().setManaged(managed);
     }
 
+    public @NotNull String getManagedCommand() {
+        return this.getOptions().getManagedCommand();
+    }
+
+    public void setManagedCommand(@Nullable String managedCommand) {
+        this.getOptions().setManagedCommand(managedCommand);
+    }
+
     @Override
     public @NotNull SettingsEditor<? extends RunConfiguration> getConfigurationEditor() {
         return new DdevCommandSettingsEditor(this.getProject());
