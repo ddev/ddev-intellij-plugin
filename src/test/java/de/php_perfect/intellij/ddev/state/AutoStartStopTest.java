@@ -49,6 +49,24 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     }
 
     @Test
+    void untrustedWindowCannotInheritPermissionToStop() {
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
+        final State running = DdevStateStub.install(getProject(), getTestRootDisposable(),
+                true, true, Description.Status.RUNNING).getState();
+        Mockito.when(running.getDdevBinary()).thenReturn("ddev");
+        Mockito.when(running.getDescription()).thenReturn(
+                Description.builder().name("my-site").status(Description.Status.RUNNING).build());
+        final long pid = ProcessHandle.current().pid();
+        locks.acquire("ddev:my-site", "trusted", pid);
+        new AutoStartStop.StartListener(getProject(), locks, p -> false).onStateInitialized(running);
+        locks.releaseAndCheckInUse("ddev:my-site", "trusted", pid);
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        new AutoStartStop.StopListener(locks, launched::add).projectClosing(getProject());
+        assertThat(launched).isEmpty();
+    }
+
+    @Test
     void startListenerStartsStoppedProjectOnceWhenEnabled() {
         final ProjectLocks locks = new ProjectLocks(this.locksDir);
         final AutoStartStop.StartListener listener = new AutoStartStop.StartListener(getProject(), locks);
@@ -325,5 +343,14 @@ final class AutoStartStopTest extends BasePlatformTestCase {
         pending.getFirst().run();
         assertThat(launched).isEmpty();
         assertThat(locks.joinIfActive(key, "other", ProcessHandle.current().pid())).isTrue();
+    }
+
+    @Test
+    void distinguishesDdevRegistriesWhileSharingLocksBetweenSubfolders() {
+        final Description site = Description.builder().name("site").build();
+        final String ubuntu = AutoStartStop.lockKey(site, "//wsl.localhost/Ubuntu/work/app");
+        assertThat(ubuntu).isEqualTo(AutoStartStop.lockKey(site, "//wsl$/ubuntu/work/app/web"));
+        assertThat(ubuntu).isNotEqualTo(AutoStartStop.lockKey(site, "//wsl.localhost/Debian/work/app"));
+        assertThat(ubuntu).isNotEqualTo(AutoStartStop.lockKey(site, "C:/work/app"));
     }
 }

@@ -56,6 +56,16 @@ public final class AutoStartStop {
 
     static @NotNull String lockKey(@Nullable Description description, @NotNull String projectRoot) {
         if (description != null && description.getName() != null && !description.getName().isBlank()) {
+            // Native Windows and individual WSL distributions have separate registries.
+            final String path = projectRoot.replace('\\', '/');
+            final int share = path.indexOf('/', 2);
+            if (path.startsWith("//") && share > 2
+                    && ("wsl$".equalsIgnoreCase(path.substring(2, share))
+                    || "wsl.localhost".equalsIgnoreCase(path.substring(2, share)))) {
+                final int end = path.indexOf('/', share + 1);
+                final String distribution = path.substring(share + 1, end < 0 ? path.length() : end);
+                return "wsl:" + distribution.toLowerCase(java.util.Locale.ROOT) + ":" + description.getName();
+            }
             return "ddev:" + description.getName();
         }
         return projectRoot;
@@ -116,14 +126,16 @@ public final class AutoStartStop {
                 this.project.putUserData(AUTO_START_LAUNCHED, null);
                 this.locks.releaseAndCheckInUse(acquiredKey, ProjectLocks.windowId(this.project));
             }
+            if (!this.trustCheck.test(this.project)) {
+                return;
+            }
             if (this.project.getUserData(ACQUIRED_LOCK_KEY) == null && this.locks.joinIfActive(key, this.project)) {
                 this.project.putUserData(ACQUIRED_LOCK_KEY, key);
                 this.project.putUserData(START_CHECKED, Boolean.TRUE);
                 return;
             }
 
-            if (!DdevWorkspaceSettings.getInstance(this.project).automaticallyStartProject
-                    || !this.trustCheck.test(this.project)) {
+            if (!DdevWorkspaceSettings.getInstance(this.project).automaticallyStartProject) {
                 return;
             }
 
@@ -205,7 +217,7 @@ public final class AutoStartStop {
             final String ddevBinary = state.getDdevBinary();
             final String projectName = description == null ? null : description.getName();
             final Description.Status status = description == null ? null : description.getStatus();
-            final boolean shouldStop = autoStopEnabled
+            final boolean shouldStop = autoStopEnabled && isProjectTrusted(project)
                     && projectRoot != null
                     && ddevBinary != null && !ddevBinary.isBlank()
                     && projectName != null && !projectName.isBlank()
