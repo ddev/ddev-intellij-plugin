@@ -19,6 +19,7 @@ import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevConfigOptions;
 import de.php_perfect.intellij.ddev.cmd.DdevConfigOptionsLoader;
+import de.php_perfect.intellij.ddev.cmd.DdevProjectName;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cms.CmsInstallationRecipe;
@@ -38,7 +39,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Registers a directory as a new DDEV project by running {@code ddev config} in it,
@@ -49,7 +49,6 @@ public final class DdevAddProjectAction extends DdevRunAction {
     static final String INSTALL_CMS = DdevIntegrationBundle.message("addProject.type.installCms");
     private static final String KEY_NAME_TITLE = "addProject.name.title";
     private static final String KEY_CREDENTIALS_TITLE = "cms.install.credentials.title";
-    private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
     private static final Set<String> COMPOSER_METADATA_DIRS = Set.of(".idea", ".git", ".ddev", ".vscode");
 
     @Override
@@ -95,7 +94,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
     }
 
     static boolean isValidProjectName(@NotNull String name) {
-        return !name.contains("..") && VALID_PROJECT_NAME.matcher(name).matches();
+        return DdevProjectName.isValid(name);
     }
 
     static void chooseProjectType(@NotNull Project project, @NotNull String directory, @NotNull String projectName) {
@@ -165,6 +164,17 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
+        final Path selected;
+        try {
+            selected = Path.of(directory).toRealPath();
+            if (insideAnotherProject(selected) || Files.isSymbolicLink(selected.resolve(".ddev"))) {
+                showUnsafeDirectory(project);
+                return;
+            }
+        } catch (IOException exception) {
+            showUnsafeDirectory(project);
+            return;
+        }
         final boolean existing = hasExistingConfig(directory);
         if (existing && !MessageDialogBuilder.yesNo(
                 DdevIntegrationBundle.message("addProject.existingConfig.title"),
@@ -208,6 +218,10 @@ public final class DdevAddProjectAction extends DdevRunAction {
 
         DdevRunner.getInstance().createProject(project, directory, () -> {
             if (selectedRecipe != null) {
+                if (!ownsConfig(selected, directory)) {
+                    showUnsafeDirectory(project);
+                    return;
+                }
                 CmsProjectInstaller.install(project, directory, projectName, selectedRecipe, credentials,
                         () -> requestCredentials(project),
                         finalCredentials -> askAfterCmsInstall(project, directory, projectName, selectedRecipe, finalCredentials));
@@ -318,6 +332,32 @@ public final class DdevAddProjectAction extends DdevRunAction {
         }
 
         return CmsProjectInstaller.Credentials.create(username.trim(), password, email.trim());
+    }
+
+    private static void showUnsafeDirectory(@NotNull Project project) {
+        Messages.showErrorDialog(project, DdevIntegrationBundle.message("addProject.directory.unsafe"),
+                DdevIntegrationBundle.message(KEY_NAME_TITLE));
+    }
+
+    static boolean ownsConfig(@NotNull Path selected, @NotNull String directory) {
+        try {
+            final Path config = Path.of(directory, ".ddev", "config.yaml");
+            return Files.isRegularFile(config) && config.toRealPath().equals(selected.resolve(".ddev/config.yaml"));
+        } catch (IOException exception) {
+            return false;
+        }
+    }
+
+    private static boolean insideAnotherProject(@NotNull Path selected) {
+        if (hasExistingConfig(selected.toString())) {
+            return !ownsConfig(selected, selected.toString());
+        }
+        for (Path parent = selected.getParent(); parent != null; parent = parent.getParent()) {
+            if (hasExistingConfig(parent.toString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean hasExistingConfig(@NotNull String directory) {

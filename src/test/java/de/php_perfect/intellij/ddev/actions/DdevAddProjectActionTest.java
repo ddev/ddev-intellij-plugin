@@ -73,6 +73,16 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
     }
 
     @Test
+    void noImplicitReconfigurationOfEnclosingProject() throws Exception {
+        Files.createDirectories(this.tempDir.resolve(".ddev"));
+        Files.writeString(this.tempDir.resolve(".ddev/config.yaml"), "name: parent\ntype: php\n");
+        final Path child = Files.createDirectory(this.tempDir.resolve("empty"));
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        DdevAddProjectAction.createProject(getProject(), child.toString(), "child", "php", null);
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
     void activeOnlyWhenDdevAvailable() {
         final DdevAddProjectAction action = new DdevAddProjectAction();
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, false, null);
@@ -332,5 +342,18 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
         DdevAddProjectAction.createProject(getProject(), root, "demo", "laravel", laravel);
         Mockito.verify(this.runner).createProject(Mockito.eq(getProject()), Mockito.eq(root),
                 Mockito.any(Runnable.class), Mockito.eq("--project-name=demo"), Mockito.eq("--project-type=laravel"));
+    }
+
+    @Test
+    void requiresAnExactConfigBeforeScaffolding() throws Exception {
+        final Path selected = this.tempDir.toRealPath();
+        assertThat(DdevAddProjectAction.ownsConfig(selected, this.tempDir.toString())).isFalse();
+        Files.createDirectory(selected.resolve(".ddev"));
+        Files.writeString(selected.resolve(".ddev/config.yaml"), "name: example");
+        assertThat(DdevAddProjectAction.ownsConfig(selected, this.tempDir.toString())).isTrue();
+        assertThat(DdevAddProjectAction.isValidProjectName("hello.world")).isTrue();
+        assertThat(DdevAddProjectAction.isValidProjectName("hello-.world")).isFalse();
+        assertThat(DdevAddProjectAction.isValidProjectName("hello.-world")).isFalse();
+        assertThat(DdevAddProjectAction.isValidProjectName("hello..world")).isFalse();
     }
 }
