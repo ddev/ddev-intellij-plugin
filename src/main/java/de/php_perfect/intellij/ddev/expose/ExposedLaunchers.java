@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -50,7 +51,7 @@ public final class ExposedLaunchers {
      * distribution, and the terminal translates it to the distribution's path.
      */
     public static @Nullable String prepare(@NotNull Project project) {
-        final String projectRoot = project.getBasePath();
+        final String projectRoot = DdevProjectRoot.of(project);
         if (projectRoot == null) {
             return null;
         }
