@@ -12,6 +12,7 @@ import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
@@ -168,8 +169,15 @@ public final class DdevNotifierImpl implements DdevNotifier {
                                 final DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
                                 workspaceSettings.ddevBinary = legacyBinary;
                                 workspaceSettings.legacyBinaryMigrated = true;
+                                DdevSettingsState.getInstance(this.project).clearLegacyDdevBinary();
                                 ApplicationManager.getApplication().executeOnPooledThread(
                                         () -> DdevStateManager.getInstance(this.project).reinitialize());
+                            }))
+                    .addAction(NotificationAction.createSimpleExpiring(
+                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.ignore"),
+                            () -> {
+                                DdevWorkspaceSettings.getInstance(this.project).legacyBinaryMigrated = true;
+                                DdevSettingsState.getInstance(this.project).clearLegacyDdevBinary();
                             }))
                     .addAction(NotificationAction.createSimpleExpiring(
                             DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),

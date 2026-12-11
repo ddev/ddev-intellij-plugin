@@ -218,7 +218,8 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
             Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
             Assertions.assertEquals("", local.ddevBinary);
-            Assertions.assertTrue(local.legacyBinaryMigrated);
+            Assertions.assertFalse(local.legacyBinaryMigrated);
+            Assertions.assertEquals(fakeCustomBinary.toString(), shared.getLegacyDdevBinary());
             Mockito.verify(notifier).notifyLegacyBinaryIgnored(fakeCustomBinary.toString());
         } finally {
             Files.deleteIfExists(fakeCustomBinary);

@@ -138,7 +138,7 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(1, notifications);
         assertTrue(notifications[0].getContent().contains("/opt/&lt;custom&gt;/ddev"));
-        assertSize(2, notifications[0].getActions());
+        assertSize(3, notifications[0].getActions());
 
         AnAction useAction = notifications[0].getActions().get(0);
         ((NotificationAction) useAction).actionPerformed(
@@ -150,6 +150,14 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertTrue(workspaceSettings.legacyBinaryMigrated);
 
         workspaceSettings.ddevBinary = "";
+        workspaceSettings.legacyBinaryMigrated = false;
+
+        AnAction ignoreAction = notifications[0].getActions().get(1);
+        ((NotificationAction) ignoreAction).actionPerformed(
+                TestActionEvent.createTestEvent(ignoreAction, SimpleDataContext.getProjectContext(project)),
+                notifications[0]
+        );
+        assertTrue(workspaceSettings.legacyBinaryMigrated);
         workspaceSettings.legacyBinaryMigrated = false;
     }
 

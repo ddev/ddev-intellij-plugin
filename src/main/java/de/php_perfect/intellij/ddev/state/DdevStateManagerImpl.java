@@ -35,6 +35,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     // A failing command is reported once until it succeeds again, since the state watcher retries it every few seconds
     private final AtomicBoolean isVersionFailureReported = new AtomicBoolean(false);
     private final AtomicBoolean isDescriptionFailureReported = new AtomicBoolean(false);
+    private final AtomicBoolean isLegacyBinaryPromptShown = new AtomicBoolean(false);
 
     public DdevStateManagerImpl(@NotNull Project project) {
         this.project = project;
@@ -59,6 +60,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         if (reinitialize) {
             this.isVersionFailureReported.set(false);
             this.isDescriptionFailureReported.set(false);
+            this.isLegacyBinaryPromptShown.set(false);
         }
 
         this.checkChanged(() -> {
@@ -147,17 +149,22 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         String pathBinary = null;
 
         if (!workspaceSettings.legacyBinaryMigrated) {
-            workspaceSettings.legacyBinaryMigrated = true;
             final String legacyBinary = sharedSettings.getLegacyDdevBinary().trim();
-            sharedSettings.clearLegacyDdevBinary();
             if (ddevBinary.isEmpty() && !legacyBinary.isEmpty()) {
                 pathBinary = BinaryLocator.getInstance().findInPath(this.project);
                 final WSLDistribution wslDistribution = resolveWslDistribution(this.project.getBasePath());
                 if (!matchesPathBinary(legacyBinary, pathBinary, wslDistribution)
                         && isExistingBinary(legacyBinary, wslDistribution)) {
-                    // Never auto-execute a binary path read from VCS-shareable DdevIntegration.xml.
-                    DdevNotifier.getInstance(this.project).notifyLegacyBinaryIgnored(legacyBinary);
+                    if (this.isLegacyBinaryPromptShown.compareAndSet(false, true)) {
+                        DdevNotifier.getInstance(this.project).notifyLegacyBinaryIgnored(legacyBinary);
+                    }
+                } else {
+                    workspaceSettings.legacyBinaryMigrated = true;
+                    sharedSettings.clearLegacyDdevBinary();
                 }
+            } else {
+                workspaceSettings.legacyBinaryMigrated = true;
+                sharedSettings.clearLegacyDdevBinary();
             }
         }
 
