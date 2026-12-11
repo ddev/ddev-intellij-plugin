@@ -112,6 +112,30 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     }
 
     @Test
+    void neverStopsANewlyDescribedProjectUsingTheOriginalLock() {
+        final ProjectLocks locks = new ProjectLocks(this.locksDir);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        final AutoStartStop.StartListener listener = new AutoStartStop.StartListener(getProject(), locks, p -> true);
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        for (boolean reload : List.of(false, true)) {
+            getProject().putUserData(AutoStartStop.START_CHECKED, null);
+            Mockito.when(state.getDescription()).thenReturn(Description.builder().name("first").status(Description.Status.STOPPED).build());
+            listener.onStateInitialized(state);
+            assertThat(getProject().getUserData(AutoStartStop.ACQUIRED_LOCK_KEY)).isEqualTo("ddev:first");
+            Mockito.when(state.getDescription()).thenReturn(Description.builder().name("second").status(Description.Status.RUNNING).build());
+            if (reload) {
+                listener.onStateInitialized(state);
+                assertThat(getProject().getUserData(AutoStartStop.ACQUIRED_LOCK_KEY)).isNull();
+            }
+            new AutoStartStop.StopListener(locks, launched::add).projectClosing(getProject());
+            assertThat(launched).isEmpty();
+            assertThat(locks.joinIfActive("ddev:first", getProject())).isFalse();
+        }
+    }
+
+    @Test
     void stopListenerStopsOnlyWhenLastWindowCloses() {
         final ProjectLocks locks = new ProjectLocks(this.locksDir);
         final List<GeneralCommandLine> launched = new ArrayList<>();

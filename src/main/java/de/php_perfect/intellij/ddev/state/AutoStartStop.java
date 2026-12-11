@@ -109,6 +109,13 @@ public final class AutoStartStop {
             }
 
             final String key = lockKey(description, projectRoot);
+            final String acquiredKey = this.project.getUserData(ACQUIRED_LOCK_KEY);
+            if (acquiredKey != null && !acquiredKey.equals(key)) {
+                // A reload can point the same window at a different DDEV project.
+                this.project.putUserData(ACQUIRED_LOCK_KEY, null);
+                this.project.putUserData(AUTO_START_LAUNCHED, null);
+                this.locks.releaseAndCheckInUse(acquiredKey, this.project.getLocationHash());
+            }
             if (this.project.getUserData(ACQUIRED_LOCK_KEY) == null && this.locks.joinIfActive(key, this.project)) {
                 this.project.putUserData(ACQUIRED_LOCK_KEY, key);
                 this.project.putUserData(START_CHECKED, Boolean.TRUE);
@@ -202,6 +209,7 @@ public final class AutoStartStop {
                     && projectRoot != null
                     && ddevBinary != null && !ddevBinary.isBlank()
                     && projectName != null && !projectName.isBlank()
+                    && lockKey.equals(lockKey(description, projectRoot))
                     && (status == Description.Status.RUNNING || status == Description.Status.STARTING || startInFlight)
                     && !isUsedByAnotherOpenProject(project, lockKey);
             final String window = project.getLocationHash();
