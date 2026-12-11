@@ -68,8 +68,9 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void rejectsGeneratedProjectConflicts() throws Exception {
+    void rejectsGeneratedProjectConflictsWithoutMovingOtherFiles() throws Exception {
         Files.createDirectories(this.projectRoot.resolve("generated"));
+        Files.writeString(this.projectRoot.resolve("generated/a-first.txt"), "first");
         Files.writeString(this.projectRoot.resolve("generated/package.json"), "new");
         Files.writeString(this.projectRoot.resolve("package.json"), "existing");
 
@@ -77,6 +78,68 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("conflicts");
         assertThat(this.projectRoot.resolve("package.json")).hasContent("existing");
+        assertThat(this.projectRoot.resolve("a-first.txt")).doesNotExist();
+        assertThat(this.projectRoot.resolve("generated/a-first.txt")).hasContent("first");
+    }
+
+    @Test
+    void mergesExistingGitignoreWhenMovingGeneratedContents() throws Exception {
+        Files.createDirectories(this.projectRoot.resolve("generated"));
+        Files.writeString(this.projectRoot.resolve(".gitignore"), "/.idea/\n/vendor/\n");
+        Files.writeString(this.projectRoot.resolve("generated/.gitignore"), "/vendor/\n/node_modules/\n");
+        Files.writeString(this.projectRoot.resolve("generated/index.php"), "<?php");
+
+        CmsProjectInstaller.moveProjectContents(this.projectRoot, "generated");
+
+        assertThat(Files.readAllLines(this.projectRoot.resolve(".gitignore")))
+                .containsExactly("/.idea/", "/vendor/", "/node_modules/");
+        assertThat(this.projectRoot.resolve("index.php")).hasContent("<?php");
+        assertThat(this.projectRoot.resolve("generated")).doesNotExist();
+    }
+
+    @Test
+    void retriesFileActionsWhenUserChoosesRetry() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+        Mockito.when(ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-cms")))
+                .thenReturn(Description.builder().name("my-cms").primaryUrl("https://my-cms.ddev.site").build());
+
+        Files.createDirectories(this.projectRoot.resolve("generated"));
+        Files.writeString(this.projectRoot.resolve("generated/index.php"), "new");
+        final Path conflict = this.projectRoot.resolve("index.php");
+        Files.writeString(conflict, "old");
+
+        final AtomicInteger dialogCalls = new AtomicInteger();
+        TestDialogManager.setTestDialog(message -> {
+            dialogCalls.incrementAndGet();
+            try {
+                Files.deleteIfExists(conflict);
+            } catch (Exception ignored) {
+                // handled by retry assertion
+            }
+            return 0; // Retry Step
+        });
+
+        final CmsInstallationRecipe recipe = new CmsInstallationRecipe(
+                "custom", "Custom CMS", "php", List.of(),
+                List.of(new CmsInstallationRecipe.Step("Move Files", List.of(),
+                        List.of(new CmsInstallationRecipe.MoveContents("generated")), null, false)),
+                false, false, CmsInstallationRecipe.Launch.DEFAULT
+        );
+
+        final CountDownLatch completed = new CountDownLatch(1);
+        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
+                CmsProjectInstaller.Credentials.NONE, completed::countDown);
+
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return completed.getCount() == 0;
+        });
+
+        assertThat(dialogCalls.get()).isEqualTo(1);
+        assertThat(this.projectRoot.resolve("index.php")).hasContent("new");
+        assertThat(this.projectRoot.resolve("generated")).doesNotExist();
     }
 
     @Test

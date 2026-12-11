@@ -50,10 +50,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
     private static final String KEY_NAME_TITLE = "addProject.name.title";
     private static final String KEY_CREDENTIALS_TITLE = "cms.install.credentials.title";
     private static final Pattern VALID_PROJECT_NAME = Pattern.compile("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$");
-    // IDE, VCS, DDEV, and OS metadata entries do not prevent CMS scaffolding in an already-opened folder.
-    private static final Set<String> IGNORED_EMPTY_ENTRIES = Set.of(
-            ".idea", ".git", ".ddev", ".vscode", ".gitignore", ".DS_Store", "Thumbs.db"
-    );
+    private static final Set<String> IGNORED_EMPTY_ENTRIES = CmsProjectInstaller.IGNORED_EMPTY_ENTRIES;
 
     @Override
     protected void run(@NotNull Project project) {

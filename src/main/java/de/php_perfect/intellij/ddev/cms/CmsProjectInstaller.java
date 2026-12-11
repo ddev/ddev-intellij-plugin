@@ -5,6 +5,7 @@ import com.intellij.execution.configurations.PtyCommandLine;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.io.FileUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
@@ -20,14 +21,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public final class CmsProjectInstaller {
     private static final String KEY_INSTALL_FAILED_TITLE = "cms.install.failed.title";
+    // Metadata entries ignored when checking if a folder is empty for CMS scaffolding.
+    public static final Set<String> IGNORED_EMPTY_ENTRIES = Set.of(
+            ".idea", ".git", ".ddev", ".vscode", ".gitignore", ".DS_Store", "Thumbs.db"
+    );
 
     private CmsProjectInstaller() {
     }
@@ -120,10 +127,19 @@ public final class CmsProjectInstaller {
                 ApplicationManager.getApplication().invokeLater(
                         () -> continueAfterStep(plan, index, primaryUrl), plan.project().getDisposed());
             } catch (Exception exception) {
-                ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(plan.project(),
-                        DdevIntegrationBundle.message("cms.install.files.failed", exception.getMessage()) + "\n\n"
-                                + DdevIntegrationBundle.message("cms.install.partialState"),
-                        DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)), plan.project().getDisposed());
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    final String[] options = new String[]{
+                            DdevIntegrationBundle.message("cms.install.retry"),
+                            DdevIntegrationBundle.message("cms.install.stop")
+                    };
+                    final int choice = Messages.showDialog(plan.project(),
+                            DdevIntegrationBundle.message("cms.install.files.failed", exception.getMessage()) + "\n\n"
+                                    + DdevIntegrationBundle.message("cms.install.partialState"),
+                            DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE), options, 0, Messages.getErrorIcon());
+                    if (choice == 0) {
+                        applyFileActions(plan, index, primaryUrl, fileActions);
+                    }
+                }, plan.project().getDisposed());
             }
         });
     }
@@ -174,17 +190,38 @@ public final class CmsProjectInstaller {
             throw new IOException("Generated project directory does not exist: " + relativeDirectory);
         }
 
+        final List<Path> entryList;
         try (var entries = Files.list(source)) {
-            for (Path entry : entries.toList()) {
-                final Path target = projectRoot.resolve(entry.getFileName()).normalize();
-                if (Files.exists(target)) {
-                    throw new IOException("Generated project conflicts with existing file: "
-                            + entry.getFileName());
-                }
+            entryList = entries.toList();
+        }
+        // Check all conflicts up front so failures never leave a half-populated root.
+        for (Path entry : entryList) {
+            final String fileName = entry.getFileName().toString();
+            final Path target = projectRoot.resolve(fileName).normalize();
+            if (Files.exists(target) && !IGNORED_EMPTY_ENTRIES.contains(fileName)) {
+                throw new IOException("Generated project conflicts with existing file: " + fileName);
+            }
+        }
+        for (Path entry : entryList) {
+            final String fileName = entry.getFileName().toString();
+            final Path target = projectRoot.resolve(fileName).normalize();
+            if (Files.exists(target)) {
+                mergeOrDiscardIgnoredEntry(entry, target, fileName);
+            } else {
                 Files.move(entry, target);
             }
         }
         Files.delete(source);
+    }
+
+    private static void mergeOrDiscardIgnoredEntry(@NotNull Path sourceEntry, @NotNull Path targetEntry,
+                                                   @NotNull String fileName) throws IOException {
+        if (".gitignore".equals(fileName) && Files.isRegularFile(sourceEntry) && Files.isRegularFile(targetEntry)) {
+            final LinkedHashSet<String> mergedLines = new LinkedHashSet<>(Files.readAllLines(targetEntry, StandardCharsets.UTF_8));
+            mergedLines.addAll(Files.readAllLines(sourceEntry, StandardCharsets.UTF_8));
+            Files.write(targetEntry, mergedLines, StandardCharsets.UTF_8);
+        }
+        FileUtil.delete(sourceEntry);
     }
 
     static @NotNull Path resolveWithinProject(@NotNull Path projectRoot, @NotNull String relativePath) {
