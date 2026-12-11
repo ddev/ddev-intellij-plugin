@@ -1,7 +1,10 @@
 package de.php_perfect.intellij.ddev.state;
 
+import com.intellij.execution.wsl.WSLDistribution;
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.util.messages.MessageBus;
 import de.php_perfect.intellij.ddev.DescriptionChangedListener;
 import de.php_perfect.intellij.ddev.StateChangedListener;
@@ -149,7 +152,9 @@ public final class DdevStateManagerImpl implements DdevStateManager {
             sharedSettings.clearLegacyDdevBinary();
             if (ddevBinary.isEmpty() && !legacyBinary.isEmpty()) {
                 pathBinary = BinaryLocator.getInstance().findInPath(this.project);
-                if (!matchesPathBinary(legacyBinary, pathBinary) && isExistingLocalFile(legacyBinary)) {
+                final WSLDistribution wslDistribution = resolveWslDistribution(this.project.getBasePath());
+                if (!matchesPathBinary(legacyBinary, pathBinary, wslDistribution)
+                        && isExistingBinary(legacyBinary, wslDistribution)) {
                     // Never auto-execute a binary path read from VCS-shareable DdevIntegration.xml.
                     DdevNotifier.getInstance(this.project).notifyLegacyBinaryIgnored(legacyBinary);
                 }
@@ -167,16 +172,22 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         this.state.setDdevBinary(ddevBinary);
     }
 
-    static boolean matchesPathBinary(@NotNull String legacyBinary, @Nullable String pathBinary) {
+    static boolean matchesPathBinary(@NotNull String legacyBinary, @Nullable String pathBinary,
+                                     @Nullable WSLDistribution wslDistribution) {
         if (pathBinary == null || pathBinary.isBlank()) {
             return false;
         }
         if (legacyBinary.equals(pathBinary)) {
             return true;
         }
+        final String legacyHost = resolveHostPath(legacyBinary, wslDistribution);
+        final String resolvedHost = resolveHostPath(pathBinary, wslDistribution);
+        if (legacyHost == null || resolvedHost == null) {
+            return false;
+        }
         try {
-            final Path legacyPath = normalizeExisting(Path.of(legacyBinary));
-            final Path resolvedPath = normalizeExisting(Path.of(pathBinary));
+            final Path legacyPath = normalizeExisting(Path.of(legacyHost));
+            final Path resolvedPath = normalizeExisting(Path.of(resolvedHost));
             return legacyPath.equals(resolvedPath);
         } catch (InvalidPathException ignored) {
             return false;
@@ -191,13 +202,32 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         }
     }
 
-    private static boolean isExistingLocalFile(@NotNull String binaryPath) {
+    static boolean isExistingBinary(@NotNull String binaryPath, @Nullable WSLDistribution wslDistribution) {
+        final String hostPath = resolveHostPath(binaryPath, wslDistribution);
+        if (hostPath == null) {
+            return false;
+        }
         try {
-            final Path path = Path.of(binaryPath);
+            final Path path = Path.of(hostPath);
             return path.isAbsolute() && Files.isRegularFile(path);
         } catch (InvalidPathException ignored) {
             return false;
         }
+    }
+
+    private static @Nullable String resolveHostPath(@NotNull String binaryPath,
+                                                    @Nullable WSLDistribution wslDistribution) {
+        if (wslDistribution != null && binaryPath.startsWith("/")) {
+            return wslDistribution.getWindowsPath(binaryPath);
+        }
+        return binaryPath;
+    }
+
+    private static @Nullable WSLDistribution resolveWslDistribution(@Nullable String basePath) {
+        if (!SystemInfo.isWindows || basePath == null || basePath.isBlank()) {
+            return null;
+        }
+        return WslPath.getDistributionByWindowsUncPath(basePath);
     }
 
     private void checkVersion() {

@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.state;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
@@ -35,15 +36,12 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testInitialize() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
 
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
         final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+        mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
 
         ddevConfigLoader.setExists(true);
         this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
@@ -88,15 +86,12 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testUpdateDescription() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
 
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
         MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+        mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
 
         ddevConfigLoader.setExists(true);
         this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
@@ -136,10 +131,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testFailingOverrideDoesNotFallBackToPath() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
 
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
@@ -153,7 +145,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
             mockProcessExecutor.addProcessFailure(missingBinary + " --version",
                     new ProcessNotCreatedException("Cannot run program", new GeneralCommandLine(missingBinary, "--version")));
-            mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
             this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
 
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
@@ -170,10 +162,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testLegacyBinaryMatchingPathResetsSilently() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
 
         final Project project = this.getProject();
         final DdevSettingsState shared = DdevSettingsState.getInstance(project);
@@ -187,7 +176,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
         try {
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
             this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
 
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
@@ -206,10 +195,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testLegacyNonPathBinaryInSharedSettingsIsNotAutoExecuted() throws IOException {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
 
         final Project project = this.getProject();
         final DdevSettingsState shared = DdevSettingsState.getInstance(project);
@@ -224,7 +210,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
         try {
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
             this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
 
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
@@ -293,10 +279,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testUnstartableOverrideIsNotReplacedByPathBinary() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
 
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
@@ -306,7 +289,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
             mockProcessExecutor.addProcessFailure("ddev-unstartable --version",
                     new ProcessNotCreatedException("Cannot run program", new GeneralCommandLine("ddev-unstartable", "--version")));
-            mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
             this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
 
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
@@ -334,6 +317,25 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
             Assertions.assertNull(ddevStateManager.getState().getDdevVersion());
         } finally {
             settings.ddevBinary = "";
+        }
+    }
+
+    @Test
+    void testWslLegacyLinuxPathIsResolvedThroughDistribution() throws IOException {
+        final Path fakeWslBinary = Files.createTempFile("wsl-ddev-", "");
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
+        Mockito.when(distribution.getWindowsPath("/home/linuxbrew/.linuxbrew/bin/ddev"))
+                .thenReturn(fakeWslBinary.toString());
+        Mockito.when(distribution.getWindowsPath("/usr/local/bin/ddev"))
+                .thenReturn(fakeWslBinary.toString());
+
+        try {
+            Assertions.assertTrue(DdevStateManagerImpl.isExistingBinary("/home/linuxbrew/.linuxbrew/bin/ddev", distribution));
+            Assertions.assertTrue(DdevStateManagerImpl.matchesPathBinary(
+                    "/home/linuxbrew/.linuxbrew/bin/ddev", "/usr/local/bin/ddev", distribution));
+            Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/missing/ddev", distribution));
+        } finally {
+            Files.deleteIfExists(fakeWslBinary);
         }
     }
 

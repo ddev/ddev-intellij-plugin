@@ -15,7 +15,7 @@ public final class MockProcessExecutor implements ProcessExecutor {
 
     public MockProcessExecutor() {
         if (SystemInfo.isWindows) {
-            this.addProcessOutput("where ddev", new ProcessOutput(1));
+            this.addProcessOutput("where $PATH:ddev", new ProcessOutput(1));
         } else {
             this.addProcessOutput("which ddev", new ProcessOutput(1));
         }
