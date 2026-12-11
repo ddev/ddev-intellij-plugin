@@ -104,7 +104,8 @@ public final class CommandLineRedactor {
             result.add(token);
             return true;
         }
-        result.add(redactInlineKeyValues(redactCommandSubstitutions(redactUrlCredentials(token), depth)));
+        final String urls = redactUrlCredentials(token);
+        result.add(redactInlineKeyValues(redactCommandSubstitutions(redactQueryValues(urls), depth)));
         return false;
     }
 
@@ -115,7 +116,7 @@ public final class CommandLineRedactor {
     }
 
     private static boolean isTrailingShellCommand(boolean afterDoubleDash, int index, int size, @NotNull String token) {
-        return afterDoubleDash && index == size - 1 && looksLikeShellCommand(token);
+        return afterDoubleDash && index == size - 1 && looksLikeShellCommand(token) && redactSensitiveHeader(token) == null;
     }
 
     private static String updateCurrentCommand(String currentCommand, @NotNull String token) {
@@ -135,9 +136,10 @@ public final class CommandLineRedactor {
     }
 
     private static String redactSingleToken(@NotNull String token, String currentCommand) {
-        final String redactedAssignment = redactSensitiveAssignment(token);
-        if (redactedAssignment != null) {
-            return redactedAssignment;
+        // Header values and attached passwords may contain '=' (including Base64 padding).
+        final String header = redactSensitiveHeader(token);
+        if (header != null) {
+            return header;
         }
         if (isShortPasswordCommand(currentCommand) && token.startsWith("-p") && token.length() > 2) {
             return "-p" + REDACTED;
@@ -148,15 +150,20 @@ public final class CommandLineRedactor {
         if ("curl".equals(currentCommand) && (token.startsWith("-u") || token.startsWith("-U")) && token.length() > 2) {
             return token.substring(0, 2) + REDACTED;
         }
-        return redactSensitiveHeader(token);
+        return redactSensitiveAssignment(token);
     }
 
     private static String redactSensitiveHeader(@NotNull String token) {
         final int colon = token.indexOf(':');
-        if (colon <= 0 || token.contains("://")) {
+        if (colon <= 0) {
             return null;
         }
-        final String headerName = token.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+        final String lower = token.toLowerCase(Locale.ROOT);
+        final int offset = token.startsWith("-H") ? 2 : lower.startsWith("--header=") ? "--header=".length() : 0;
+        if (offset >= colon) {
+            return null;
+        }
+        final String headerName = lower.substring(offset, colon).trim();
         if (SENSITIVE_HEADERS.contains(headerName)) {
             return token.substring(0, colon) + ": " + REDACTED;
         }
@@ -405,6 +412,12 @@ public final class CommandLineRedactor {
         if (equals <= 0) {
             return null;
         }
+        for (int i = 0; i < equals; i++) {
+            final char ch = parameter.charAt(i);
+            if (!Character.isLetterOrDigit(ch) && ch != '-' && ch != '_' && ch != '.') {
+                return null;
+            }
+        }
         final String key = parameter.substring(0, equals);
         return isSensitiveKey(key) ? key + "=" + REDACTED : null;
     }
@@ -519,6 +532,32 @@ public final class CommandLineRedactor {
         }
         result.append(text, cursor, text.length());
         return result.toString();
+    }
+
+    private static @NotNull String redactQueryValues(@NotNull String text) {
+        if (!text.contains("?") || !text.contains("=")) {
+            return text;
+        }
+        final StringBuilder result = new StringBuilder(text.length());
+        int cursor = 0;
+        for (int i = 0; i < text.length(); i++) {
+            final char ch = text.charAt(i);
+            if (ch != '?' && ch != '&') {
+                continue;
+            }
+            final int start = i + 1;
+            int end = start;
+            while (end < text.length() && text.charAt(end) != '&' && !Character.isWhitespace(text.charAt(end))) {
+                end++;
+            }
+            final String redacted = redactSensitiveAssignment(text.substring(start, end));
+            if (redacted != null) {
+                result.append(text, cursor, start).append(redacted);
+                cursor = end;
+            }
+            i = end - 1;
+        }
+        return result.append(text, cursor, text.length()).toString();
     }
 
     private static boolean hasValidSchemeBefore(@NotNull String text, int schemeEnd) {

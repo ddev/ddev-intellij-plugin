@@ -200,4 +200,28 @@ final class CommandLineRedactorTest {
                         "host=db user=pg password=<redacted>")
                 .doesNotContain("tok-xyz", "curl-pass", "p,a;s)s", "pg-secret");
     }
+
+    @Test
+    void redactsHeadersBeforeInterpretingEqualsSignsOrTrailingShellCommands() {
+        final GeneralCommandLine command = new GeneralCommandLine("ddev", "exec", "--", "curl",
+                "-H", "Authorization: Basic dXNlcjpwYXNzMQ==",
+                "--header=Cookie: sid=opaque", "-HX-Api-Key: secret==",
+                "-H", "Proxy-Authorization: Basic Zm9vOg==");
+
+        assertThat(CommandLineRedactor.describe(command))
+                .contains("Authorization: <redacted>", "Cookie: <redacted>", "X-Api-Key: <redacted>")
+                .doesNotContain("dXNlcjpwYXNzMQ", "opaque", "secret", "Zm9vOg");
+    }
+
+    @Test
+    void redactsUrlCredentialsAndAllSensitiveQueryValuesTogether() {
+        final GeneralCommandLine command = new GeneralCommandLine("ddev", "exec", "--", "curl",
+                "https://user:dummy123@example.test/?token=sample",
+                "--url=https://alice:p=ss@example.test/?id=123&api_key=another&token=last");
+
+        assertThat(CommandLineRedactor.describe(command))
+                .contains("user:<redacted>@example.test/?token=<redacted>",
+                        "alice:<redacted>@example.test/?id=123&api_key=<redacted>&token=<redacted>")
+                .doesNotContain("dummy123", "sample", "p=ss", "another", "last");
+    }
 }
