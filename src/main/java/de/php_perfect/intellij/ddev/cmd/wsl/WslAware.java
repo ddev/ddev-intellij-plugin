@@ -8,7 +8,6 @@ import com.intellij.execution.wsl.WslPath;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 
 public class WslAware {
@@ -61,7 +60,7 @@ public class WslAware {
         try {
             final String wslPath = distribution.getWslPath(Path.of(path));
             return wslPath == null ? path : wslPath;
-        } catch (InvalidPathException ignored) {
+        } catch (IllegalArgumentException ignored) {
             return path;
         }
     }

@@ -112,6 +112,11 @@ final class WslAwareTest extends BasePlatformTestCase {
                     .thenReturn(new WslPath("\\\\wsl.localhost\\", "Ubuntu", "/home/user/current"));
             Assertions.assertEquals("//wsl.localhost/Ubuntu/home/user/other",
                     WslAware.toHostPath("/home/user/other", forwardSlashBase));
+
+            final String otherDistroFile = "\\\\wsl.localhost\\Debian\\tmp\\dump.sql";
+            Mockito.when(distribution.getWslPath(Path.of(otherDistroFile)))
+                    .thenThrow(new IllegalArgumentException("Different WSL distribution"));
+            Assertions.assertEquals(otherDistroFile, WslAware.toCommandPath(otherDistroFile, selected));
         }
     }
 }

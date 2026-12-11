@@ -40,19 +40,6 @@ final class RunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void writeStandardInputWritesAndClosesStream() throws Exception {
-        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
-        final ByteArrayOutputStream stream = new ByteArrayOutputStream();
-        Mockito.when(handler.getProcessInput()).thenReturn(stream);
-
-        RunnerImpl.writeStandardInput(handler, null);
-        assertThat(stream.size()).isZero();
-
-        RunnerImpl.writeStandardInput(handler, "hello".getBytes(StandardCharsets.UTF_8));
-        assertThat(stream.toString(StandardCharsets.UTF_8)).isEqualTo("hello");
-    }
-
-    @Test
     void scheduleStandardInputWritesOnlyAfterStartNotified() throws Exception {
         final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
         final CountDownLatch written = new CountDownLatch(1);
@@ -65,6 +52,9 @@ final class RunnerImplTest extends BasePlatformTestCase {
         };
         Mockito.when(handler.getProcessInput()).thenReturn(stream);
         Mockito.when(handler.isStartNotified()).thenReturn(false);
+
+        RunnerImpl.scheduleStandardInput(handler, null);
+        assertThat(stream.size()).isZero();
 
         final ProcessListener[] captured = new ProcessListener[1];
         Mockito.doAnswer(inv -> {
@@ -82,23 +72,39 @@ final class RunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void writeStandardInputFailsWhenStreamMissingOrBroken() {
+    void writeStandardInputStreamDestroysProcessOnIoFailureAndRejectsMissingStream() {
         final ProcessHandler missingInput = Mockito.mock(ProcessHandler.class);
         Mockito.when(missingInput.getProcessInput()).thenReturn(null);
-        assertThatThrownBy(() -> RunnerImpl.writeStandardInput(missingInput, new byte[]{1}))
+        assertThatThrownBy(() -> RunnerImpl.scheduleStandardInput(missingInput, new byte[]{1}))
                 .isInstanceOf(ExecutionException.class)
                 .hasMessageContaining("does not accept standard input");
 
-        final ProcessHandler brokenInput = Mockito.mock(ProcessHandler.class);
-        Mockito.when(brokenInput.getProcessInput()).thenReturn(new OutputStream() {
+        final ProcessHandler brokenHandler = Mockito.mock(ProcessHandler.class);
+        Mockito.when(brokenHandler.isProcessTerminated()).thenReturn(false);
+        Mockito.when(brokenHandler.isStartNotified()).thenReturn(true);
+        final OutputStream brokenStream = new OutputStream() {
             @Override
             public void write(int b) throws IOException {
                 throw new IOException("pipe closed");
             }
-        });
-        assertThatThrownBy(() -> RunnerImpl.writeStandardInput(brokenInput, new byte[]{1}))
-                .isInstanceOf(ExecutionException.class)
-                .hasMessageContaining("Could not write process standard input");
+        };
+        RunnerImpl.writeStandardInputStream(brokenHandler, brokenStream, new byte[]{1});
+        Mockito.verify(brokenHandler).destroyProcess();
+    }
+
+    @Test
+    void runFiresAfterCompletionWhenProcessCannotStart() throws Exception {
+        final CountDownLatch completed = new CountDownLatch(1);
+        final GeneralCommandLine missing = new GeneralCommandLine("/nonexistent-ddev-binary-" + System.nanoTime());
+
+        Runner.getInstance(getProject()).run(missing, "Failing run", completed::countDown);
+
+        final long deadline = System.currentTimeMillis() + 5_000;
+        while (completed.getCount() > 0 && System.currentTimeMillis() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            completed.await(50, TimeUnit.MILLISECONDS);
+        }
+        assertThat(completed.getCount()).isZero();
     }
 
     @Test

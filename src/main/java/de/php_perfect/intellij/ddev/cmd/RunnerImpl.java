@@ -20,7 +20,6 @@ import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.function.Consumer;
 import java.io.IOException;
 import java.io.OutputStream;
 
@@ -54,76 +53,17 @@ public final class RunnerImpl implements Runner, Disposable {
         this.consoleLauncher = consoleLauncher;
     }
 
-    private static final class RunRequest {
-        private final @NotNull GeneralCommandLine commandLine;
-        private final @NotNull String title;
-        private final byte @Nullable [] standardInput;
-        private final @Nullable Runnable afterCompletion;
-        private final @Nullable Consumer<ProcessHandler> processHandlerConsumer;
-        private final boolean onlyAfterSuccessfulCompletion;
-        private final @Nullable Runnable afterFailedCompletion;
-
-        private RunRequest(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                           byte @Nullable [] standardInput, @Nullable Runnable afterCompletion,
-                           @Nullable Consumer<ProcessHandler> processHandlerConsumer,
-                           boolean onlyAfterSuccessfulCompletion, @Nullable Runnable afterFailedCompletion) {
-            this.commandLine = commandLine;
-            this.title = title;
-            this.standardInput = standardInput;
-            this.afterCompletion = afterCompletion;
-            this.processHandlerConsumer = processHandlerConsumer;
-            this.onlyAfterSuccessfulCompletion = onlyAfterSuccessfulCompletion;
-            this.afterFailedCompletion = afterFailedCompletion;
-        }
-    }
-
     @Override
-    public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title) {
-        this.run(commandLine, title, null);
-    }
-
-    @Override
-    public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
-        this.run(commandLine, title, afterCompletion, null);
-    }
-
-    @Override
-    public void runOnSuccess(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                             @Nullable Runnable afterSuccessfulCompletion) {
-        this.runInternal(new RunRequest(commandLine, title, null, afterSuccessfulCompletion, null, true, null));
-    }
-
-    @Override
-    public void runWithOutcome(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                               @Nullable Runnable afterSuccessfulCompletion,
-                               @Nullable Runnable afterFailedCompletion) {
-        this.runWithOutcome(commandLine, title, null, afterSuccessfulCompletion, afterFailedCompletion);
-    }
-
-    @Override
-    public void runWithOutcome(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                               byte @Nullable [] standardInput,
-                               @Nullable Runnable afterSuccessfulCompletion,
-                               @Nullable Runnable afterFailedCompletion) {
-        this.runInternal(new RunRequest(commandLine, title, standardInput, afterSuccessfulCompletion, null, true,
-                afterFailedCompletion));
-    }
-
-    @Override
-    public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion, @Nullable Consumer<ProcessHandler> processHandlerConsumer) {
-        this.runInternal(new RunRequest(commandLine, title, null, afterCompletion, processHandlerConsumer, false, null));
-    }
-
-    private void runInternal(@NotNull RunRequest request) {
+    public void run(@NotNull RunOptions options) {
         // Create process handler on background thread to avoid EDT violations
-        ApplicationManager.getApplication().executeOnPooledThread(() -> this.executeOnBackground(request));
+        ApplicationManager.getApplication().executeOnPooledThread(() -> this.executeOnBackground(options));
     }
 
-    private void executeOnBackground(@NotNull RunRequest request) {
+    private void executeOnBackground(@NotNull RunOptions request) {
         ProcessHandler processHandler = null;
         boolean handedOff = false;
         try {
-            processHandler = this.processHandlerFactory.create(request.commandLine);
+            processHandler = this.processHandlerFactory.create(request.commandLine());
             prepareProcess(processHandler, request);
 
             if (this.project.isDisposed()) {
@@ -140,19 +80,27 @@ public final class RunnerImpl implements Runner, Disposable {
             if (processHandler != null && !handedOff) {
                 destroyQuietly(processHandler);
             }
-            LOG.warn("An error occurred running " + request.commandLine.getCommandLineString(), exception);
-            if (request.afterFailedCompletion != null && !this.project.isDisposed()) {
+            LOG.warn("An error occurred running " + request.commandLine().getCommandLineString(), exception);
+            final Runnable failureCallback = startupFailureCallback(request);
+            if (failureCallback != null && !this.project.isDisposed()) {
                 ApplicationManager.getApplication().invokeLater(
-                        request.afterFailedCompletion, ModalityState.nonModal(), this.project.getDisposed());
+                        failureCallback, ModalityState.nonModal(), this.project.getDisposed());
             }
         }
     }
 
-    private static void prepareProcess(@NotNull ProcessHandler processHandler, @NotNull RunRequest request)
+    private static @Nullable Runnable startupFailureCallback(@NotNull RunOptions request) {
+        if (request.afterFailedCompletion() != null) {
+            return request.afterFailedCompletion();
+        }
+        return request.onlyAfterSuccessfulCompletion() ? null : request.afterCompletion();
+    }
+
+    private static void prepareProcess(@NotNull ProcessHandler processHandler, @NotNull RunOptions request)
             throws ExecutionException {
-        scheduleStandardInput(processHandler, request.standardInput);
-        if (request.processHandlerConsumer != null) {
-            request.processHandlerConsumer.accept(processHandler);
+        scheduleStandardInput(processHandler, request.standardInput());
+        if (request.processHandlerConsumer() != null) {
+            request.processHandlerConsumer().accept(processHandler);
         }
     }
 
@@ -179,8 +127,8 @@ public final class RunnerImpl implements Runner, Disposable {
         });
     }
 
-    private static void writeStandardInputStream(@NotNull ProcessHandler processHandler, @NotNull OutputStream input,
-                                                 byte @NotNull [] standardInput) {
+    static void writeStandardInputStream(@NotNull ProcessHandler processHandler, @NotNull OutputStream input,
+                                         byte @NotNull [] standardInput) {
         try (input) {
             input.write(standardInput);
         } catch (IOException exception) {
@@ -189,20 +137,21 @@ public final class RunnerImpl implements Runner, Disposable {
         }
     }
 
-    private void attachToConsole(@NotNull ProcessHandler handler, @NotNull RunRequest request) {
+    private void attachToConsole(@NotNull ProcessHandler handler, @NotNull RunOptions request) {
         if (this.project.isDisposed()) {
             destroyQuietly(handler);
             return;
         }
         try {
             final Runnable completionCallback = buildCompletionCallback(
-                    handler, request.afterCompletion, request.onlyAfterSuccessfulCompletion,
-                    request.afterFailedCompletion);
-            this.consoleLauncher.launch(handler, request.title, completionCallback);
+                    handler, request.afterCompletion(), request.onlyAfterSuccessfulCompletion(),
+                    request.afterFailedCompletion());
+            this.consoleLauncher.launch(handler, request.title(), completionCallback);
         } catch (RuntimeException exception) {
             destroyQuietly(handler);
-            if (request.afterFailedCompletion != null && !this.project.isDisposed()) {
-                request.afterFailedCompletion.run();
+            final Runnable failureCallback = startupFailureCallback(request);
+            if (failureCallback != null && !this.project.isDisposed()) {
+                failureCallback.run();
             }
             throw exception;
         }
@@ -228,22 +177,6 @@ public final class RunnerImpl implements Runner, Disposable {
             processHandler.startNotify();
         }
         processHandler.destroyProcess();
-    }
-
-    static void writeStandardInput(@NotNull ProcessHandler processHandler, byte @Nullable [] standardInput)
-            throws ExecutionException {
-        if (standardInput == null) {
-            return;
-        }
-        final OutputStream input = processHandler.getProcessInput();
-        if (input == null) {
-            throw new ExecutionException("Process does not accept standard input");
-        }
-        try (input) {
-            input.write(standardInput);
-        } catch (IOException exception) {
-            throw new ExecutionException("Could not write process standard input", exception);
-        }
     }
 
     static @Nullable Runnable buildCompletionCallback(@NotNull ProcessHandler processHandler,
