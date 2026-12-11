@@ -45,8 +45,10 @@ public final class DdevRunConfigurationManagerImpl
 
     private final @NotNull Project project;
     private final @NotNull Object syncLock = new Object();
+    // Leaf lock guarding syncState only; never held across RunManager calls.
+    private final @NotNull Object stateLock = new Object();
     private final @NotNull SyncState syncState = new SyncState();
-    private boolean removingManaged;
+    private final @NotNull ThreadLocal<Boolean> removingManaged = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     public DdevRunConfigurationManagerImpl(@NotNull Project project) {
         this.project = project;
@@ -65,14 +67,16 @@ public final class DdevRunConfigurationManagerImpl
 
     @Override
     public @NotNull SyncState getState() {
-        synchronized (this.syncLock) {
-            return this.syncState;
+        synchronized (this.stateLock) {
+            final SyncState snapshot = new SyncState();
+            snapshot.dismissedCommands = new ArrayList<>(this.syncState.dismissedCommands);
+            return snapshot;
         }
     }
 
     @Override
     public void loadState(@NotNull SyncState state) {
-        synchronized (this.syncLock) {
+        synchronized (this.stateLock) {
             XmlSerializerUtil.copyBean(state, this.syncState);
         }
     }
@@ -83,7 +87,7 @@ public final class DdevRunConfigurationManagerImpl
     }
 
     void resetDismissedCommands() {
-        synchronized (this.syncLock) {
+        synchronized (this.stateLock) {
             this.syncState.dismissedCommands.clear();
         }
     }
@@ -122,24 +126,20 @@ public final class DdevRunConfigurationManagerImpl
     }
 
     private void onConfigurationRemoved(@NotNull RunnerAndConfigurationSettings settings) {
-        synchronized (this.syncLock) {
-            if (this.removingManaged) {
-                return;
-            }
-            if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config && config.isManaged()) {
-                final String origin = originCommand(config);
-                if (!origin.isEmpty() && settings.getName().equals(NAME_PREFIX + origin)) {
-                    this.markDismissed(origin);
-                }
+        if (Boolean.TRUE.equals(this.removingManaged.get())) {
+            return;
+        }
+        if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config && config.isManaged()) {
+            final String origin = originCommand(config);
+            if (!origin.isEmpty() && settings.getName().equals(NAME_PREFIX + origin)) {
+                this.markDismissed(origin);
             }
         }
     }
 
     private void onConfigurationChanged(@NotNull RunnerAndConfigurationSettings settings) {
-        synchronized (this.syncLock) {
-            if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config && config.isManaged()) {
-                this.detachIfRetargeted(config);
-            }
+        if (settings.getConfiguration() instanceof DdevCommandRunConfiguration config && config.isManaged()) {
+            this.detachIfRetargeted(config);
         }
     }
 
@@ -160,14 +160,14 @@ public final class DdevRunConfigurationManagerImpl
                 final DdevCommandRunConfiguration config = (DdevCommandRunConfiguration) existing.getConfiguration();
                 config.setContainer(command.container());
             } else if (!userCommands.contains(command.name())
-                    && !this.syncState.dismissedCommands.contains(command.name())
+                    && !this.isDismissed(command.name())
                     && runManager.findConfigurationByName(NAME_PREFIX + command.name()) == null) {
                 createManagedConfiguration(runManager, factory, command);
             }
         }
 
         this.removeStaleManagedConfigurations(runManager, managedByCommand, activeCommands);
-        this.syncState.dismissedCommands.retainAll(activeCommands);
+        this.retainDismissed(activeCommands);
     }
 
     private void classifyExistingConfigurations(@NotNull RunManager runManager,
@@ -206,7 +206,7 @@ public final class DdevRunConfigurationManagerImpl
     private void removeStaleManagedConfigurations(@NotNull RunManager runManager,
                                                   @NotNull Map<String, RunnerAndConfigurationSettings> managedByCommand,
                                                   @NotNull Set<String> activeCommands) {
-        this.removingManaged = true;
+        this.removingManaged.set(Boolean.TRUE);
         try {
             for (final Map.Entry<String, RunnerAndConfigurationSettings> entry : managedByCommand.entrySet()) {
                 if (!activeCommands.contains(entry.getKey())) {
@@ -214,7 +214,7 @@ public final class DdevRunConfigurationManagerImpl
                 }
             }
         } finally {
-            this.removingManaged = false;
+            this.removingManaged.remove();
         }
     }
 
@@ -229,9 +229,23 @@ public final class DdevRunConfigurationManagerImpl
         return false;
     }
 
+    private boolean isDismissed(@NotNull String commandName) {
+        synchronized (this.stateLock) {
+            return this.syncState.dismissedCommands.contains(commandName);
+        }
+    }
+
     private void markDismissed(@NotNull String commandName) {
-        if (!this.syncState.dismissedCommands.contains(commandName)) {
-            this.syncState.dismissedCommands.add(commandName);
+        synchronized (this.stateLock) {
+            if (!this.syncState.dismissedCommands.contains(commandName)) {
+                this.syncState.dismissedCommands.add(commandName);
+            }
+        }
+    }
+
+    private void retainDismissed(@NotNull Set<String> activeCommands) {
+        synchronized (this.stateLock) {
+            this.syncState.dismissedCommands.retainAll(activeCommands);
         }
     }
 
