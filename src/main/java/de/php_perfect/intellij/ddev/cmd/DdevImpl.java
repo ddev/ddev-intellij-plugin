@@ -53,17 +53,6 @@ public final class DdevImpl implements Ddev {
         return execute(binary, "describe", Description.class, project, STATUS_COMMAND_TIMEOUT);
     }
 
-    @Override
-    public @NotNull CommandHelp commandHelp(@NotNull String binary, @NotNull Project project,
-                                            @NotNull String workingDirectory) throws CommandFailedException {
-        final GeneralCommandLine help = createDdevCommandLine(binary, "help", project).withWorkDirectory(workingDirectory);
-        final CommandHelp result = execute(help, CommandHelp.class, VERSION_COMMAND_TIMEOUT);
-        if (result.commands() == null) {
-            throw new CommandFailedException("DDEV help did not return a command list");
-        }
-        return result;
-    }
-
     private @NotNull String executeVersionCommand(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
         final GeneralCommandLine commandLine = createDdevCommandLine(binary, "--version", project, false);
 
@@ -86,11 +75,8 @@ public final class DdevImpl implements Ddev {
     }
 
     private @NotNull <T> T execute(final @NotNull String binary, final @NotNull String action, final @NotNull Type type, final @NotNull Project project, int timeout) throws CommandFailedException {
-        return execute(createDdevCommandLine(binary, action, project), type, timeout);
-    }
+        final GeneralCommandLine commandLine = createDdevCommandLine(binary, action, project);
 
-    private <T> @NotNull T execute(@NotNull GeneralCommandLine commandLine, @NotNull Type type, int timeout)
-            throws CommandFailedException {
         ProcessOutput processOutput = null;
         try {
             processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, timeout, false);

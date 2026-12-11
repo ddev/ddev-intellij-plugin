@@ -2,15 +2,16 @@ package de.php_perfect.intellij.ddev.run;
 
 import com.intellij.execution.RunManager;
 import com.intellij.execution.RunnerAndConfigurationSettings;
+import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
-import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
-import de.php_perfect.intellij.ddev.cmd.CommandHelp;
-import de.php_perfect.intellij.ddev.cmd.Ddev;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.State;
 import org.awaitility.Awaitility;
@@ -45,13 +46,17 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
 
         final Path basePath = Path.of(Objects.requireNonNull(this.getProject().getBasePath()));
         this.commandsDir = basePath.resolve(".ddev/commands");
-        final Ddev ddev = Mockito.mock(Ddev.class);
-        Mockito.when(ddev.commandHelp("ddev", this.getProject(), basePath.toString())).thenReturn(new CommandHelp(List.of(
-                new CommandHelp.Entry("lint", "lint (shell web container command)"),
-                new CommandHelp.Entry("deploy", "deploy (shell host container command)"),
-                new CommandHelp.Entry("pretty-name", "first (shell host container command)"),
-                new CommandHelp.Entry("second", "second (shell host container command)"))));
-        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+        final ProcessExecutor executor = Mockito.mock(ProcessExecutor.class);
+        Mockito.when(executor.executeCommandLine(Mockito.any(), Mockito.anyInt(), Mockito.eq(false)))
+                .thenAnswer(invocation -> {
+                    final GeneralCommandLine command = invocation.getArgument(0);
+                    assertThat(command.getCommandLineString()).isEqualTo("ddev help --json-output");
+                    assertThat(command.getWorkDirectory().toPath()).isEqualTo(basePath);
+                    return new ProcessOutput("""
+                            {"raw":{"Commands":[{"Name":"lint","Description":"lint (shell web container command)"},{"Name":"deploy","Description":"deploy (shell host container command)"},{"Name":"pretty-name","Description":"first (shell host container command)"},{"Name":"second","Description":"second (shell host container command)"}]}}
+                            """, "", 0, false, false);
+                });
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), ProcessExecutor.class, executor, getTestRootDisposable());
         cleanUpRunConfigurations();
         resetDismissedCommands();
     }

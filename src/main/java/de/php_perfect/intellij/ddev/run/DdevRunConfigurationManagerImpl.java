@@ -22,7 +22,6 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.xmlb.XmlSerializerUtil;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.CommandHelp;
-import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
@@ -180,7 +179,7 @@ public final class DdevRunConfigurationManagerImpl
             } else if (binary == null || binary.isBlank()) {
                 return;
             } else {
-                final CommandHelp help = Ddev.getInstance().commandHelp(binary, this.project, rootPath.toString());
+                final CommandHelp help = CommandHelp.load(binary, rootPath.toString());
                 discovered = DdevCustomCommands.discover(rootPath, projectType, help);
             }
         } catch (IOException | CommandFailedException exception) {

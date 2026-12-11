@@ -6,13 +6,13 @@ import com.intellij.execution.configurations.RuntimeConfigurationError;
 import com.intellij.execution.configurations.RuntimeConfigurationWarning;
 import com.intellij.execution.executors.DefaultRunExecutor;
 import com.intellij.execution.process.ProcessOutput;
-import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
-import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
+import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import org.junit.jupiter.api.AfterEach;
@@ -61,6 +61,22 @@ final class DdevCommandRunConfigurationTest extends BasePlatformTestCase {
         assertThatThrownBy(config::buildCommandLine).isInstanceOf(ExecutionException.class).hasMessageContaining("local DDEV command");
         config.setManaged(false);
         assertThatCode(config::buildCommandLine).doesNotThrowAnyException();
+    }
+
+    @Test
+    void refusesToGuessWhenHelpIsUnavailable() {
+        final DdevCommandRunConfiguration config = createConfig();
+        config.setCommand("deploy");
+        config.setContainer("host");
+        config.setManaged(true);
+        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        for (ProcessOutput output : java.util.List.of(new ProcessOutput(1),
+                new ProcessOutput("{\"raw\":{}}", "", 0, false, false),
+                new ProcessOutput("", "", 0, true, false))) {
+            executor.addProcessOutput("/usr/local/bin/ddev help --json-output", output);
+            assertThatThrownBy(config::buildCommandLine).isInstanceOf(ExecutionException.class)
+                    .hasMessageContaining("local DDEV command");
+        }
     }
 
     @Test
