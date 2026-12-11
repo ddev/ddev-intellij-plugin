@@ -2,7 +2,7 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
-import com.intellij.ide.trustedProjects.TrustedProjects;
+import com.intellij.ide.impl.TrustedProjects;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
@@ -48,6 +48,12 @@ public final class AutoStartStop {
     private AutoStartStop() {
     }
 
+    @SuppressWarnings("deprecation")
+    private static boolean isProjectTrusted(@NotNull Project project) {
+        // com.intellij.ide.impl.TrustedProjects.isTrusted works on both 251 and 261.
+        return TrustedProjects.isTrusted(project);
+    }
+
     static @NotNull String lockKey(@Nullable Description description, @NotNull String projectRoot) {
         if (description != null && description.getName() != null && !description.getName().isBlank()) {
             return "ddev:" + description.getName();
@@ -76,11 +82,11 @@ public final class AutoStartStop {
         private final @NotNull Predicate<Project> trustCheck;
 
         public StartListener(@NotNull Project project) {
-            this(project, ProjectLocks.shared(), TrustedProjects::isProjectTrusted);
+            this(project, ProjectLocks.shared(), AutoStartStop::isProjectTrusted);
         }
 
         StartListener(@NotNull Project project, @NotNull ProjectLocks locks) {
-            this(project, locks, TrustedProjects::isProjectTrusted);
+            this(project, locks, AutoStartStop::isProjectTrusted);
         }
 
         StartListener(@NotNull Project project, @NotNull ProjectLocks locks, @NotNull Predicate<Project> trustCheck) {
