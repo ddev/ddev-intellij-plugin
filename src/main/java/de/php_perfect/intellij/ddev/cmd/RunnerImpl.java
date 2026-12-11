@@ -4,7 +4,9 @@ import com.intellij.execution.ExecutionException;
 import com.intellij.execution.RunContentExecutor;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ColoredProcessHandler;
+import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
 import com.intellij.execution.process.ProcessTerminatedListener;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
@@ -148,9 +150,42 @@ public final class RunnerImpl implements Runner, Disposable {
 
     private static void prepareProcess(@NotNull ProcessHandler processHandler, @NotNull RunRequest request)
             throws ExecutionException {
-        writeStandardInput(processHandler, request.standardInput);
+        scheduleStandardInput(processHandler, request.standardInput);
         if (request.processHandlerConsumer != null) {
             request.processHandlerConsumer.accept(processHandler);
+        }
+    }
+
+    static void scheduleStandardInput(@NotNull ProcessHandler processHandler, byte @Nullable [] standardInput)
+            throws ExecutionException {
+        if (standardInput == null) {
+            return;
+        }
+        final OutputStream input = processHandler.getProcessInput();
+        if (input == null) {
+            throw new ExecutionException("Process does not accept standard input");
+        }
+        final Runnable writer = () -> ApplicationManager.getApplication().executeOnPooledThread(
+                () -> writeStandardInputStream(processHandler, input, standardInput));
+        if (processHandler.isStartNotified()) {
+            writer.run();
+            return;
+        }
+        processHandler.addProcessListener(new ProcessListener() {
+            @Override
+            public void startNotified(@NotNull ProcessEvent event) {
+                writer.run();
+            }
+        });
+    }
+
+    private static void writeStandardInputStream(@NotNull ProcessHandler processHandler, @NotNull OutputStream input,
+                                                 byte @NotNull [] standardInput) {
+        try (input) {
+            input.write(standardInput);
+        } catch (IOException exception) {
+            LOG.warn("Could not write process standard input", exception);
+            destroyQuietly(processHandler);
         }
     }
 

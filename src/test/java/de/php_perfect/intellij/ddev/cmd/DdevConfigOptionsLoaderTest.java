@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -87,20 +88,26 @@ final class DdevConfigOptionsLoaderTest extends BasePlatformTestCase {
     }
 
     @Test
-    void fallsBackToBundledOptionsWhenFetchFailsAndRetriesLater() {
+    void fallsBackToBundledOptionsWhenFetchFailsAndRetriesAfterBackoff() {
         final AtomicInteger calls = new AtomicInteger();
+        final AtomicLong now = new AtomicLong(1_000L);
         final DdevConfigOptionsLoader loader = new DdevConfigOptionsLoader((url, indicator) -> {
             if (calls.incrementAndGet() == 1) {
                 throw new IOException("offline");
             }
             return MINIMAL_SCHEMA;
-        });
+        }, now::get);
 
         final DdevConfigOptions fallback = loader.load(new Version("v1.24.7"), new EmptyProgressIndicator());
-
         assertThat(fallback.projectTypes()).contains("wordpress", "drupal11");
         assertThat(fallback.phpVersions()).isNotEmpty();
 
+        // Immediate retry is suppressed during the failure backoff window.
+        final DdevConfigOptions duringBackoff = loader.load(new Version("v1.24.7"), new EmptyProgressIndicator());
+        assertThat(calls).hasValue(1);
+        assertThat(duringBackoff.projectTypes()).contains("wordpress", "drupal11");
+
+        now.addAndGet(DdevConfigOptionsLoader.FAILURE_BACKOFF_NANOS);
         final DdevConfigOptions recovered = loader.load(new Version("v1.24.7"), new EmptyProgressIndicator());
         assertThat(calls).hasValue(2);
         assertThat(recovered.projectTypes()).containsExactly("php", "wordpress");

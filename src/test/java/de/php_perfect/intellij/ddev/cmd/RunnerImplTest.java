@@ -3,7 +3,9 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ColoredProcessHandler;
+import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -48,6 +50,35 @@ final class RunnerImplTest extends BasePlatformTestCase {
 
         RunnerImpl.writeStandardInput(handler, "hello".getBytes(StandardCharsets.UTF_8));
         assertThat(stream.toString(StandardCharsets.UTF_8)).isEqualTo("hello");
+    }
+
+    @Test
+    void scheduleStandardInputWritesOnlyAfterStartNotified() throws Exception {
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        final CountDownLatch written = new CountDownLatch(1);
+        final ByteArrayOutputStream stream = new ByteArrayOutputStream() {
+            @Override
+            public void close() throws IOException {
+                super.close();
+                written.countDown();
+            }
+        };
+        Mockito.when(handler.getProcessInput()).thenReturn(stream);
+        Mockito.when(handler.isStartNotified()).thenReturn(false);
+
+        final ProcessListener[] captured = new ProcessListener[1];
+        Mockito.doAnswer(inv -> {
+            captured[0] = inv.getArgument(0);
+            return null;
+        }).when(handler).addProcessListener(Mockito.any(ProcessListener.class));
+
+        RunnerImpl.scheduleStandardInput(handler, "payload".getBytes(StandardCharsets.UTF_8));
+        assertThat(stream.size()).isZero();
+        assertThat(captured[0]).isNotNull();
+
+        captured[0].startNotified(new ProcessEvent(handler));
+        assertThat(written.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(stream.toString(StandardCharsets.UTF_8)).isEqualTo("payload");
     }
 
     @Test

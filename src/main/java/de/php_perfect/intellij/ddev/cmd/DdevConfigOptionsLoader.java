@@ -17,7 +17,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
 /**
  * Loads and caches the upstream DDEV configuration schema pinned to the installed DDEV release tag,
@@ -33,18 +35,26 @@ public final class DdevConfigOptionsLoader {
     private static final @NotNull String SCHEMA_URL_TEMPLATE =
             "https://raw.githubusercontent.com/ddev/ddev/%s/pkg/ddevapp/schema.json";
     private static final @NotNull String FALLBACK_RESOURCE = "/ddev/config-options.json";
+    static final long FAILURE_BACKOFF_NANOS = TimeUnit.MINUTES.toNanos(5);
     private static final @NotNull Logger LOG = Logger.getInstance(DdevConfigOptionsLoader.class);
 
     private final @NotNull Map<String, DdevConfigOptions> cachedByTag = new ConcurrentHashMap<>();
+    private final @NotNull Map<String, Long> failedUntilByTag = new ConcurrentHashMap<>();
     private final @NotNull SchemaFetcher fetcher;
+    private final @NotNull LongSupplier nanoClock;
     private final @NotNull AtomicReference<DdevConfigOptions> bundledFallback = new AtomicReference<>();
 
     public DdevConfigOptionsLoader() {
-        this((url, indicator) -> HttpRequests.request(url).accept("application/json").readString(indicator));
+        this((url, indicator) -> HttpRequests.request(url).accept("application/json").readString(indicator), System::nanoTime);
     }
 
     DdevConfigOptionsLoader(@NotNull SchemaFetcher fetcher) {
+        this(fetcher, System::nanoTime);
+    }
+
+    DdevConfigOptionsLoader(@NotNull SchemaFetcher fetcher, @NotNull LongSupplier nanoClock) {
         this.fetcher = fetcher;
+        this.nanoClock = nanoClock;
     }
 
     public @NotNull DdevConfigOptions load(@NotNull Project project, @NotNull ProgressIndicator indicator) {
@@ -67,16 +77,22 @@ public final class DdevConfigOptionsLoader {
         if (existing != null) {
             return existing;
         }
+        final Long retryAfter = this.failedUntilByTag.get(tag);
+        if (retryAfter != null && this.nanoClock.getAsLong() < retryAfter) {
+            return getBundledFallback();
+        }
 
         final String url = String.format(SCHEMA_URL_TEMPLATE, tag);
         try {
             final DdevConfigOptions loaded = DdevConfigOptions.parse(this.fetcher.fetch(url, indicator))
                     .withDefaults(getBundledFallback());
+            this.failedUntilByTag.remove(tag);
             final DdevConfigOptions previous = this.cachedByTag.putIfAbsent(tag, loaded);
             return previous != null ? previous : loaded;
         } catch (ProcessCanceledException exception) {
             throw exception;
         } catch (IOException | RuntimeException exception) {
+            this.failedUntilByTag.put(tag, this.nanoClock.getAsLong() + FAILURE_BACKOFF_NANOS);
             LOG.warn("Unable to load DDEV configuration schema for " + tag + "; using bundled choices", exception);
             return getBundledFallback();
         }

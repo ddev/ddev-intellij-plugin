@@ -5,7 +5,10 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.wsl.WSLCommandLineOptions;
 import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.execution.wsl.WslPath;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -13,8 +16,20 @@ import org.mockito.Mockito;
 
 import java.nio.file.Path;
 
-final class WslAwareTest {
+final class WslAwareTest extends BasePlatformTestCase {
     private static final String WSL_PATH = "\\\\wsl$\\Ubuntu\\home\\user\\project";
+
+    @Override
+    @BeforeEach
+    protected void setUp() throws Exception {
+        super.setUp();
+    }
+
+    @Override
+    @AfterEach
+    protected void tearDown() throws Exception {
+        super.tearDown();
+    }
 
     @Test
     void keepsCommandLineOutsideWsl() {
@@ -91,6 +106,12 @@ final class WslAwareTest {
             Assertions.assertEquals(base, WslAware.toHostPath("/home/user/current", base));
             Assertions.assertEquals("\\\\wsl.localhost\\Ubuntu\\mnt\\c\\project", WslAware.toHostPath("/mnt/c/project", base));
             Assertions.assertNull(WslAware.toHostPath(null, base));
+
+            final String forwardSlashBase = "//wsl.localhost/Ubuntu/home/user/current";
+            wslPath.when(() -> WslPath.parseWindowsUncPath(forwardSlashBase))
+                    .thenReturn(new WslPath("\\\\wsl.localhost\\", "Ubuntu", "/home/user/current"));
+            Assertions.assertEquals("//wsl.localhost/Ubuntu/home/user/other",
+                    WslAware.toHostPath("/home/user/other", forwardSlashBase));
         }
     }
 }

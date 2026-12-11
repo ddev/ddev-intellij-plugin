@@ -44,11 +44,12 @@ public class WslAware {
         if (projectPath == null) {
             return path;
         }
-        if (projectPath.getLinuxPath().equals(path)) {
-            return projectDirectory;
+        // Keep the distro and match the project directory's separator style.
+        final String wslRoot = projectPath.getWslRoot();
+        if (projectDirectory.startsWith("//")) {
+            return wslRoot.replace('\\', '/') + path.replace('\\', '/');
         }
-        // Keep the distro even for /mnt/c paths, which getWindowsPath converts to a host drive.
-        return projectPath.getWslRoot() + path.replace('/', '\\');
+        return wslRoot + path.replace('/', '\\');
     }
 
     public static @NotNull String toCommandPath(@NotNull String path, @Nullable String workingDirectory) {
