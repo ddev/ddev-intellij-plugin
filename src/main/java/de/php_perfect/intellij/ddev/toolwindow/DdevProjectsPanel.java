@@ -60,11 +60,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static de.php_perfect.intellij.ddev.toolwindow.DdevProjectsTree.*;
@@ -281,7 +279,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         final TreePath selectionPath = this.tree.getSelectionPath();
         final List<String> selectedKeys = selectionPath == null ? null : nodeKeys(selectionPath);
 
-        this.pruneStoppedServicesCache(projects);
+        this.pruneServicesCache(projects);
         this.lastLoadedProjects = projects;
         this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.empty"));
         this.root.removeAllChildren();
@@ -298,14 +296,20 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         this.restoreViewState(expandedKeys, selectedKeys);
     }
 
-    private void pruneStoppedServicesCache(@NotNull List<DdevProject> projects) {
-        final Set<String> runningNames = new HashSet<>();
+    private void pruneServicesCache(@NotNull List<DdevProject> projects) {
+        final Map<String, String> runningRoots = new HashMap<>();
         for (final DdevProject ddevProject : projects) {
             if (ddevProject.isRunning() && ddevProject.getName() != null) {
-                runningNames.add(ddevProject.getName());
+                runningRoots.put(ddevProject.getName(), ddevProject.getAppRoot());
             }
         }
-        this.cachedServices.keySet().retainAll(runningNames);
+        this.cachedServices.keySet().retainAll(runningRoots.keySet());
+        // DDEV can re-register a name for a different directory between refreshes.
+        for (final DdevProject previous : this.lastLoadedProjects) {
+            if (!Objects.equals(previous.getAppRoot(), runningRoots.get(previous.getName()))) {
+                this.cachedServices.remove(previous.getName());
+            }
+        }
     }
 
     private @NotNull DefaultMutableTreeNode createProjectNode(@NotNull DdevProject ddevProject) {

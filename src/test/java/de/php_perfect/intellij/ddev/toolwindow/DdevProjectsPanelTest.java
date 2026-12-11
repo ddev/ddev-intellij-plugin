@@ -580,4 +580,42 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
     private AnActionEvent event(AnAction action) {
         return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
     }
+
+    @Test
+    void reloadsServicesWhenProjectRootChanges() throws Exception {
+        String basePath = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        DdevProject first = project("site-a", basePath + "/first", "~/first", Description.Status.RUNNING, "running",
+                "php", "https://site-a.ddev.site");
+        DdevProject second = project("site-a", basePath + "/second", "~/second", Description.Status.RUNNING,
+                "running", "php", "https://site-a.ddev.site");
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(List.of(first), List.of(second));
+        Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("site-a")))
+                .thenReturn(Description.builder()
+                                    .name("site-a")
+                                    .services(Map.of("old", new Service("old", "https://old.test", null)))
+                                    .build(),
+                        Description.builder()
+                                .name("site-a")
+                                .services(Map.of("new", new Service("new", "https://new.test", null)))
+                                .build());
+        var panel = createPanel();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.setShowingCurrentProjectOnly(false);
+            DefaultMutableTreeNode node = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            panel.getTree().expandPath(new TreePath(node.getPath()));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            panel.refresh();
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            node = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            assertThat(((DdevProject) node.getUserObject()).getAppRoot()).isEqualTo(basePath + "/second");
+            panel.getTree().expandPath(new TreePath(node.getPath()));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            var services = (DefaultMutableTreeNode) node.getChildAt(2);
+            var entry =
+                    (DdevProjectsTree.ServiceItem) ((DefaultMutableTreeNode) services.getChildAt(0)).getUserObject();
+            assertThat(entry.name).isEqualTo("new");
+        });
+    }
 }
