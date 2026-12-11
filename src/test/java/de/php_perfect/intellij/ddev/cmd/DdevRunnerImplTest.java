@@ -173,7 +173,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         final ArgumentCaptor<GeneralCommandLine> deleteCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterDelete = ArgumentCaptor.forClass(Runnable.class);
         Mockito.verify(this.runner).runOnSuccess(deleteCaptor.capture(), Mockito.eq("DDEV Delete site-a"), afterDelete.capture());
-        Assertions.assertEquals("ddev delete site-a --yes", deleteCaptor.getValue().getCommandLineString());
+        Assertions.assertEquals("ddev delete site-a --yes --omit-snapshot=false", deleteCaptor.getValue().getCommandLineString());
         afterDelete.getValue().run();
         Assertions.assertEquals(0, deleted.getCount());
     }

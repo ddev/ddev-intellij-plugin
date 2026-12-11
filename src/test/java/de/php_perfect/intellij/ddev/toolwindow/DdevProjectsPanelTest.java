@@ -283,6 +283,12 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
         });
         assertThat(panel.getRootNode().getChildCount()).isZero();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.setShowingCurrentProjectOnly(false);
+            assertThat(panel.getRootNode().getChildCount()).isZero();
+            assertThat(panel.getTree().getEmptyText().getText())
+                    .isEqualTo(DdevIntegrationBundle.message("toolWindow.projects.loadFailed"));
+        });
 
         DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
         ApplicationManager.getApplication().invokeAndWait(panel::refresh);
@@ -517,6 +523,22 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
                     .isEqualTo(DdevIntegrationBundle.message("toolWindow.projects.notAvailable"));
         });
         Mockito.verify(this.ddev, Mockito.never()).listProjects(Mockito.anyString(), Mockito.any());
+    }
+
+    @Test
+    void togglingFilterAfterLosingDdevCannotRestoreStaleProjects() {
+        final String base = Objects.requireNonNull(getProject().getBasePath());
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        final DdevProjectsPanel panel = createPanel();
+        final DdevProject current = project("current", base, "~/current", Description.Status.RUNNING, "running", "php", null);
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.rebuildTree(List.of(current));
+            panel.refresh();
+            panel.setShowingCurrentProjectOnly(true);
+            assertThat(panel.getRootNode().getChildCount()).isZero();
+            assertThat(panel.getTree().getEmptyText().getText())
+                    .isEqualTo(DdevIntegrationBundle.message("toolWindow.projects.notAvailable"));
+        });
     }
 
     @Test

@@ -12,6 +12,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -115,7 +116,7 @@ public final class DdevRunnerImpl implements DdevRunner {
                               @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.deleteProject", projectName);
         final Runner runner = Runner.getInstance(project);
-        runner.runOnSuccess(this.createCommandLine("delete", project).withParameters(projectName, "--yes"), title,
+        runner.runOnSuccess(this.createCommandLine("delete", project).withParameters(projectName, "--yes", "--omit-snapshot=false"), title,
                 () -> this.runAfterProjectCommand(project, afterCompletion));
     }
 
@@ -164,7 +165,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         return new PtyCommandLine(List.of(Objects.requireNonNull(state.getDdevBinary()), ddevAction))
                 .withInitialRows(30)
                 .withInitialColumns(120)
-                .withWorkDirectory(project.getBasePath())
+                .withWorkDirectory(DdevProjectRoot.of(project))
                 .withCharset(StandardCharsets.UTF_8)
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
     }

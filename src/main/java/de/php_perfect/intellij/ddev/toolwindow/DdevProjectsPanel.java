@@ -42,6 +42,7 @@ import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.util.DdevProjectOpener;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -226,8 +227,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
             this.tree.getEmptyText().appendLine(DdevIntegrationBundle.message("toolWindow.projects.configurePath"),
                     SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, event -> ShowSettingsUtil.getInstance()
                             .showSettingsDialog(this.ideProject, DdevSettingsConfigurable.class));
-            this.root.removeAllChildren();
-            this.treeModel.reload();
+            this.clearProjects();
             return;
         }
 
@@ -249,8 +249,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                     DdevProjectsPanel.this.rebuildTree(this.projects);
                 } else {
                     DdevProjectsPanel.this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.loadFailed"));
-                    DdevProjectsPanel.this.root.removeAllChildren();
-                    DdevProjectsPanel.this.treeModel.reload();
+                    DdevProjectsPanel.this.clearProjects();
                 }
             }
 
@@ -262,6 +261,13 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                 }
             }
         }.queue();
+    }
+
+    private void clearProjects() {
+        this.lastLoadedProjects = List.of();
+        this.cachedServices.clear();
+        this.root.removeAllChildren();
+        this.treeModel.reload();
     }
 
     void rebuildTree(@NotNull List<DdevProject> projects) {
@@ -280,7 +286,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.empty"));
         this.root.removeAllChildren();
 
-        final String basePath = this.ideProject.getBasePath();
+        final String basePath = DdevProjectRoot.of(this.ideProject);
 
         for (final DdevProject ddevProject : projects) {
             if (!this.showCurrentProjectOnly || basePath == null || FileUtil.pathsEqual(basePath, ddevProject.getAppRoot())) {
@@ -438,7 +444,9 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                 if (DdevProjectsPanel.this.ideProject.isDisposed()) {
                     return;
                 }
-                final boolean attached = servicesNode.getRoot() == DdevProjectsPanel.this.root;
+                if (!servicesGroup.loaded || servicesNode.getRoot() != DdevProjectsPanel.this.root) {
+                    return;
+                }
 
                 if (this.description != null) {
                     final List<ServiceItem> items = this.description.getServices().entrySet().stream()
@@ -447,18 +455,11 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                             .map(entry -> new ServiceItem(entry.getKey(), entry.getValue()))
                             .toList();
                     DdevProjectsPanel.this.cachedServices.put(servicesGroup.projectName, items);
-                    if (!attached) {
-                        DdevProjectsPanel.this.rebuildTree(DdevProjectsPanel.this.lastLoadedProjects);
-                        return;
-                    }
                     servicesNode.removeAllChildren();
                     populateServicesNode(servicesNode, items);
                 } else {
                     // Left unloaded so the next expansion retries.
                     servicesGroup.loaded = false;
-                    if (!attached) {
-                        return;
-                    }
                     servicesNode.removeAllChildren();
                     servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
                             DdevIntegrationBundle.message("toolWindow.projects.node.servicesFailed"), true)));
@@ -531,7 +532,10 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     void setShowingCurrentProjectOnly(boolean state) {
         this.showCurrentProjectOnly = state;
         DdevSettingsState.getInstance(this.ideProject).showCurrentProjectOnly = state;
-        this.rebuildTree(this.lastLoadedProjects);
+        // Keep the current error message and configure link until a successful refresh.
+        if (!this.lastLoadedProjects.isEmpty()) {
+            this.rebuildTree(this.lastLoadedProjects);
+        }
     }
 
     @NotNull List<String> collectOtherRunning(@NotNull DdevProject selected) {
