@@ -1,11 +1,9 @@
 package de.php_perfect.intellij.ddev.run;
 
-import com.intellij.openapi.diagnostic.Logger;
 import de.php_perfect.intellij.ddev.cmd.CommandHelp;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -24,16 +22,13 @@ import java.util.Map;
  * Discovers project-local custom DDEV commands under {@code .ddev/commands/<container>/}.
  */
 public final class DdevCustomCommands {
-    private static final Logger LOG = Logger.getInstance(DdevCustomCommands.class);
-    private static final int MAX_HEADER_LINES = 40;
     private static final String DESCRIPTION_PREFIX = "## Description:";
     private static final String USAGE_PREFIX = "## Usage:";
-    private static final String PROJECT_TYPES_PREFIX = "## ProjectTypes:";
 
     private DdevCustomCommands() {
     }
 
-    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot, @Nullable String projectType,
+    public static @NotNull List<DdevCustomCommand> discover(@NotNull Path projectRoot,
                                                                @NotNull CommandHelp help)
             throws IOException {
         final Path commandsRoot = projectRoot.resolve(".ddev").resolve("commands");
@@ -48,7 +43,7 @@ public final class DdevCustomCommands {
         for (final Path containerDir : containerDirs) {
             final String container = containerDir.getFileName().toString();
             for (final Path script : listSortedCommandFiles(containerDir)) {
-                final DdevCustomCommand command = parseCommand(script, container, projectType);
+                final DdevCustomCommand command = parseCommand(script, container);
                 if (command != null && help.isProjectCommand(command.name(), container)) {
                     commandsByName.putIfAbsent(command.name(), command);
                 }
@@ -100,35 +95,24 @@ public final class DdevCustomCommands {
                 && !lower.startsWith("readme");
     }
 
-    private static @Nullable DdevCustomCommand parseCommand(@NotNull Path script, @NotNull String container,
-                                                            @Nullable String projectType) {
-        String description = null;
-        String usage = null;
-        List<String> allowedTypes = List.of();
-
-        try {
-            // DDEV rejects CRLF anywhere in the script, including after the directive header.
-            final String content = Files.readString(script, StandardCharsets.UTF_8);
-            if (content.contains("\r\n")) {
-                return null;
-            }
-            for (final String line : content.lines().limit(MAX_HEADER_LINES).toList()) {
-                final String trimmed = line.trim();
-                if (trimmed.startsWith(DESCRIPTION_PREFIX)) {
-                    description = trimmed.substring(DESCRIPTION_PREFIX.length()).trim();
-                } else if (trimmed.startsWith(USAGE_PREFIX)) {
-                    usage = trimmed.substring(USAGE_PREFIX.length()).trim();
-                } else if (trimmed.startsWith(PROJECT_TYPES_PREFIX)) {
-                    allowedTypes = parseProjectTypes(trimmed.substring(PROJECT_TYPES_PREFIX.length()));
-                }
-            }
-        } catch (IOException exception) {
-            LOG.debug("Could not read custom DDEV command header from " + script, exception);
+    private static @Nullable DdevCustomCommand parseCommand(@NotNull Path script, @NotNull String container)
+            throws IOException {
+        // Use the registry for ProjectTypes, including all DDEV overrides. A read failure
+        // aborts this scan so it cannot silently remove an existing run configuration.
+        final String content = Files.readString(script, StandardCharsets.UTF_8);
+        if (content.contains("\r\n")) {
             return null;
         }
-
-        if (!matchesProjectType(allowedTypes, projectType)) {
-            return null;
+        String description = null;
+        String usage = null;
+        final var lines = content.lines().iterator();
+        while (lines.hasNext()) {
+            final String trimmed = lines.next().trim();
+            if (trimmed.startsWith(DESCRIPTION_PREFIX)) {
+                description = trimmed.substring(DESCRIPTION_PREFIX.length()).trim();
+            } else if (trimmed.startsWith(USAGE_PREFIX)) {
+                usage = trimmed.substring(USAGE_PREFIX.length()).trim();
+            }
         }
 
         // Cobra registers the first word of Usage. The script filename is only the default.
@@ -141,54 +125,6 @@ public final class DdevCustomCommands {
                 emptyToNull(usage),
                 script
         );
-    }
-
-    private static @NotNull List<String> parseProjectTypes(@NotNull String raw) {
-        final List<String> types = new ArrayList<>();
-        for (final String part : raw.split(",")) {
-            final String trimmed = part.trim().toLowerCase(Locale.ROOT);
-            if (!trimmed.isEmpty()) {
-                types.add(trimmed);
-            }
-        }
-        return types;
-    }
-
-    private static boolean matchesProjectType(@NotNull List<String> allowedTypes, @Nullable String projectType) {
-        if (allowedTypes.isEmpty() || projectType == null || projectType.isBlank()) {
-            return true;
-        }
-        return allowedTypes.contains(projectType.trim().toLowerCase(Locale.ROOT));
-    }
-
-    public static @Nullable String readProjectType(@NotNull Path projectRoot) {
-        final Path configPath = projectRoot.resolve(".ddev").resolve("config.yaml");
-        if (!Files.isRegularFile(configPath)) {
-            return null;
-        }
-        try (BufferedReader reader = Files.newBufferedReader(configPath, StandardCharsets.UTF_8)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (!line.startsWith(" ") && !line.startsWith("\t") && line.startsWith("type:")) {
-                    final String value = line.substring("type:".length()).trim();
-                    final int commentIdx = value.indexOf('#');
-                    final String withoutComment = (commentIdx >= 0 ? value.substring(0, commentIdx) : value).trim();
-                    return stripQuotes(withoutComment);
-                }
-            }
-        } catch (IOException exception) {
-            LOG.debug("Could not read project type from " + configPath, exception);
-        }
-        return null;
-    }
-
-    private static @Nullable String stripQuotes(@NotNull String value) {
-        String result = value;
-        if (result.length() >= 2 && ((result.startsWith("\"") && result.endsWith("\""))
-                || (result.startsWith("'") && result.endsWith("'")))) {
-            result = result.substring(1, result.length() - 1).trim();
-        }
-        return emptyToNull(result);
     }
 
     private static @Nullable String emptyToNull(@Nullable String value) {

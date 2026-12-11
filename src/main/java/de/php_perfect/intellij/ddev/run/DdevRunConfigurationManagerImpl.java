@@ -120,8 +120,11 @@ public final class DdevRunConfigurationManagerImpl
         return isCommandPath(directory, event.getPath());
     }
 
-    private static boolean isCommandPath(String directory, String path) {
-        return FileUtil.pathsEqual(directory, path) || FileUtil.pathsEqual(directory + "/config.yaml", path)
+    static boolean isCommandPath(String directory, String path) {
+        final int slash = path.lastIndexOf('/');
+        final boolean config = slash >= 0 && FileUtil.pathsEqual(directory, path.substring(0, slash))
+                && path.startsWith("config.", slash + 1) && path.endsWith(".yaml");
+        return FileUtil.pathsEqual(directory, path) || config
                 || FileUtil.isAncestor(directory + "/commands", path, false);
     }
 
@@ -171,7 +174,6 @@ public final class DdevRunConfigurationManagerImpl
     }
 
     private void scanAndSync(@NotNull Path rootPath, @Nullable String binary) {
-        final String projectType = DdevCustomCommands.readProjectType(rootPath);
         final List<DdevCustomCommand> discovered;
         try {
             if (Files.notExists(rootPath.resolve(".ddev/commands"))) {
@@ -180,7 +182,7 @@ public final class DdevRunConfigurationManagerImpl
                 return;
             } else {
                 final CommandHelp help = CommandHelp.load(binary, rootPath.toString());
-                discovered = DdevCustomCommands.discover(rootPath, projectType, help);
+                discovered = DdevCustomCommands.discover(rootPath, help);
             }
         } catch (IOException | CommandFailedException exception) {
             // Preserve existing managed configurations when scanning fails.
@@ -188,7 +190,8 @@ public final class DdevRunConfigurationManagerImpl
             return;
         }
 
-        if (!this.project.isDisposed() && this.watchedDirectory != null) {
+        if (!this.project.isDisposed() && FileUtil.pathsEqual(this.watchedDirectory,
+                FileUtil.toSystemIndependentName(rootPath.resolve(".ddev").toString()))) {
             this.syncRunManager(discovered);
         }
     }
