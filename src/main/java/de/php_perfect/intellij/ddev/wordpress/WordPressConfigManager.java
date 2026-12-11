@@ -368,15 +368,12 @@ public final class WordPressConfigManager {
 
     private static @NotNull String insertDefinition(@NotNull String content, @NotNull String definition) {
         final String newline = content.contains("\r\n") ? "\r\n" : "\n";
-        // Definitions must precede the wp-config-ddev.php include (after "stop editing") and wp-settings.php,
-        // and must never be inserted before a leading declare(...) statement.
-        for (Pattern anchor : List.of(
-                Pattern.compile("(?m)^[\\t ]*/\\*\\s+That's all"),
-                Pattern.compile("(?m)^[\\t ]*(?:\\$\\w+\\s*=.*wp-config-ddev\\.php|require(?:_once)?\\b.*wp-(?:config-ddev|settings)\\.php)"))) {
-            final Matcher matcher = anchor.matcher(content);
-            if (matcher.find()) {
-                return content.substring(0, matcher.start()) + definition + newline + content.substring(matcher.start());
-            }
+        // Whichever comes first: the DDEV include, the bootstrap or the "stop editing" marker.
+        final Matcher anchor = Pattern.compile("(?im)^[\\t ]*(?:/\\*\\s+That's all"
+                + "|\\$\\w+\\s*=.*wp-config-ddev\\.php"
+                + "|(?:require|include)(?:_once)?\\b.*wp-(?:config-ddev|settings)\\.php)").matcher(content);
+        if (anchor.find()) {
+            return content.substring(0, anchor.start()) + definition + newline + content.substring(anchor.start());
         }
 
         final int phpClose = content.lastIndexOf("?>");

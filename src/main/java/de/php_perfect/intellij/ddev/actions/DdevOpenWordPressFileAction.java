@@ -4,6 +4,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.wordpress.WordPressConfigManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -38,7 +39,7 @@ abstract class DdevOpenWordPressFileAction extends DdevRunAction {
     }
 
     private @Nullable Path resolve(@NotNull Project project) {
-        final String basePath = project.getBasePath();
+        final String basePath = DdevProjectRoot.of(project);
 
         if (basePath == null) {
             return null;

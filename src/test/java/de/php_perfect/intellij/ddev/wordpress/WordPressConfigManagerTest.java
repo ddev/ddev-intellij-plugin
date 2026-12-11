@@ -228,4 +228,19 @@ final class WordPressConfigManagerTest {
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("Bedrock");
     }
+
+    @Test
+    void debugOverridePrecedesTheEarliestIncludeAndFollowsDeclare() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        Files.writeString(this.projectRoot.resolve("wp-config-ddev.php"),
+                "<?php\ndefined( 'WP_DEBUG' ) || define('WP_DEBUG', true);\n");
+        for (String keyword : new String[]{"include_once", "include", "require", "require_once"}) {
+            Files.writeString(config, "<?php\ndeclare(strict_types=1);\n"
+                    + keyword + " __DIR__ . '/wp-config-ddev.php';\n"
+                    + "/* That's all, stop editing! */\nrequire_once ABSPATH . 'wp-settings.php';\n");
+            WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.DISABLED);
+            assertThat(Files.readString(config)).containsSubsequence(
+                    "declare(strict_types=1);", "define( 'WP_DEBUG', false );", keyword, "That's all");
+        }
+    }
 }

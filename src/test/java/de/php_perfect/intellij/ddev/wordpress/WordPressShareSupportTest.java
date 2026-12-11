@@ -1,8 +1,11 @@
 package de.php_perfect.intellij.ddev.wordpress;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -171,5 +174,73 @@ final class WordPressShareSupportTest {
 
         assertThat(WordPressShareSupport.start(this.projectRoot, "web", "https://public.ngrok.app")).isNull();
         assertThat(webConfig).hasContent(original);
+    }
+
+    @Test
+    void copiedRecoveryDataCannotRestoreAnotherProject() throws Exception {
+        final Path first = Files.createDirectory(this.projectRoot.resolve("first"));
+        final Path other = Files.createDirectory(this.projectRoot.resolve("other"));
+        final Path config = Files.writeString(first.resolve("wp-config.php"), "<?php\n");
+        final Path otherConfig = Files.writeString(other.resolve("wp-config.php"), "<?php\n");
+        final String state = ".ddev/.ddev-intellij-share-state.json";
+        try (var session = WordPressShareSupport.start(first, "https://demo.example.test")) {
+            assertThat(session).isNotNull();
+            final String sharing = Files.readString(config);
+            Files.createDirectories(other.resolve(".ddev"));
+            Files.copy(first.resolve(state), other.resolve(state));
+            WordPressShareSupport.restoreStaleSession(other);
+            assertThatThrownBy(() -> WordPressShareSupport.start(other, "https://other.example.test"))
+                    .isInstanceOf(IOException.class);
+            assertThat(config).hasContent(sharing);
+            assertThat(first.resolve("wp-content/mu-plugins/ddev-intellij-share.php")).exists();
+            assertThat(otherConfig).hasContent("<?php\n");
+        }
+    }
+
+    @Test
+    void recoversParentConfigUsingTheSameDocrootAndIgnoresOldSessionClose() throws Exception {
+        final Path config = Files.writeString(this.projectRoot.resolve("wp-config.php"), "<?php\n");
+        final Path plugin = this.projectRoot.resolve("public/wp-content/mu-plugins/ddev-intellij-share.php");
+        Files.createDirectories(plugin.getParent());
+        Files.writeString(plugin, "original");
+        final var first = WordPressShareSupport.start(this.projectRoot, "public", "https://one.example.test");
+        assertThat(first).isNotNull();
+        try (var second = WordPressShareSupport.start(this.projectRoot, "public", "https://two.example.test")) {
+            assertThat(second).isNotNull();
+            first.close();
+            assertThat(config).content().contains("https://two.example.test").doesNotContain("https://one.example.test");
+            assertThat(plugin).content().contains("WP_SHARED_URL");
+            assertThat(this.projectRoot.resolve(".ddev/.ddev-intellij-share-state.json")).exists();
+        }
+        assertThat(config).hasContent("<?php\n");
+        assertThat(plugin).hasContent("original");
+    }
+
+    @Test
+    void preservesAnEditedPluginWhenTheShareEnds() throws Exception {
+        final Path config = Files.writeString(this.projectRoot.resolve("wp-config.php"), "<?php\n");
+        final Path plugin = this.projectRoot.resolve("wp-content/mu-plugins/ddev-intellij-share.php");
+        try (var session = WordPressShareSupport.start(this.projectRoot, "https://demo.example.test")) {
+            assertThat(session).isNotNull();
+            Files.writeString(plugin, "edited locally");
+        }
+        assertThat(config).hasContent("<?php\n");
+        assertThat(plugin).hasContent("edited locally");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void refusesExternalDocrootsAndSymlinkedPluginDirectories() throws Exception {
+        final Path site = Files.createDirectory(this.projectRoot.resolve("site"));
+        final Path other = Files.createDirectory(this.projectRoot.resolve("other"));
+        final Path config = Files.writeString(site.resolve("wp-config.php"), "<?php\n");
+        Files.writeString(other.resolve("wp-config.php"), "<?php\n");
+        assertThatThrownBy(() -> WordPressShareSupport.start(site, "../other", "https://demo.example.test"))
+                .isInstanceOf(IOException.class);
+        Files.createSymbolicLink(site.resolve("wp-content"), other);
+        assertThatThrownBy(() -> WordPressShareSupport.start(site, "https://demo.example.test"))
+                .isInstanceOf(IOException.class);
+        assertThat(config).hasContent("<?php\n");
+        assertThat(other.resolve("mu-plugins")).doesNotExist();
     }
 }

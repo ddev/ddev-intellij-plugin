@@ -55,9 +55,6 @@ public final class DdevSettingsConfigurable implements Configurable {
         modified |= this.ddevSettingsComponent.getAutoConfigureDataSource() != settings.autoConfigureDataSource;
         modified |= this.ddevSettingsComponent.getAutoConfigurePhpInterpreter() != settings.autoConfigurePhpInterpreter;
         modified |= this.ddevSettingsComponent.getAutoConfigureNodeJsInterpreter() != settings.autoConfigureNodeJsInterpreter;
-        modified |= !this.ddevSettingsComponent.getWordpressTablePrefixImportPolicy()
-                .equals(settings.wordpressTablePrefixImportPolicy);
-        modified |= !this.ddevSettingsComponent.getWordpressUrlImportPolicy().equals(settings.wordpressUrlImportPolicy);
 
         return modified;
     }
@@ -77,8 +74,6 @@ public final class DdevSettingsConfigurable implements Configurable {
         settings.autoConfigureDataSource = this.ddevSettingsComponent.getAutoConfigureDataSource();
         settings.autoConfigurePhpInterpreter = this.ddevSettingsComponent.getAutoConfigurePhpInterpreter();
         settings.autoConfigureNodeJsInterpreter = this.ddevSettingsComponent.getAutoConfigureNodeJsInterpreter();
-        settings.wordpressTablePrefixImportPolicy = this.ddevSettingsComponent.getWordpressTablePrefixImportPolicy();
-        settings.wordpressUrlImportPolicy = this.ddevSettingsComponent.getWordpressUrlImportPolicy();
 
         StateWatcher.getInstance(this.project).stopWatching();
         ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(this.project).reinitialize());
@@ -110,8 +105,6 @@ public final class DdevSettingsConfigurable implements Configurable {
         this.ddevSettingsComponent.setAutoConfigureDataSource(settings.autoConfigureDataSource);
         this.ddevSettingsComponent.setAutoConfigurePhpInterpreter(settings.autoConfigurePhpInterpreter);
         this.ddevSettingsComponent.setAutoConfigureNodeJsInterpreter(settings.autoConfigureNodeJsInterpreter);
-        this.ddevSettingsComponent.setWordpressTablePrefixImportPolicy(settings.wordpressTablePrefixImportPolicy);
-        this.ddevSettingsComponent.setWordpressUrlImportPolicy(settings.wordpressUrlImportPolicy);
     }
 
     @Override

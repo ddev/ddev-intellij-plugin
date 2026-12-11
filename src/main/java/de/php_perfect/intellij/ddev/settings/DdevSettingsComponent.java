@@ -3,7 +3,6 @@ package de.php_perfect.intellij.ddev.settings;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.JBCheckBox;
@@ -14,7 +13,6 @@ import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
-import de.php_perfect.intellij.ddev.wordpress.WordPressImportPolicy;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -29,16 +27,6 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
-    private final @NotNull ComboBox<String> wordpressTablePrefixImportPolicy = new ComboBox<>(new String[]{
-            WordPressImportPolicy.ASK.value(),
-            WordPressImportPolicy.ALWAYS.value(),
-            WordPressImportPolicy.NEVER.value()
-    });
-    private final @NotNull ComboBox<String> wordpressUrlImportPolicy = new ComboBox<>(new String[]{
-            WordPressImportPolicy.ASK.value(),
-            WordPressImportPolicy.ALWAYS.value(),
-            WordPressImportPolicy.NEVER.value()
-    });
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
@@ -96,22 +84,11 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
-        final JPanel wordpressPanel = new JPanel();
-        wordpressPanel.setBorder(IdeBorderFactory.createTitledBorder(
-                DdevIntegrationBundle.message("settings.wordpress"), true));
-        wordpressPanel.setLayout(new BoxLayout(wordpressPanel, BoxLayout.Y_AXIS));
-        wordpressPanel.add(new JBLabel(DdevIntegrationBundle.message("settings.wordpress.tablePrefixImportPolicy")));
-        wordpressPanel.add(this.wordpressTablePrefixImportPolicy);
-        wordpressPanel.add(Box.createVerticalStrut(5));
-        wordpressPanel.add(new JBLabel(DdevIntegrationBundle.message("settings.wordpress.urlImportPolicy")));
-        wordpressPanel.add(this.wordpressUrlImportPolicy);
-
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
-                .addComponent(wordpressPanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
     }
@@ -207,24 +184,6 @@ public final class DdevSettingsComponent {
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {
         this.watchDdevCheckbox.setSelected(newStatus);
-    }
-
-    public @NotNull String getWordpressTablePrefixImportPolicy() {
-        final Object value = this.wordpressTablePrefixImportPolicy.getSelectedItem();
-        return value instanceof String string ? string : WordPressImportPolicy.ASK.value();
-    }
-
-    public void setWordpressTablePrefixImportPolicy(@NotNull String policy) {
-        this.wordpressTablePrefixImportPolicy.setSelectedItem(policy);
-    }
-
-    public @NotNull String getWordpressUrlImportPolicy() {
-        final Object value = this.wordpressUrlImportPolicy.getSelectedItem();
-        return value instanceof String string ? string : WordPressImportPolicy.ASK.value();
-    }
-
-    public void setWordpressUrlImportPolicy(@NotNull String policy) {
-        this.wordpressUrlImportPolicy.setSelectedItem(policy);
     }
 
     public @NotNull String getDdevBinary() {

@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,15 +64,23 @@ public final class WordPressShareSupport {
 
     public static @Nullable Session start(@NotNull Path projectRoot, @Nullable String docroot,
                                           @NotNull String shareUrl) throws IOException {
-        restoreStaleSession(projectRoot);
-        if (WordPressConfigManager.isBedrock(projectRoot, docroot)) {
+        final Path root = projectRoot.toAbsolutePath().normalize();
+        final Path stateFile = checkedPath(root, stateFile(root));
+        restoreStaleSession(root, docroot);
+        if (Files.exists(stateFile)) {
+            throw new IOException("Cannot safely restore the previous WordPress share from " + stateFile);
+        }
+        checkedPath(root, WordPressConfigManager.documentRoot(root, docroot));
+        if (WordPressConfigManager.isBedrock(root, docroot)) {
             return null;
         }
-        final Path config = findShareConfig(projectRoot, docroot);
+        final Path config = findShareConfig(root, docroot);
         if (config == null) {
             return null;
         }
 
+        checkedPath(root, config);
+        final Path plugin = pluginPath(root, docroot);
         final String originalConfig = Files.readString(config);
         final String newline = originalConfig.contains("\r\n") ? "\r\n" : "\n";
         final String marker = "DDEV share " + UUID.randomUUID();
@@ -95,11 +105,8 @@ public final class WordPressShareSupport {
         updatedConfig = updatedConfig.substring(0, insertionOffset) + definitions
                 + updatedConfig.substring(insertionOffset);
 
-        final Path plugin = WordPressConfigManager.documentRoot(projectRoot, docroot)
-                .resolve("wp-content/mu-plugins/ddev-intellij-share.php");
         final boolean pluginExisted = Files.exists(plugin);
         final byte[] originalPlugin = pluginExisted ? Files.readAllBytes(plugin) : null;
-        final Path stateFile = stateFile(projectRoot);
 
         persistState(stateFile, new PersistedState(
                 config.toString(), replacements, plugin.toString(), pluginExisted,
@@ -114,37 +121,67 @@ public final class WordPressShareSupport {
             throw exception;
         }
 
-        return new Session(config, replacements, plugin, pluginExisted, originalPlugin, stateFile);
+        return new Session(root, config, replacements, plugin, originalPlugin, stateFile);
     }
 
     /**
      * Restores a WordPress configuration left behind by an IDE crash or hard termination during share.
      */
     public static void restoreStaleSession(@NotNull Path projectRoot) throws IOException {
-        final Path stateFile = stateFile(projectRoot);
+        restoreStaleSession(projectRoot, null);
+    }
+
+    public static void restoreStaleSession(@NotNull Path projectRoot, @Nullable String docroot) throws IOException {
+        final Path root = projectRoot.toAbsolutePath().normalize();
+        final Path stateFile = checkedPath(root, stateFile(root));
         if (!Files.isRegularFile(stateFile)) {
             return;
         }
-        final PersistedState persisted;
-        try {
-            persisted = GSON.fromJson(Files.readString(stateFile, StandardCharsets.UTF_8), PersistedState.class);
-        } catch (JsonSyntaxException exception) {
-            Files.deleteIfExists(stateFile);
+
+        // A checkout or copy can contain another project's recovery data. Reconstruct both targets
+        // locally and use the persisted names only to check identity, never to select a file to write.
+        checkedPath(root, WordPressConfigManager.documentRoot(root, docroot));
+        final Path config = findShareConfig(root, docroot);
+        if (config == null) {
             return;
         }
-        if (persisted != null && persisted.configPath() != null && persisted.pluginPath() != null) {
-            try {
-                final byte[] pluginBytes = persisted.originalPluginBase64() == null
-                        ? null
-                        : Base64.getDecoder().decode(persisted.originalPluginBase64());
-                restoreFiles(Path.of(persisted.configPath()),
-                        persisted.replacements() != null ? persisted.replacements() : Map.of(),
-                        Path.of(persisted.pluginPath()), persisted.pluginExisted(), pluginBytes);
-            } catch (IllegalArgumentException ignored) {
-                // Corrupt base64 or path in state file; discard stale state so future shares are unblocked.
+        checkedPath(root, config);
+        final Path plugin = pluginPath(root, docroot);
+        try {
+            final PersistedState state = GSON.fromJson(Files.readString(stateFile), PersistedState.class);
+            if (state == null || !config.toString().equals(state.configPath())
+                    || !plugin.toString().equals(state.pluginPath()) || state.replacements() == null
+                    || state.pluginExisted() != (state.originalPluginBase64() != null)) {
+                return;
+            }
+            final byte[] backup = state.originalPluginBase64() == null ? null
+                    : Base64.getDecoder().decode(state.originalPluginBase64());
+            if (restoreFiles(config, state.replacements(), plugin, backup)) {
+                Files.deleteIfExists(stateFile);
+            }
+        } catch (JsonSyntaxException | IllegalArgumentException ignored) {
+            // Keep unrecognised recovery data for manual inspection. Never overwrite it with a new session.
+        }
+    }
+
+    private static @NotNull Path pluginPath(@NotNull Path root, @Nullable String docroot) throws IOException {
+        return checkedPath(root, WordPressConfigManager.documentRoot(root, docroot)
+                .resolve("wp-content/mu-plugins/ddev-intellij-share.php"));
+    }
+
+    private static @NotNull Path checkedPath(@NotNull Path root, @NotNull Path path) throws IOException {
+        final Path target = path.toAbsolutePath().normalize();
+        if (!target.startsWith(root)) {
+            throw new IOException("WordPress share path outside project: " + target);
+        }
+        Path current = root;
+        for (Path part : root.relativize(target)) {
+            current = current.resolve(part);
+            if (Files.isSymbolicLink(current)) {
+                throw new IOException("Refusing to follow a symbolic link during WordPress share: " + current);
             }
         }
-        Files.deleteIfExists(stateFile);
+        return target;
     }
 
     private static void rollbackShareStart(@NotNull Path config, @NotNull String originalConfig, @NotNull Path plugin,
@@ -188,25 +225,50 @@ public final class WordPressShareSupport {
         if (stateFile.getParent() != null) {
             Files.createDirectories(stateFile.getParent());
         }
-        Files.writeString(stateFile, GSON.toJson(state), StandardCharsets.UTF_8);
+        Files.writeString(stateFile, GSON.toJson(state), StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
     }
 
-    private static void restoreFiles(@NotNull Path config, @NotNull Map<String, String> replacements,
-                                     @NotNull Path plugin, boolean pluginExisted, byte @Nullable [] originalPlugin)
-            throws IOException {
-        if (Files.isRegularFile(config)) {
-            String content = Files.readString(config);
-            for (Map.Entry<String, String> replacement : replacements.entrySet()) {
-                content = content.replace(replacement.getKey(), replacement.getValue());
+    private static boolean restoreFiles(@NotNull Path config, @NotNull Map<String, String> replacements,
+                                        @NotNull Path plugin, byte @Nullable [] originalPlugin) throws IOException {
+        if (!Files.isRegularFile(config)) {
+            return false;
+        }
+        final String current = Files.readString(config);
+        // Only undo the session still present in this configuration. Another share may have taken over.
+        final String definitions = replacements.entrySet().stream()
+                .filter(entry -> "".equals(entry.getValue()) && entry.getKey() != null
+                        && entry.getKey().stripLeading().startsWith("/* DDEV share ")
+                        && entry.getKey().contains("define( 'WP_SHARED_URL'")
+                        && current.contains(entry.getKey()))
+                .map(Map.Entry::getKey).findFirst().orElse(null);
+        if (definitions == null) {
+            return false;
+        }
+        final String marker = definitions.stripLeading().split(" \\*/", 2)[0];
+        String restored = current.replace(definitions, "");
+        for (Map.Entry<String, String> entry : replacements.entrySet()) {
+            if (definitions.equals(entry.getKey())) {
+                continue;
             }
-            Files.writeString(config, content, StandardCharsets.UTF_8);
+            if (entry.getKey() == null || !entry.getKey().startsWith(marker + ":") || entry.getValue() == null) {
+                return false;
+            }
+            restored = restored.replace(entry.getKey(), entry.getValue());
         }
 
-        if (pluginExisted && originalPlugin != null) {
-            Files.write(plugin, originalPlugin);
-        } else {
-            Files.deleteIfExists(plugin);
+        // A user may have replaced the temporary plugin while sharing.
+        final byte[] pluginContents = Files.isRegularFile(plugin) ? Files.readAllBytes(plugin) : null;
+        final boolean temporary = Arrays.equals(pluginContents, SHARE_PLUGIN.getBytes(StandardCharsets.UTF_8));
+        if (temporary) {
+            if (originalPlugin != null) {
+                Files.write(plugin, originalPlugin);
+            } else {
+                Files.delete(plugin);
+            }
         }
+        Files.writeString(config, restored, StandardCharsets.UTF_8);
+        // Retain the recovery file if it is now the only copy of a pre-existing plugin.
+        return temporary || originalPlugin == null || Arrays.equals(originalPlugin, pluginContents);
     }
 
     private record PersistedState(
@@ -298,21 +360,21 @@ public final class WordPressShareSupport {
     }
 
     public static final class Session implements AutoCloseable {
+        private final @NotNull Path root;
         private final @NotNull Path config;
         private final @NotNull Map<String, String> replacements;
         private final @NotNull Path plugin;
-        private final boolean pluginExisted;
         private final byte @Nullable [] originalPlugin;
         private final @NotNull Path stateFile;
         private boolean closed;
 
-        private Session(@NotNull Path config, @NotNull Map<String, String> replacements,
-                        @NotNull Path plugin, boolean pluginExisted, byte @Nullable [] originalPlugin,
+        private Session(@NotNull Path root, @NotNull Path config, @NotNull Map<String, String> replacements,
+                        @NotNull Path plugin, byte @Nullable [] originalPlugin,
                         @NotNull Path stateFile) {
+            this.root = root;
             this.config = config;
             this.replacements = replacements;
             this.plugin = plugin;
-            this.pluginExisted = pluginExisted;
             this.originalPlugin = originalPlugin;
             this.stateFile = stateFile;
         }
@@ -322,8 +384,12 @@ public final class WordPressShareSupport {
             if (this.closed) {
                 return;
             }
-            restoreFiles(this.config, this.replacements, this.plugin, this.pluginExisted, this.originalPlugin);
-            Files.deleteIfExists(this.stateFile);
+            checkedPath(this.root, this.stateFile);
+            checkedPath(this.root, this.config);
+            checkedPath(this.root, this.plugin);
+            if (restoreFiles(this.config, this.replacements, this.plugin, this.originalPlugin)) {
+                Files.deleteIfExists(this.stateFile);
+            }
             this.closed = true;
         }
     }
