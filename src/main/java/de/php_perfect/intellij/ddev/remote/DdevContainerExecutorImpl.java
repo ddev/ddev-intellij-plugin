@@ -10,7 +10,6 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.util.io.Decompressor;
-import de.php_perfect.intellij.ddev.cmd.CommandLineRedactor;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
@@ -280,7 +279,9 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.startProcess(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+        return this.startProcess(
+                this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments),
+                describeExecSummary(service, remoteWorkDir, environment, executable, arguments));
     }
 
     @Override
@@ -293,12 +294,14 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.startProcess(this.createInternalExecCommandLine(service, executable, arguments));
+        return this.startProcess(
+                this.createInternalExecCommandLine(service, executable, arguments),
+                describeExecSummary(service, null, Map.of(), executable, arguments));
     }
 
-    private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
+    private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine, @NotNull String summary) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Starting DDEV exec process: " + CommandLineRedactor.describe(commandLine));
+            LOG.debug("Starting DDEV exec process: " + summary);
         }
         try {
             return commandLine.createProcess();
@@ -315,7 +318,9 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.runAndCapture(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+        return this.runAndCapture(
+                this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments),
+                describeExecSummary(service, remoteWorkDir, environment, executable, arguments));
     }
 
     private @NotNull ProcessOutput executeInternalAndCapture(
@@ -323,12 +328,14 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.runAndCapture(this.createInternalExecCommandLine(service, executable, arguments));
+        return this.runAndCapture(
+                this.createInternalExecCommandLine(service, executable, arguments),
+                describeExecSummary(service, null, Map.of(), executable, arguments));
     }
 
-    private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
+    private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine, @NotNull String summary) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Executing DDEV exec command: " + CommandLineRedactor.describe(commandLine));
+            LOG.debug("Executing DDEV exec command: " + summary);
         }
         final ProcessOutput output;
         try {
@@ -340,6 +347,21 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.timeout"));
         }
         return output;
+    }
+
+    static @NotNull String describeExecSummary(
+            @NotNull String service,
+            @Nullable String remoteWorkDir,
+            @NotNull Map<String, String> environment,
+            @NotNull String executable,
+            @NotNull List<String> arguments
+    ) {
+        final List<String> envNames = environment.keySet().stream().sorted().toList();
+        return "service=" + service
+                + ", workDir=" + (remoteWorkDir == null ? "<default>" : remoteWorkDir)
+                + ", executable=" + executable
+                + ", envKeys=" + envNames
+                + ", argCount=" + arguments.size();
     }
 
     @Override
