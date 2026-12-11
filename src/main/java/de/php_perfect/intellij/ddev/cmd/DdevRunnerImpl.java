@@ -115,8 +115,9 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void deleteProject(@NotNull Project project, @NotNull String projectName, @Nullable String workingDirectory,
                               @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.deleteProject", projectName);
-        final Runner runner = Runner.getInstance(project);
-        runner.runOnSuccess(this.createCommandLine("delete", project).withParameters(projectName, "--yes", "--omit-snapshot=false"), title,
+        final GeneralCommandLine command = this.createCommandLine("delete", project)
+                .withParameters(projectName, "--yes", "--omit-snapshot=false");
+        ProjectDeletion.run(project, projectName, workingDirectory, command, title,
                 () -> this.runAfterProjectCommand(project, afterCompletion));
     }
 

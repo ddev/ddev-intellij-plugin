@@ -59,6 +59,20 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void rejectsDeleteWhenTheSelectedNameMovedToAnotherRoot() throws Exception {
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class,
+                ddev, getTestRootDisposable());
+        Mockito.when(ddev.listProjects("ddev", getProject())).thenReturn(List.of(
+                DdevProject.builder().name("site-a").appRoot("/new/site-a")
+                        .status(Description.Status.RUNNING).build()));
+        Assertions.assertFalse(ProjectDeletion.stillRegistered(getProject(), "ddev", "site-a", "/old/site-a"));
+        Assertions.assertTrue(ProjectDeletion.stillRegistered(getProject(), "ddev", "site-a", "/new/site-a"));
+        Mockito.when(ddev.listProjects("ddev", getProject())).thenThrow(new CommandFailedException("unavailable"));
+        Assertions.assertFalse(ProjectDeletion.stillRegistered(getProject(), "ddev", "site-a", "/new/site-a"));
+    }
+
+    @Test
     void start() throws InterruptedException {
         this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.start(getProject()), "ddev start", "DDEV Start");
     }
@@ -144,7 +158,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void projectLifecycleCommandsBuildExpectedCommandLines() {
+    void projectLifecycleCommandsBuildExpectedCommandLines() throws Exception {
         final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
 
         ddevRunner.startProject(getProject(), "site-a", null);
@@ -169,10 +183,14 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertEquals("ddev stop site-a site-b", stopManyCaptor.getValue().getCommandLineString());
 
         final CountDownLatch deleted = new CountDownLatch(1);
+        final Ddev registry = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, registry, getTestRootDisposable());
+        Mockito.when(registry.listProjects("ddev", getProject())).thenReturn(List.of(
+                DdevProject.builder().name("site-a").appRoot("/tmp/site-a").build()));
         ddevRunner.deleteProject(getProject(), "site-a", "/tmp/site-a", deleted::countDown);
         final ArgumentCaptor<GeneralCommandLine> deleteCaptor = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterDelete = ArgumentCaptor.forClass(Runnable.class);
-        Mockito.verify(this.runner).runOnSuccess(deleteCaptor.capture(), Mockito.eq("DDEV Delete site-a"), afterDelete.capture());
+        Mockito.verify(this.runner, Mockito.timeout(5000)).runOnSuccess(deleteCaptor.capture(), Mockito.eq("DDEV Delete site-a"), afterDelete.capture());
         Assertions.assertEquals("ddev delete site-a --yes --omit-snapshot=false", deleteCaptor.getValue().getCommandLineString());
         afterDelete.getValue().run();
         Assertions.assertEquals(0, deleted.getCount());

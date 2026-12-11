@@ -680,10 +680,14 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         @Override
         protected void perform(@NotNull DdevProject selected) {
+            if (selected.getAppRoot() == null || selected.getAppRoot().isBlank()) {
+                return;
+            }
             final String projectName = Objects.requireNonNull(selected.getName());
             final boolean confirmed = MessageDialogBuilder.yesNo(
                     DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
                     DdevRunnerImpl.deleteConfirmationMessage(DdevProjectsPanel.this.ideProject, projectName)
+                            + "\n" + selected.getAppRoot()
             ).ask(DdevProjectsPanel.this.ideProject);
 
             if (confirmed) {
