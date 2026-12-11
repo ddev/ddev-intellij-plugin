@@ -323,4 +323,20 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
 
         Assertions.assertEquals("acol", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
     }
+
+    @Test
+    void restoresBlankNameWithUnchangedPhpVersion() {
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        PhpProjectConfigurationFacade.getInstance(this.getProject())
+                .getProjectConfiguration()
+                .setInterpreterName("   ");
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals("acol",
+                PhpProjectConfigurationFacade.getInstance(this.getProject())
+                        .getProjectConfiguration()
+                        .getInterpreterName());
+    }
 }
