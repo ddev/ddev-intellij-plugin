@@ -87,11 +87,17 @@ public final class WordPressShareSupport {
         final Map<String, String> replacements = new LinkedHashMap<>();
         String updatedConfig = originalConfig;
         for (String name : SHARE_CONSTANTS) {
-            updatedConfig = WordPressConfigManager.constantPattern(name).matcher(updatedConfig).replaceAll(match -> {
+            final Matcher matcher = WordPressConfigManager.constantPattern(name).matcher(updatedConfig);
+            final PhpCode code = new PhpCode(updatedConfig);
+            final StringBuilder result = new StringBuilder();
+            int offset = 0;
+            while (code.find(matcher)) {
                 final String placeholder = "/* " + marker + ":" + replacements.size() + " */;";
-                replacements.put(placeholder, match.group());
-                return Matcher.quoteReplacement(placeholder);
-            });
+                replacements.put(placeholder, matcher.group("statement"));
+                result.append(updatedConfig, offset, matcher.start("statement")).append(placeholder);
+                offset = matcher.end("statement");
+            }
+            updatedConfig = result.append(updatedConfig, offset, updatedConfig.length()).toString();
         }
         final int insertionOffset = findInsertionOffset(updatedConfig);
         if (insertionOffset < 0) {

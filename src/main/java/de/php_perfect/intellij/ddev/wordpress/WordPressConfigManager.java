@@ -259,7 +259,7 @@ public final class WordPressConfigManager {
 
     private static @NotNull String enableDebugLog(@NotNull String content) {
         final Matcher matcher = constantPattern(CONST_WP_DEBUG_LOG).matcher(content);
-        if (matcher.find()) {
+        if (new PhpCode(content).find(matcher)) {
             final String existing = matcher.group(GROUP_VALUE).trim();
             // Preserve custom log paths (e.g. '/var/log/wp.log') or already-truthy definitions.
             if (!"false".equalsIgnoreCase(existing) && !"0".equals(existing) && !"''".equals(existing) && !"\"\"".equals(existing)) {
@@ -307,7 +307,7 @@ public final class WordPressConfigManager {
     private static @Nullable String constantValue(@NotNull List<String> contents, @NotNull String name) {
         for (String content : contents) {
             final Matcher matcher = constantPattern(name).matcher(content);
-            if (matcher.find()) {
+            if (new PhpCode(content).find(matcher)) {
                 return matcher.group(GROUP_VALUE);
             }
         }
@@ -321,7 +321,7 @@ public final class WordPressConfigManager {
     private static @NotNull String setBoolean(@NotNull String content, @NotNull String name, boolean value, boolean markManaged) {
         final Matcher matcher = constantPattern(name).matcher(content);
 
-        if (matcher.find()) {
+        if (new PhpCode(content).find(matcher)) {
             return content.substring(0, matcher.start(GROUP_VALUE)) + value + content.substring(matcher.end(GROUP_VALUE));
         }
 
@@ -335,10 +335,12 @@ public final class WordPressConfigManager {
      */
     private static @NotNull String removeManagedConstant(@NotNull String content, @NotNull String name) {
         final Matcher matcher = managedConstantLinePattern(name).matcher(content);
-        if (!matcher.find()) {
-            return content;
+        final PhpCode code = new PhpCode(content);
+        final StringBuilder result = new StringBuilder();
+        while (code.find(matcher)) {
+            matcher.appendReplacement(result, "");
         }
-        return matcher.replaceAll("");
+        return matcher.appendTail(result).toString();
     }
 
     private static @NotNull Pattern managedConstantLinePattern(@NotNull String name) {
@@ -350,20 +352,16 @@ public final class WordPressConfigManager {
     }
 
     /**
-     * Matches a whole-line definition of the constant, either plain or guarded the way DDEV writes
-     * it ({@code defined( 'X' ) || define( 'X', ... );}), with optional trailing inline comments.
-     * The match ends before the line break; the {@code indent} group holds the leading whitespace
-     * and {@code value} the defined value.
+     * The statement includes an optional short-circuit guard, but excludes both sides of any
+     * surrounding if block. Sharing can then replace the statement with an empty statement.
      */
     static @NotNull Pattern constantPattern(@NotNull String name) {
         final String quotedName = Pattern.quote(name);
-        return Pattern.compile("(?m)^(?<indent>[\\t ]*)"
-                + "(?:"
-                + "defined\\s*\\(\\s*(['\"])" + quotedName + "\\2\\s*\\)\\s*\\|\\|\\s*"
-                + "|if\\s*\\(\\s*!\\s*defined\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*\\)\\s*\\)\\s*(?:\\{\\s*)?"
-                + ")?"
-                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\4\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;(?:\\s*\\})?"
-                + "(?:[\\t ]*(?://[^\\r\\n]*|/\\*[^*\\r\\n]*\\*/))?[\\t ]*(?=\\R|$)");
+        return Pattern.compile("(?m)^[\\t ]*"
+                + "(?:if\\s*\\(\\s*!\\s*defined\\s*\\(\\s*(['\"])" + quotedName + "\\1\\s*\\)\\s*\\)\\s*(?:\\{\\s*)?)?"
+                + "(?<statement>(?:defined\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*\\)\\s*\\|\\|\\s*)?"
+                + "define\\s*\\(\\s*(['\"])" + quotedName + "\\4\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;)"
+                + "(?=[\\t ]*(?://|/\\*|\\}|\\R|$))");
     }
 
     private static @NotNull String insertDefinition(@NotNull String content, @NotNull String definition) {
@@ -372,7 +370,7 @@ public final class WordPressConfigManager {
         final Matcher anchor = Pattern.compile("(?im)^[\\t ]*(?:/\\*\\s+That's all"
                 + "|\\$\\w+\\s*=.*wp-config-ddev\\.php"
                 + "|(?:require|include)(?:_once)?\\b.*wp-(?:config-ddev|settings)\\.php)").matcher(content);
-        if (anchor.find()) {
+        if (new PhpCode(content).find(anchor)) {
             return content.substring(0, anchor.start()) + definition + newline + content.substring(anchor.start());
         }
 

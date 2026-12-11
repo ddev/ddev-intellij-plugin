@@ -243,4 +243,27 @@ final class WordPressConfigManagerTest {
                     "declare(strict_types=1);", "define( 'WP_DEBUG', false );", keyword, "That's all");
         }
     }
+
+    @Test
+    void doesNotEditACommentedDebugDefinition() throws Exception {
+        Path config = this.projectRoot.resolve("wp-config.php");
+        String example = "/*\ndefine('WP_DEBUG', false);\nrequire 'wp-settings.php';\n*/";
+        Files.writeString(config, "<?php\n" + example + "\nrequire_once ABSPATH . 'wp-settings.php';\n");
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config)).containsSubsequence(example, "define( 'WP_DEBUG', true );", "require_once");
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(true, false));
+    }
+
+    @Test
+    void ignoresDefinitionsInsideMultilineStringsAndNowdocs() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        final String examples = "<?php\n$message = \"example:\ndefine('WP_DEBUG', true);\n\";\n"
+                + "$example = <<<'TEXT'\ndefine('WP_DEBUG', false);\nTEXT;\n";
+        Files.writeString(config, examples + "define('WP_DEBUG', false);\n");
+        assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
+                .isEqualTo(new WordPressConfigManager.DebugState(false, false));
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config)).startsWith(examples + "define('WP_DEBUG', true);");
+    }
 }

@@ -243,4 +243,20 @@ final class WordPressShareSupportTest {
         assertThat(config).hasContent("<?php\n");
         assertThat(other.resolve("mu-plugins")).doesNotExist();
     }
+
+    @Test
+    void preservesEnclosingConditionalDuringShare() throws Exception {
+        Path config = this.projectRoot.resolve("wp-config.php");
+        final String example = "/*\ndefine('WP_HOME', 'example');\n*/";
+        String original = "<?php\n" + example + "\nif (!defined('WP_SITEURL')) { define('WP_SITEURL', 'local'); }\n"
+                + "if (getenv('IS_DDEV_PROJECT')) {\n"
+                + "    define('WP_HOME', 'https://local.test');\n}\nrequire_once ABSPATH . 'wp-settings.php';\n";
+        Files.writeString(config, original);
+        try (var session = WordPressShareSupport.start(this.projectRoot, "https://demo.example.invalid")) {
+            assertThat(session).isNotNull();
+            assertThat(Files.readString(config)).contains(example, "\n}\nrequire_once", "if (!defined('WP_SITEURL')) {")
+                    .doesNotContain("https://local.test", "define('WP_SITEURL', 'local')");
+        }
+        assertThat(Files.readString(config)).isEqualTo(original);
+    }
 }
