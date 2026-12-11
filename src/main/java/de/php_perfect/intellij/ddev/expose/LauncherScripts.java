@@ -128,32 +128,28 @@ final class LauncherScripts {
 
             args=()
             for arg in "$@"; do
-              if container_path=$(to_container "$arg"); then
-                args+=("$container_path")
+              prefix=
+              value=$arg
+              case "$arg" in
+                /*|[A-Za-z]:[\\\\/]*) ;;
+                *=*) prefix="${arg%%=*}="; value=${arg#*=} ;;
+              esac
+              if container_path=$(to_container "$value"); then
+                args+=("$prefix$container_path")
                 continue
               fi
-              case "$arg" in
-                *=*)
-                  prefix=${arg%%=*}
-                  value=${arg#*=}
-                  if container_path=$(to_container "$value"); then
-                    args+=("$prefix=$container_path")
-                    continue
-                  fi
-                  ;;
-              esac
-              case "$arg" in
+              case "$value" in
                 /*|[A-Za-z]:[\\\\/]*)
-                  if [ -f "$arg" ]; then
+                  if [ -f "$value" ]; then
                     if [ -z "$tmpdir" ]; then
                       tmpdir=$(mktemp -d "$approot/.ddev/.exposed-XXXXXX") || exit 1
                       originals=$(mktemp -d "${TMPDIR:-/tmp}/ddev-originals-XXXXXX") || exit 1
                     fi
-                    copy="$tmpdir/${#copies[@]}-${arg##*[\\\\/]}"
-                    cp -p "$arg" "$originals/${#copies[@]}" || exit 1
+                    copy="$tmpdir/${#copies[@]}-${value##*[\\\\/]}"
+                    cp -p "$value" "$originals/${#copies[@]}" || exit 1
                     cp -p "$originals/${#copies[@]}" "$copy" || exit 1
-                    copies+=("$copy" "$arg")
-                    args+=("$(to_container "$copy")")
+                    copies+=("$copy" "$value")
+                    args+=("$prefix$(to_container "$copy")")
                     continue
                   fi
                   ;;
@@ -223,22 +219,21 @@ final class LauncherScripts {
             $copies = @()
             $translated = @()
             foreach ($argument in $arguments) {
-                $containerPath = ConvertTo-ContainerPath $argument
-                if ($containerPath) {
-                    $translated += $containerPath
-                    continue
-                }
+                $prefix = ''
+                $value = $argument
                 $eqIndex = $argument.IndexOf('=')
-                if ($eqIndex -gt 0) {
-                    $valueContainerPath = ConvertTo-ContainerPath $argument.Substring($eqIndex + 1)
-                    if ($valueContainerPath) {
-                        $translated += $argument.Substring(0, $eqIndex + 1) + $valueContainerPath
-                        continue
-                    }
+                if ($eqIndex -gt 0 -and $argument -notmatch '^(?:[A-Za-z]:)?[\\\\/]') {
+                    $prefix = $argument.Substring(0, $eqIndex + 1)
+                    $value = $argument.Substring($eqIndex + 1)
+                }
+                $containerPath = ConvertTo-ContainerPath $value
+                if ($containerPath) {
+                    $translated += $prefix + $containerPath
+                    continue
                 }
                 $isOutsideFile = $false
                 try {
-                    $isOutsideFile = [IO.Path]::IsPathRooted($argument) -and (Test-Path -LiteralPath $argument -PathType Leaf)
+                    $isOutsideFile = [IO.Path]::IsPathRooted($value) -and (Test-Path -LiteralPath $value -PathType Leaf)
                 } catch {
                     $isOutsideFile = $false
                 }
@@ -247,11 +242,11 @@ final class LauncherScripts {
                         $tmp = Join-Path $approot ('.ddev\\.exposed-' + [Guid]::NewGuid().ToString('N'))
                         New-Item -ItemType Directory -Path $tmp | Out-Null
                     }
-                    $copy = Join-Path $tmp ("$($copies.Count)-" + [IO.Path]::GetFileName($argument))
-                    Copy-Item -LiteralPath $argument -Destination $copy -ErrorAction Stop
+                    $copy = Join-Path $tmp ("$($copies.Count)-" + [IO.Path]::GetFileName($value))
+                    Copy-Item -LiteralPath $value -Destination $copy -ErrorAction Stop
                     $baseline = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
-                    $copies += ,@($copy, $argument, $baseline)
-                    $translated += ConvertTo-ContainerPath $copy
+                    $copies += ,@($copy, $value, $baseline)
+                    $translated += $prefix + (ConvertTo-ContainerPath $copy)
                     continue
                 }
                 $translated += $argument
