@@ -182,9 +182,6 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         }
         final String legacyHost = resolveHostPath(legacyBinary, wslDistribution);
         final String resolvedHost = resolveHostPath(pathBinary, wslDistribution);
-        if (legacyHost == null || resolvedHost == null) {
-            return false;
-        }
         try {
             final Path legacyPath = normalizeExisting(Path.of(legacyHost));
             final Path resolvedPath = normalizeExisting(Path.of(resolvedHost));
@@ -204,9 +201,6 @@ public final class DdevStateManagerImpl implements DdevStateManager {
 
     static boolean isExistingBinary(@NotNull String binaryPath, @Nullable WSLDistribution wslDistribution) {
         final String hostPath = resolveHostPath(binaryPath, wslDistribution);
-        if (hostPath == null) {
-            return false;
-        }
         try {
             final Path path = Path.of(hostPath);
             return path.isAbsolute() && Files.isRegularFile(path);
@@ -215,8 +209,8 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         }
     }
 
-    private static @Nullable String resolveHostPath(@NotNull String binaryPath,
-                                                    @Nullable WSLDistribution wslDistribution) {
+    private static @NotNull String resolveHostPath(@NotNull String binaryPath,
+                                                   @Nullable WSLDistribution wslDistribution) {
         if (wslDistribution != null && binaryPath.startsWith("/")) {
             return wslDistribution.getWindowsPath(binaryPath);
         }

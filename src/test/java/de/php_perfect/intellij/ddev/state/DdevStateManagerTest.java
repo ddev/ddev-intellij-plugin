@@ -328,6 +328,8 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
                 .thenReturn(fakeWslBinary.toString());
         Mockito.when(distribution.getWindowsPath("/usr/local/bin/ddev"))
                 .thenReturn(fakeWslBinary.toString());
+        Mockito.when(distribution.getWindowsPath("/missing/ddev"))
+                .thenReturn(fakeWslBinary.resolveSibling("missing-ddev-" + System.nanoTime()).toString());
 
         try {
             Assertions.assertTrue(DdevStateManagerImpl.isExistingBinary("/home/linuxbrew/.linuxbrew/bin/ddev", distribution));
