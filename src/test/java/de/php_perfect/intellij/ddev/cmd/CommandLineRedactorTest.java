@@ -22,11 +22,13 @@ final class CommandLineRedactorTest {
 
     @Test
     void redactsShortOptionsEnvAssignmentsAndComplexUrls() {
-        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "exec",
-                "-p", "short-pass",
+        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "exec", "--",
                 "MYSQL_PWD=env-secret",
                 "API_TOKEN=tok-123",
+                "API_KEY=key-456",
                 "APP_ENV=local",
+                "PWD=/var/www/html",
+                "mysql", "-uroot", "-pSECRET",
                 "mysql://admin:p@ss@word@127.0.0.1:3306/app",
                 "https://ghp_onlytoken@github.com/ddev/repo.git",
                 "https://example.com/no-creds");
@@ -34,14 +36,35 @@ final class CommandLineRedactorTest {
         final String description = CommandLineRedactor.describe(commandLine);
 
         assertThat(description)
-                .contains("-p <redacted>")
+                .contains("-p<redacted>")
                 .contains("MYSQL_PWD=<redacted>")
                 .contains("API_TOKEN=<redacted>")
+                .contains("API_KEY=<redacted>")
                 .contains("APP_ENV=local")
+                .contains("PWD=/var/www/html")
                 .contains("mysql://admin:<redacted>@127.0.0.1:3306/app")
                 .contains("https://<redacted>@github.com/ddev/repo.git")
                 .contains("https://example.com/no-creds")
-                .doesNotContain("short-pass", "env-secret", "tok-123", "p@ss@word", "ghp_onlytoken");
+                .doesNotContain("SECRET", "env-secret", "tok-123", "key-456", "p@ss@word", "ghp_onlytoken");
+    }
+
+    @Test
+    void doesNotOverRedactBenignFlagsOrVariables() {
+        final GeneralCommandLine docker = new GeneralCommandLine("docker", "run", "-p", "8080:80", "nginx");
+        assertThat(CommandLineRedactor.describe(docker)).isEqualTo("docker run -p 8080:80 nginx");
+
+        final GeneralCommandLine git = new GeneralCommandLine("git", "commit", "--author=Jane Doe", "--author", "Bob");
+        assertThat(CommandLineRedactor.describe(git)).contains("--author=Jane Doe", "--author Bob");
+
+        final GeneralCommandLine shell = new GeneralCommandLine("ddev", "exec", "--",
+                "mkdir -p \"$1\"; PWD=/var/www/html mysql -uroot -pSECRET app && sshpass -p ssh-secret ssh host");
+        final String shellDescription = CommandLineRedactor.describe(shell);
+        assertThat(shellDescription)
+                .contains("mkdir -p $1")
+                .contains("PWD=/var/www/html")
+                .contains("mysql -uroot -p<redacted> app")
+                .contains("sshpass -p <redacted> ssh host")
+                .doesNotContain("SECRET", "ssh-secret");
     }
 
     @Test
@@ -71,7 +94,7 @@ final class CommandLineRedactorTest {
         final GeneralCommandLine exec = new GeneralCommandLine("ddev", "exec", "-s", "web", "-d", "/var/www/html",
                 "--json-output=false", "-q", "--",
                 "PATH='/custom/bin':\"$PATH\" exec env 'APP_ENV=local' 'DB_PASSWORD=db-super-secret' 'API_TOKEN=tok-999' "
-                        + "'php' 'script.php' '--password=flag-secret' '--token' 'next-secret' '-p' 'short-secret' "
+                        + "'php' 'script.php' '--password=flag-secret' '--token' 'next-secret' '--dbpassword=suffix-secret' "
                         + "'https://user:url-secret@example.com/repo'");
 
         final String description = CommandLineRedactor.describe(exec);
@@ -82,9 +105,9 @@ final class CommandLineRedactorTest {
                 .contains("API_TOKEN=<redacted>")
                 .contains("--password=<redacted>")
                 .contains("--token <redacted>")
-                .contains("-p <redacted>")
+                .contains("--dbpassword=<redacted>")
                 .contains("https://user:<redacted>@example.com/repo")
-                .doesNotContain("db-super-secret", "tok-999", "flag-secret", "next-secret", "short-secret", "url-secret");
+                .doesNotContain("db-super-secret", "tok-999", "flag-secret", "next-secret", "suffix-secret", "url-secret");
     }
 
     @Test
