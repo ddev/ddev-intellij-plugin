@@ -19,9 +19,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -217,8 +218,14 @@ public final class CmsProjectInstaller {
     private static void mergeOrDiscardIgnoredEntry(@NotNull Path sourceEntry, @NotNull Path targetEntry,
                                                    @NotNull String fileName) throws IOException {
         if (".gitignore".equals(fileName) && Files.isRegularFile(sourceEntry) && Files.isRegularFile(targetEntry)) {
-            final LinkedHashSet<String> mergedLines = new LinkedHashSet<>(Files.readAllLines(targetEntry, StandardCharsets.UTF_8));
-            mergedLines.addAll(Files.readAllLines(sourceEntry, StandardCharsets.UTF_8));
+            final List<String> existingLines = Files.readAllLines(targetEntry, StandardCharsets.UTF_8);
+            final Set<String> seen = new HashSet<>(existingLines);
+            final List<String> mergedLines = new ArrayList<>(existingLines);
+            for (final String line : Files.readAllLines(sourceEntry, StandardCharsets.UTF_8)) {
+                if (!line.isBlank() && seen.add(line)) {
+                    mergedLines.add(line);
+                }
+            }
             Files.write(targetEntry, mergedLines, StandardCharsets.UTF_8);
         }
         deleteRecursively(sourceEntry);

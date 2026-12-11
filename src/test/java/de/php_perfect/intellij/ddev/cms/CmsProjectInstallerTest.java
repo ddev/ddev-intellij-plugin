@@ -85,14 +85,16 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
     @Test
     void mergesExistingGitignoreWhenMovingGeneratedContents() throws Exception {
         Files.createDirectories(this.projectRoot.resolve("generated"));
-        Files.writeString(this.projectRoot.resolve(".gitignore"), "/.idea/\n/vendor/\n");
-        Files.writeString(this.projectRoot.resolve("generated/.gitignore"), "/vendor/\n/node_modules/\n");
+        Files.writeString(this.projectRoot.resolve(".gitignore"),
+                "# local\n/.idea/\n\n# local\n/vendor/\n\n");
+        Files.writeString(this.projectRoot.resolve("generated/.gitignore"),
+                "/vendor/\n\n/node_modules/\n");
         Files.writeString(this.projectRoot.resolve("generated/index.php"), "<?php");
 
         CmsProjectInstaller.moveProjectContents(this.projectRoot, "generated");
 
         assertThat(Files.readAllLines(this.projectRoot.resolve(".gitignore")))
-                .containsExactly("/.idea/", "/vendor/", "/node_modules/");
+                .containsExactly("# local", "/.idea/", "", "# local", "/vendor/", "", "/node_modules/");
         assertThat(this.projectRoot.resolve("index.php")).hasContent("<?php");
         assertThat(this.projectRoot.resolve("generated")).doesNotExist();
     }
