@@ -231,4 +231,12 @@ final class WordPressImportReconcilerTest {
         assertThat(apply("https://example.com", "https://local.ddev.site", "https://example.com@other.test"))
                 .isEqualTo("https://example.com@other.test");
     }
+
+    @Test
+    void confinesBothUrlReplacementPassesToTheWordPressInstallation() {
+        final var commands = WordPressImportReconciler.buildSearchReplaceCommands(
+                "https://source.example.test", "https://target.example.test");
+        assertThat(commands).hasSize(2).allSatisfy(command ->
+                assertThat(command).contains("--all-tables-with-prefix").doesNotContain("--all-tables"));
+    }
 }

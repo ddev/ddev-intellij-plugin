@@ -358,7 +358,7 @@ public final class WordPressImportReconciler {
 
     private static @NotNull List<String> regexReplace(@NotNull String pattern, @NotNull String replace) {
         return List.of("wp", "search-replace", pattern, replace, "--regex", "--skip-columns=guid",
-                "--all-tables");
+                "--all-tables-with-prefix");
     }
 
     private static void runSequence(@NotNull Project project, @NotNull String binary,
