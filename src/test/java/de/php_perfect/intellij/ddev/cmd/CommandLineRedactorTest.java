@@ -135,4 +135,52 @@ final class CommandLineRedactorTest {
                 .contains("other@bar")
                 .doesNotContain("pass");
     }
+
+    @Test
+    void redactsWrappedDbCommandsZipKeysSubstitutionsAndDeepNesting() {
+        final GeneralCommandLine ddevWithoutDoubleDash = new GeneralCommandLine(
+                "ddev", "exec", "-s", "db", "mysql", "-uroot", "-pSECRET");
+        assertThat(CommandLineRedactor.describe(ddevWithoutDoubleDash))
+                .contains("mysql -uroot -p<redacted>")
+                .doesNotContain("SECRET");
+
+        final GeneralCommandLine sudoMysql = new GeneralCommandLine(
+                "sudo", "-u", "root", "mariadb-admin", "-pSECRET", "status");
+        assertThat(CommandLineRedactor.describe(sudoMysql))
+                .contains("mariadb-admin -p<redacted> status")
+                .doesNotContain("SECRET");
+
+        final GeneralCommandLine unzip = new GeneralCommandLine(
+                "unzip", "-P", "zip-secret", "archive.zip");
+        assertThat(CommandLineRedactor.describe(unzip))
+                .contains("unzip -P <redacted> archive.zip")
+                .doesNotContain("zip-secret");
+
+        final GeneralCommandLine unzipPipe = new GeneralCommandLine("unzip", "-p", "archive.zip");
+        assertThat(CommandLineRedactor.describe(unzipPipe)).isEqualTo("unzip -p archive.zip");
+
+        final GeneralCommandLine zipAttached = new GeneralCommandLine("zip", "-Pzip-secret", "out.zip", "file");
+        assertThat(CommandLineRedactor.describe(zipAttached))
+                .contains("zip -P<redacted> out.zip file")
+                .doesNotContain("zip-secret");
+
+        final GeneralCommandLine keys = new GeneralCommandLine(
+                "env", "APP_KEY=base64:secret-key", "php", "artisan", "--key", "flag-key");
+        assertThat(CommandLineRedactor.describe(keys))
+                .contains("APP_KEY=<redacted>", "--key <redacted>")
+                .doesNotContain("secret-key", "flag-key");
+
+        final GeneralCommandLine substitution = new GeneralCommandLine(
+                "bash", "-c", "OUT=$(mysql -uroot -pSECRET -e \"select 1\") 2>&1 | mysql -uroot -pPIPE");
+        assertThat(CommandLineRedactor.describe(substitution))
+                .contains("2>&1 | mysql -uroot -p<redacted>")
+                .contains("$(mysql -uroot -p<redacted>")
+                .doesNotContain("SECRET", "PIPE", "2> & 1", "\"|\"");
+
+        final GeneralCommandLine deeplyNested = new GeneralCommandLine(
+                "bash", "-c", "bash -c 'bash -c \"bash -c '\''bash -c --password=deep-secret'\''\"'");
+        assertThat(CommandLineRedactor.describe(deeplyNested))
+                .contains("<redacted>")
+                .doesNotContain("deep-secret");
+    }
 }

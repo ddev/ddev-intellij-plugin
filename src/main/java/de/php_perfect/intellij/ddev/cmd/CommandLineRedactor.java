@@ -16,12 +16,16 @@ public final class CommandLineRedactor {
     private static final Set<String> SHELL_COMMAND_FLAGS = Set.of("-c", "-lc", "-ic", "-lic");
     private static final Set<String> COMMAND_SEPARATORS = Set.of(";", "&&", "||", "|", "&");
     private static final Set<String> COMMAND_WRAPPERS = Set.of("env", "exec", "sudo", "command", "nohup", "nice", "time");
-    private static final Set<String> PASSWORD_SHORT_P_COMMANDS = Set.of(
-            "mysql", "mariadb", "mysqldump", "mariadb-dump", "mysqladmin", "mysqlimport",
-            "sshpass", "7z", "7za", "unzip", "zip"
+    private static final Set<String> WRAPPER_VALUE_OPTIONS = Set.of(
+            "-s", "-d", "-u", "-g", "-C", "-h", "-p", "--service", "--dir", "--user", "--group", "--chdir"
     );
+    private static final Set<String> PASSWORD_SHORT_P_COMMANDS = Set.of(
+            "mysql", "mariadb", "mysqldump", "mariadb-dump", "mysqladmin", "mariadb-admin",
+            "mysqlimport", "mariadb-import", "sshpass", "7z", "7za"
+    );
+    private static final Set<String> PASSWORD_UPPER_P_COMMANDS = Set.of("unzip", "zip");
     private static final Set<String> SENSITIVE_KEY_SEGMENTS = Set.of(
-            "password", "passwd", "pass", "passphrase", "secret", "token", "apikey",
+            "password", "passwd", "pass", "passphrase", "secret", "token", "apikey", "key",
             "credential", "credentials", "authorization", "auth"
     );
     private static final List<String> SENSITIVE_KEY_SUFFIXES = List.of(
@@ -45,6 +49,7 @@ public final class CommandLineRedactor {
         boolean redactNext = false;
         boolean nextIsShellCommand = false;
         boolean afterDoubleDash = false;
+        boolean skipNextCommandArg = false;
 
         for (int i = 0; i < tokens.size(); i++) {
             final String token = tokens.get(i);
@@ -57,35 +62,53 @@ public final class CommandLineRedactor {
             } else if (COMMAND_SEPARATORS.contains(token)) {
                 currentCommand = null;
                 afterDoubleDash = false;
+                skipNextCommandArg = false;
                 result.add(token);
             } else if ("--".equals(token)) {
                 afterDoubleDash = true;
                 currentCommand = null;
+                skipNextCommandArg = false;
                 result.add(token);
             } else if (!afterDoubleDash && SHELL_COMMAND_FLAGS.contains(token)) {
                 nextIsShellCommand = true;
                 result.add(token);
-            } else if (isTrailingShellCommand(afterDoubleDash, i, tokens.size(), depth, token)) {
+            } else if (isTrailingShellCommand(afterDoubleDash, i, tokens.size(), token)) {
                 result.add(redactShellCommand(token, depth));
             } else {
-                currentCommand = updateCurrentCommand(currentCommand, token);
-                final String redacted = redactSingleToken(token, currentCommand);
-                if (redacted != null) {
-                    result.add(redacted);
-                } else if (isSensitiveOption(token, currentCommand)) {
-                    result.add(token);
-                    redactNext = true;
-                } else {
-                    result.add(redactUrlCredentials(token));
+                final boolean wasOptionArg = skipNextCommandArg;
+                skipNextCommandArg = !wasOptionArg && isWrapperOptionWithValue(currentCommand, token);
+                if (!wasOptionArg) {
+                    currentCommand = updateCurrentCommand(currentCommand, token);
                 }
+                redactNext = appendRedactedToken(result, token, currentCommand, depth);
             }
         }
         return result;
     }
 
-    private static boolean isTrailingShellCommand(boolean afterDoubleDash, int index, int size, int depth,
-                                                  @NotNull String token) {
-        return afterDoubleDash && index == size - 1 && depth < MAX_SHELL_DEPTH && looksLikeShellCommand(token);
+    private static boolean appendRedactedToken(@NotNull List<String> result, @NotNull String token,
+                                               String currentCommand, int depth) {
+        final String redacted = redactSingleToken(token, currentCommand);
+        if (redacted != null) {
+            result.add(redacted);
+            return false;
+        }
+        if (isSensitiveOption(token, currentCommand)) {
+            result.add(token);
+            return true;
+        }
+        result.add(redactCommandSubstitutions(redactUrlCredentials(token), depth));
+        return false;
+    }
+
+    private static boolean isWrapperOptionWithValue(String currentCommand, @NotNull String token) {
+        return currentCommand != null
+                && (COMMAND_WRAPPERS.contains(currentCommand) || "ddev".equals(currentCommand))
+                && WRAPPER_VALUE_OPTIONS.contains(token);
+    }
+
+    private static boolean isTrailingShellCommand(boolean afterDoubleDash, int index, int size, @NotNull String token) {
+        return afterDoubleDash && index == size - 1 && looksLikeShellCommand(token);
     }
 
     private static String updateCurrentCommand(String currentCommand, @NotNull String token) {
@@ -112,6 +135,9 @@ public final class CommandLineRedactor {
         if (isShortPasswordCommand(currentCommand) && token.startsWith("-p") && token.length() > 2) {
             return "-p" + REDACTED;
         }
+        if (isUpperPasswordCommand(currentCommand) && token.startsWith("-P") && token.length() > 2) {
+            return "-P" + REDACTED;
+        }
         return null;
     }
 
@@ -119,15 +145,80 @@ public final class CommandLineRedactor {
         return currentCommand != null && PASSWORD_SHORT_P_COMMANDS.contains(currentCommand);
     }
 
+    private static boolean isUpperPasswordCommand(String currentCommand) {
+        return currentCommand != null && PASSWORD_UPPER_P_COMMANDS.contains(currentCommand);
+    }
+
     private static @NotNull String redactShellCommand(@NotNull String command, int depth) {
         if (depth >= MAX_SHELL_DEPTH) {
-            return redactUrlCredentials(command);
+            return REDACTED;
         }
         final List<String> innerTokens = tokenizePosixShell(command);
         if (innerTokens.isEmpty()) {
             return command;
         }
-        return ParametersListUtil.join(redactTokens(innerTokens, null, depth + 1));
+        return joinShellTokens(redactTokens(innerTokens, null, depth + 1));
+    }
+
+    private static @NotNull String joinShellTokens(@NotNull List<String> tokens) {
+        final StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < tokens.size(); i++) {
+            if (i > 0) {
+                joined.append(' ');
+            }
+            final String token = tokens.get(i);
+            joined.append(COMMAND_SEPARATORS.contains(token) ? token : ParametersListUtil.join(List.of(token)));
+        }
+        return joined.toString();
+    }
+
+    private static @NotNull String redactCommandSubstitutions(@NotNull String token, int depth) {
+        int start = token.indexOf("$(");
+        if (start < 0) {
+            return token;
+        }
+        final StringBuilder result = new StringBuilder(token.length());
+        int cursor = 0;
+        while (start >= 0) {
+            final int end = findClosingParen(token, start + 2);
+            if (end < 0) {
+                break;
+            }
+            result.append(token, cursor, start + 2);
+            result.append(redactShellCommand(token.substring(start + 2, end), depth));
+            result.append(')');
+            cursor = end + 1;
+            start = token.indexOf("$(", cursor);
+        }
+        result.append(token, cursor, token.length());
+        return result.toString();
+    }
+
+    private static int findClosingParen(@NotNull String text, int start) {
+        int depth = 1;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        for (int i = start; i < text.length(); i++) {
+            final char ch = text.charAt(i);
+            if (inSingle) {
+                inSingle = ch != '\'';
+            } else if (inDouble) {
+                if (ch == '\\' && i + 1 < text.length()) {
+                    i++;
+                } else if (ch == '"') {
+                    inDouble = false;
+                }
+            } else if (ch == '\'') {
+                inSingle = true;
+            } else if (ch == '"') {
+                inDouble = true;
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static boolean looksLikeShellCommand(@NotNull String token) {
@@ -164,7 +255,7 @@ public final class CommandLineRedactor {
                 }
             } else if (Character.isWhitespace(ch)) {
                 inToken = flushToken(tokens, current, inToken);
-            } else if (isShellOperatorChar(ch)) {
+            } else if (isShellOperatorAt(command, i, current)) {
                 inToken = flushToken(tokens, current, inToken);
                 i = consumeShellOperator(command, i, tokens);
             } else if (ch == '\'') {
@@ -205,6 +296,13 @@ public final class CommandLineRedactor {
 
     private static int consumeUnquotedChar(@NotNull String command, int index, @NotNull StringBuilder current) {
         final char ch = command.charAt(index);
+        if (ch == '$' && index + 1 < command.length() && command.charAt(index + 1) == '(') {
+            final int end = findClosingParen(command, index + 2);
+            if (end >= 0) {
+                current.append(command, index, end + 1);
+                return end;
+            }
+        }
         if (ch == '\\' && index + 1 < command.length()) {
             current.append(command.charAt(index + 1));
             return index + 1;
@@ -213,8 +311,21 @@ public final class CommandLineRedactor {
         return index;
     }
 
-    private static boolean isShellOperatorChar(char ch) {
-        return ch == ';' || ch == '|' || ch == '&';
+    private static boolean isShellOperatorAt(@NotNull String command, int index, @NotNull StringBuilder current) {
+        final char ch = command.charAt(index);
+        if (ch == ';' || ch == '|') {
+            return true;
+        }
+        if (ch != '&') {
+            return false;
+        }
+        if (!current.isEmpty()) {
+            final char prev = current.charAt(current.length() - 1);
+            if (prev == '>' || prev == '<') {
+                return false;
+            }
+        }
+        return index + 1 >= command.length() || command.charAt(index + 1) != '>';
     }
 
     private static int consumeShellOperator(@NotNull String command, int index, @NotNull List<String> tokens) {
@@ -247,6 +358,9 @@ public final class CommandLineRedactor {
     private static boolean isSensitiveOption(@NotNull String parameter, String currentCommand) {
         if ("-p".equals(parameter)) {
             return isShortPasswordCommand(currentCommand);
+        }
+        if ("-P".equals(parameter)) {
+            return isUpperPasswordCommand(currentCommand);
         }
         return parameter.indexOf('=') < 0 && parameter.startsWith("--") && isSensitiveKey(parameter);
     }
@@ -290,23 +404,15 @@ public final class CommandLineRedactor {
     }
 
     private static boolean hasSensitiveSegment(@NotNull List<String> segments, boolean isOption) {
-        for (int i = 0; i < segments.size(); i++) {
-            final String segment = segments.get(i);
+        for (String segment : segments) {
             if (SENSITIVE_KEY_SEGMENTS.contains(segment)) {
                 return true;
             }
             if ("pwd".equals(segment) && (isOption || segments.size() > 1)) {
                 return true;
             }
-            if ("key".equals(segment) && i > 0 && isKeyPrefix(segments.get(i - 1))) {
-                return true;
-            }
         }
         return false;
-    }
-
-    private static boolean isKeyPrefix(@NotNull String prefix) {
-        return "api".equals(prefix) || "private".equals(prefix) || "access".equals(prefix) || "secret".equals(prefix);
     }
 
     private static boolean hasSensitiveSuffix(@NotNull String normalized) {
