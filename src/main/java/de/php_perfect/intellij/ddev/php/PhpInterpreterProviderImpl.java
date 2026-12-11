@@ -28,7 +28,9 @@ import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider {
     private static final String LEGACY_INTERPRETER_NAME = "DDEV";
@@ -53,15 +55,28 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && indexEntry.hashEquals(hash)
                 && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
-            this.setDefaultIfNeeded(interpreter, null, false);
-            this.updateComposerInterpreterIfNeeded(interpreter, null, false);
+            final String current = interpreter.getName();
+            final String preferred = current == null || current.isBlank() ? name : current;
+            final String unique = displayName(interpretersManager, interpreter, preferred);
+            final boolean renamed = !unique.equals(current);
+            if (renamed) {
+                interpreter.setName(unique);
+                this.loadPhpInfo(interpreter);
+            }
+            this.setDefaultIfNeeded(interpreter, renamed ? current : null, false);
+            this.updateComposerInterpreterIfNeeded(interpreter, renamed ? current : null, false);
             return;
         }
 
         LOG.debug(String.format("Updating PHP interpreter configuration %s", name));
 
         if (interpreter == null) {
-            interpreter = interpretersManager.findInterpreter(LEGACY_INTERPRETER_NAME);
+            final PhpInterpreter legacy = interpretersManager.findInterpreter(LEGACY_INTERPRETER_NAME);
+            // A configured local PHP executable can also have the display name DDEV.
+            if (legacy != null && legacy.isProjectLevel() && (isDdevCredentials(legacy)
+                    || legacy.getHomePath() == null || legacy.getHomePath().isBlank())) {
+                interpreter = legacy;
+            }
         }
 
         final String previousName = interpreter != null ? interpreter.getName() : null;
@@ -75,7 +90,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
             interpretersManager.setInterpreters(interpreters);
         }
 
-        this.updateInterpreter(interpreter, interpreterConfig);
+        this.updateInterpreter(interpreter, interpreterConfig, displayName(interpretersManager, interpreter, name));
         this.loadPhpInfo(interpreter);
         this.setDefaultIfNeeded(interpreter, previousName, isFirstTimeSetup);
         this.updateComposerInterpreterIfNeeded(interpreter, previousName, isFirstTimeSetup);
@@ -83,6 +98,27 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
         managedConfigurationIndex.set(interpreter.getId(), DdevInterpreterConfig.class, hash);
         DdevNotifier.getInstance(project).notifyPhpInterpreterUpdated(interpreterConfig.phpVersion());
+    }
+
+    // Both the project interpreter and Composer resolve by display name. Credentials must
+    // retain the actual DDEV project name, even when a local or global interpreter has it.
+    private static @NotNull String displayName(@NotNull PhpInterpretersManagerImpl manager,
+                                                @NotNull PhpInterpreter managed, @NotNull String preferred) {
+        final Set<String> occupied = new HashSet<>();
+        for (PhpInterpreter other : manager.getInterpreters()) {
+            if (!managed.getId().equals(other.getId())) {
+                occupied.add(other.getName());
+            }
+        }
+        if (!occupied.contains(preferred)) {
+            return preferred;
+        }
+        final String base = preferred + " (DDEV)";
+        String candidate = base;
+        for (int suffix = 2; occupied.contains(candidate); suffix++) {
+            candidate = base + " " + suffix;
+        }
+        return candidate;
     }
 
     private static boolean isDdevCredentials(@NotNull PhpInterpreter interpreter) {
@@ -144,10 +180,11 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && exec.getExecutablePath().isBlank();
     }
 
-    private void updateInterpreter(@NotNull PhpInterpreter interpreter, @NotNull DdevInterpreterConfig interpreterConfig) {
+    private void updateInterpreter(@NotNull PhpInterpreter interpreter, @NotNull DdevInterpreterConfig interpreterConfig,
+                                   @NotNull String displayName) {
         final DdevCredentialsHolder credentials = new DdevCredentialsHolder(interpreterConfig.name());
         final PhpRemoteSdkAdditionalData sdkData = this.buildSdkAdditionalData(interpreter, interpreterConfig, credentials);
-        interpreter.setName(interpreterConfig.name());
+        interpreter.setName(displayName);
         interpreter.setPhpSdkAdditionalData(sdkData);
         interpreter.setHomePath(sdkData.getSdkId());
     }
