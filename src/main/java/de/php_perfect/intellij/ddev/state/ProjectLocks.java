@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -14,6 +15,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.UUID;
 
 /**
  * Records which IDE windows share an IDE-auto-started DDEV project session, across all JetBrains
@@ -57,8 +59,26 @@ record ProjectLocks(@NotNull Path locksDirectory) {
         return base.resolve(PLUGIN_CACHE_DIR).resolve(LOCKS_DIR);
     }
 
+    private static final Key<String> WINDOW_ID = Key.create("ddev.autoStart.windowId");
+
+    // A location hash is shared by a closing window and a new window opened at the same path.
+    static synchronized @NotNull String windowId(@NotNull Project project) {
+        String id = project.getUserData(WINDOW_ID);
+        if (id == null) {
+            id = UUID.randomUUID().toString();
+            project.putUserData(WINDOW_ID, id);
+        }
+        return id;
+    }
+
+    static synchronized @NotNull String detachWindow(@NotNull Project project) {
+        final String id = windowId(project);
+        project.putUserData(WINDOW_ID, null);
+        return id;
+    }
+
     void acquire(@NotNull String projectKey, @NotNull Project project) {
-        this.acquire(projectKey, project.getLocationHash(), ProcessHandle.current().pid());
+        this.acquire(projectKey, windowId(project), ProcessHandle.current().pid());
     }
 
     /**
@@ -67,7 +87,7 @@ record ProjectLocks(@NotNull Path locksDirectory) {
      * (e.g. the user started DDEV manually outside the IDE).
      */
     boolean joinIfActive(@NotNull String projectKey, @NotNull Project project) {
-        return this.joinIfActive(projectKey, project.getLocationHash(), ProcessHandle.current().pid());
+        return this.joinIfActive(projectKey, windowId(project), ProcessHandle.current().pid());
     }
 
     boolean joinIfActive(@NotNull String projectKey, @NotNull String window, long pid) {

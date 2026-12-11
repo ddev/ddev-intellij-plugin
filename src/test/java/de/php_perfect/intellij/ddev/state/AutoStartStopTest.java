@@ -303,4 +303,27 @@ final class AutoStartStopTest extends BasePlatformTestCase {
                 status == null ? null : Description.builder().name("my-site").status(status).build());
         return state;
     }
+
+    @Test
+    void reopenedProjectKeepsItsLock() {
+        var locks = new ProjectLocks(this.locksDir);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
+        State running =
+                DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING)
+                        .getState();
+        Mockito.when(running.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        Mockito.when(running.getDescription())
+                .thenReturn(Description.builder().name("my-site").status(Description.Status.RUNNING).build());
+        var key = "ddev:my-site";
+        locks.acquire(key, getProject());
+        getProject().putUserData(AutoStartStop.ACQUIRED_LOCK_KEY, key);
+        List<GeneralCommandLine> launched = new ArrayList<>();
+        List<Runnable> pending = new ArrayList<>();
+        new AutoStartStop.StopListener(locks, launched::add, pending::add).projectClosing(getProject());
+        // Even a reused Project instance needs its own lock on reopening.
+        assertThat(locks.joinIfActive(key, getProject())).isTrue();
+        pending.getFirst().run();
+        assertThat(launched).isEmpty();
+        assertThat(locks.joinIfActive(key, "other", ProcessHandle.current().pid())).isTrue();
+    }
 }

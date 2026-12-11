@@ -114,7 +114,7 @@ public final class AutoStartStop {
                 // A reload can point the same window at a different DDEV project.
                 this.project.putUserData(ACQUIRED_LOCK_KEY, null);
                 this.project.putUserData(AUTO_START_LAUNCHED, null);
-                this.locks.releaseAndCheckInUse(acquiredKey, this.project.getLocationHash());
+                this.locks.releaseAndCheckInUse(acquiredKey, ProjectLocks.windowId(this.project));
             }
             if (this.project.getUserData(ACQUIRED_LOCK_KEY) == null && this.locks.joinIfActive(key, this.project)) {
                 this.project.putUserData(ACQUIRED_LOCK_KEY, key);
@@ -212,7 +212,7 @@ public final class AutoStartStop {
                     && lockKey.equals(lockKey(description, projectRoot))
                     && (status == Description.Status.RUNNING || status == Description.Status.STARTING || startInFlight)
                     && !isUsedByAnotherOpenProject(project, lockKey);
-            final String window = project.getLocationHash();
+            final String window = ProjectLocks.detachWindow(project);
 
             ensureShutdownHookRegistered();
             final CompletableFuture<Void> stopTask = new CompletableFuture<>();
@@ -229,6 +229,10 @@ public final class AutoStartStop {
                             .withWorkDirectory(projectRoot)
                             .withEnvironment("DDEV_NONINTERACTIVE", "true");
 
+                    // A replacement may have opened while this close was queued.
+                    if (isUsedByAnotherOpenProject(project, lockKey)) {
+                        return;
+                    }
                     // The stop outlives the IDE window, so it runs without a console or process handler.
                     try {
                         this.launcher.launch(commandLine);
