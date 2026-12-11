@@ -93,8 +93,12 @@ final class DdevProjectRootTest {
         final String expectedRoot = FileUtil.toSystemIndependentName(projectRoot.toString());
         assertThat(DdevProjectRoot.refresh(project)).isEqualTo(expectedRoot);
         assertThat(DdevProjectRoot.of(project)).isEqualTo(expectedRoot);
-        // Second refresh hits the fast path when cached config.yaml still exists
-        assertThat(DdevProjectRoot.refresh(project)).isEqualTo(expectedRoot);
+
+        // Creating a nested .ddev/config.yaml inside sub overrides the cached ancestor root on refresh.
+        Files.createDirectories(sub.resolve(".ddev"));
+        Files.writeString(sub.resolve(".ddev/config.yaml"), "name: sub-site\n");
+        assertThat(DdevProjectRoot.refresh(project)).isEqualTo(expectedSub);
+        assertThat(DdevProjectRoot.of(project)).isEqualTo(expectedSub);
     }
 
     @Test

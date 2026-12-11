@@ -44,17 +44,13 @@ public final class DdevProjectRoot {
     }
 
     /**
-     * Re-validates the cached project root on a background thread and atomically updates the cache
+     * Re-scans the project root on a background thread and atomically updates the cache
      * so hot-path readers never observe a cache miss or perform ancestor walks.
      */
     public static @Nullable String refresh(@NotNull Project project) {
         final String basePath = project.getBasePath();
         if (basePath == null) {
             return null;
-        }
-        final CachedRoot cached = project.getUserData(CACHE_KEY);
-        if (cached != null && cached.basePath().equals(basePath) && hasConfigFile(cached.resolvedRoot())) {
-            return cached.resolvedRoot();
         }
         final String resolved = find(basePath);
         project.putUserData(CACHE_KEY, new CachedRoot(basePath, resolved));
@@ -89,17 +85,6 @@ public final class DdevProjectRoot {
         }
 
         return normalizedBase;
-    }
-
-    private static boolean hasConfigFile(@NotNull String directory) {
-        if (directory.isBlank()) {
-            return false;
-        }
-        try {
-            return Files.isRegularFile(Path.of(directory).resolve(CONFIG_FILE));
-        } catch (InvalidPathException ignored) {
-            return false;
-        }
     }
 
     private static @Nullable Path resolveUserHome() {
