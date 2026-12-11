@@ -19,6 +19,8 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.Consumer;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
+import de.php_perfect.intellij.ddev.cmd.DatabaseTarget;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Snapshot;
@@ -88,7 +90,8 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void clearSnapshotsActionRespectsConfirmation() {
+    void clearSnapshotsActionRespectsConfirmation() throws Exception {
+        DdevStateStub.configure(getProject(), getTestRootDisposable());
         final DdevClearSnapshotsAction action = new DdevClearSnapshotsAction();
 
         TestDialogManager.setTestDialog(TestDialog.NO);
@@ -97,7 +100,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         TestDialogManager.setTestDialog(TestDialog.YES);
         action.actionPerformed(event(action));
-        Mockito.verify(this.runner).clearSnapshots(getProject());
+        Mockito.verify(this.runner).clearSnapshots(getProject(), DatabaseTarget.capture(getProject(), null), null);
     }
 
     @Test
@@ -113,7 +116,12 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
     @Test
     void runningActionsActiveOnlyWhenRunning() {
-        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        assertThat(new DdevImportDatabaseAction().isActive(getProject())).isFalse();
+        assertThat(new DdevOpenDatabaseAction().isActive(getProject())).isFalse();
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
+                .databaseInfo(new DatabaseInfo(DatabaseInfo.Type.MARIADB, "11.8", 3306, "db", "db", "db", "db", 33060))
+                .build());
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isTrue();
         assertThat(new DdevRestoreSnapshotAction().isActive(getProject())).isTrue();
         assertThat(new DdevImportDatabaseAction().isActive(getProject())).isTrue();
@@ -157,8 +165,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
         final Snapshot snap = new Snapshot("snap-restore", "2026-01-01T00:00:00Z");
         final String root = de.php_perfect.intellij.ddev.util.DdevProjectRoot.of(getProject());
-        final Path config = java.nio.file.Files.createDirectories(Path.of(root, ".ddev")).resolve("config.yaml");
-        java.nio.file.Files.writeString(config, "name: example");
+        final Path config = DdevStateStub.writeConfig(getProject(), getTestRootDisposable());
         Mockito.when(this.ddev.listSnapshots(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq(root)))
                 .thenReturn(List.of(snap));
 
@@ -186,7 +193,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(snap);
-        Mockito.verify(this.runner).restoreSnapshot(getProject(), root, "snap-restore");
+        Mockito.verify(this.runner).restoreSnapshot(getProject(), DatabaseTarget.capture(getProject(), null), snap);
 
         // Also test delete action chooser flow (declined & confirmed)
         TestDialogManager.setTestDialog(TestDialog.NO);
@@ -198,17 +205,17 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(snap);
-        Mockito.verify(this.runner).deleteSnapshot(getProject(), root, "snap-restore");
+        Mockito.verify(this.runner).deleteSnapshot(getProject(), DatabaseTarget.capture(getProject(), null), snap);
 
         java.nio.file.Files.delete(config);
         callbackCaptor.getValue().consume(snap);
         Mockito.verify(this.runner, Mockito.times(1)).deleteSnapshot(Mockito.any(), Mockito.any(), Mockito.any());
 
         // Empty snapshot list shows info dialog without creating popup
-        Mockito.when(this.ddev.listSnapshots(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("/empty")))
-                .thenReturn(List.of());
+        DdevStateStub.writeConfig(getProject(), getTestRootDisposable());
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject(), root)).thenReturn(List.of());
         TestDialogManager.setTestDialog(TestDialog.OK);
-        SnapshotChooser.restore(getProject(), "ddev", "/empty");
+        SnapshotChooser.restore(getProject(), "ddev", root);
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }
 
@@ -234,7 +241,8 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void exportDatabaseActionDelegatesChosenFileToRunner() {
+    void exportDatabaseActionDelegatesChosenFileToRunner() throws Exception {
+        DdevStateStub.configure(getProject(), getTestRootDisposable());
         final FileChooserFactory factory = Mockito.mock(FileChooserFactory.class);
         final FileSaverDialog dialog = Mockito.mock(FileSaverDialog.class);
         final File target = this.tempDir.resolve("export.sql.gz").toFile();
@@ -246,18 +254,19 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         final DdevExportDatabaseAction action = new DdevExportDatabaseAction();
         action.actionPerformed(event(action));
 
-        Mockito.verify(this.runner).exportDatabase(getProject(), target.getAbsolutePath());
+        Mockito.verify(this.runner).exportDatabase(getProject(), DatabaseTarget.capture(getProject(), null), target.getAbsolutePath());
     }
 
     @Test
-    void importDatabaseRequiresConfirmationBeforeRunning() {
+    void importDatabaseRequiresConfirmationBeforeRunning() throws Exception {
+        DdevStateStub.configure(getProject(), getTestRootDisposable());
         TestDialogManager.setTestDialog(TestDialog.NO);
-        DdevImportDatabaseAction.confirmAndImport(getProject(), "dump.sql.gz", "/tmp/dump.sql.gz");
+        DdevImportDatabaseAction.confirmAndImport(getProject(), DatabaseTarget.capture(getProject(), null), "/tmp/dump.sql.gz");
         Mockito.verifyNoInteractions(this.runner);
 
         TestDialogManager.setTestDialog(TestDialog.YES);
-        DdevImportDatabaseAction.confirmAndImport(getProject(), "dump.sql.gz", "/tmp/dump.sql.gz");
-        Mockito.verify(this.runner).importDatabase(getProject(), "/tmp/dump.sql.gz");
+        DdevImportDatabaseAction.confirmAndImport(getProject(), DatabaseTarget.capture(getProject(), null), "/tmp/dump.sql.gz");
+        Mockito.verify(this.runner).importDatabase(getProject(), DatabaseTarget.capture(getProject(), null), "/tmp/dump.sql.gz");
     }
 
     @Test
@@ -286,5 +295,84 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
     private AnActionEvent event(DdevRunAction action) {
         return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
+    }
+
+    @Test
+    void reviewAmbiguousNamesCannotBeSelected() throws Exception {
+        final Snapshot first = new Snapshot("duplicate", "2026-01-02T00:00:00Z");
+        final Snapshot second = new Snapshot("duplicate", "2026-01-01T00:00:00Z");
+        final Snapshot unique = new Snapshot("unique", "2026-01-01T00:00:00Z");
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject(), null)).thenReturn(List.of(first, second, unique));
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", null)).containsExactly(unique);
+    }
+
+    @Test
+    void reviewCancelClearSnapshotsWhenConfigChanges() throws Exception {
+        this.changeDuringConfirmation(() -> new DdevClearSnapshotsAction().run(getProject()), java.nio.file.Files::delete);
+    }
+
+    @Test
+    void reviewCancelDeleteWhenConfigChanges() throws Exception {
+        this.changeDuringConfirmation(() -> DdevDeleteAction.confirmAndDelete(getProject()), config -> {
+            final var timestamp = java.nio.file.Files.getLastModifiedTime(config);
+            java.nio.file.Files.writeString(config, "name: another\n");
+            java.nio.file.Files.setLastModifiedTime(config, timestamp);
+        });
+    }
+
+    @Test
+    void reviewCancelImportWhenConfigChanges() throws Exception {
+        this.changeDuringConfirmation(() -> DdevImportDatabaseAction.confirmAndImport(getProject(), DatabaseTarget.capture(getProject(), null), "/tmp/test.sql"),
+                java.nio.file.Files::delete);
+    }
+
+    @Test
+    void changingAnOverrideInvalidatesImport() throws Exception {
+        this.changeDuringConfirmation(() -> DdevImportDatabaseAction.confirmAndImport(getProject(), DatabaseTarget.capture(getProject(), null), "/tmp/test.sql"),
+                config -> java.nio.file.Files.writeString(config.resolveSibling("config.local.yaml"), "name: another\n"));
+    }
+
+    @Test
+    void changingBinaryInvalidatesClear() throws Exception {
+        this.changeDuringConfirmation(() -> new DdevClearSnapshotsAction().run(getProject()), config ->
+                Mockito.when(de.php_perfect.intellij.ddev.state.DdevStateManager.getInstance(getProject()).getState()
+                        .getDdevBinary()).thenReturn("another-ddev"));
+    }
+
+    @Test
+    void changingBackupPolicyInvalidatesDelete() throws Exception {
+        final var settings = DdevSettingsState.getInstance(getProject());
+        final boolean original = settings.omitSnapshotOnDelete;
+        try {
+            this.changeDuringConfirmation(() -> DdevDeleteAction.confirmAndDelete(getProject()),
+                    config -> settings.omitSnapshotOnDelete = !original);
+        } finally {
+            settings.omitSnapshotOnDelete = original;
+        }
+    }
+
+    private interface Change {
+        void apply(Path config) throws java.io.IOException;
+    }
+
+    private void changeDuringConfirmation(Runnable action, Change change) throws Exception {
+        final Path config = DdevStateStub.configure(getProject(), getTestRootDisposable());
+        final var dialogs = new java.util.ArrayList<String>();
+        TestDialogManager.setTestDialog(message -> {
+            dialogs.add(message);
+            if (dialogs.size() == 1) {
+                try {
+                    change.apply(config);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            return 0;
+        });
+        action.run();
+        assertThat(dialogs).hasSize(2);
+        assertThat(dialogs.getFirst()).contains(com.intellij.openapi.util.io.FileUtil.toSystemIndependentName(getProject().getBasePath()));
+        assertThat(dialogs.getLast()).contains("could not be verified");
+        Mockito.verifyNoInteractions(this.runner);
     }
 }

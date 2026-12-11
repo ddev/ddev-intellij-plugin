@@ -3,12 +3,12 @@ package de.php_perfect.intellij.ddev.dbmanager;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowManager;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.DatabaseTarget;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -77,6 +77,7 @@ public final class DatabaseOpener {
 
     static void openAddOn(@NotNull Project project, @Nullable String projectName, @Nullable String workingDirectory,
                           @NotNull DatabaseManager manager, boolean offerInstall, @NotNull Consumer<String> urlOpener) {
+        final DatabaseTarget target = DatabaseTarget.capture(project, workingDirectory);
         final Description description = describe(project, projectName);
 
         if (description == null) {
@@ -92,7 +93,7 @@ public final class DatabaseOpener {
         }
 
         final String name = description.getName();
-        if (!offerInstall || name == null) {
+        if (!offerInstall || name == null || target == null) {
             return;
         }
 
@@ -100,16 +101,14 @@ public final class DatabaseOpener {
             if (project.isDisposed()) {
                 return;
             }
-            if (!MessageDialogBuilder.yesNo(
-                    DdevIntegrationBundle.message("database.addOn.install.title", manager.label()),
-                    DdevIntegrationBundle.message("database.addOn.install.message", manager.label(), name)
-            ).ask(project)) {
+            if (!target.confirm(project, DdevIntegrationBundle.message("database.addOn.install.title", manager.label()),
+                    DdevIntegrationBundle.message("database.addOn.install.message", manager.label(), name))) {
                 return;
             }
 
             final DdevRunner runner = DdevRunner.getInstance();
-            runner.installAddOn(project, workingDirectory, Objects.requireNonNull(manager.addOn()),
-                    () -> runner.restartProject(project, name, () -> ApplicationManager.getApplication().executeOnPooledThread(
+            runner.installAddOn(project, target, Objects.requireNonNull(manager.addOn()),
+                    () -> runner.restartDatabaseProject(project, target, () -> ApplicationManager.getApplication().executeOnPooledThread(
                             () -> openAddOn(project, name, workingDirectory, manager, false, urlOpener))));
         });
     }

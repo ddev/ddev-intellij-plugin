@@ -12,7 +12,7 @@ import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
+import de.php_perfect.intellij.ddev.cmd.DatabaseTarget;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -35,6 +35,7 @@ final class DdevRunActionTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
+        DdevStateStub.configure(getProject(), getTestRootDisposable());
         this.runner = Mockito.mock(DdevRunner.class);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevRunner.class, this.runner, getTestRootDisposable());
         TestDialogManager.setTestDialog(TestDialog.YES);
@@ -56,7 +57,7 @@ final class DdevRunActionTest extends BasePlatformTestCase {
                 runAction("restart", DdevRestartAction::new, DdevRunner::restart),
                 runAction("stop", DdevStopAction::new, DdevRunner::stop),
                 runAction("power off", DdevPowerOffAction::new, DdevRunner::powerOff),
-                runAction("delete", DdevDeleteAction::new, (runner, project) -> runner.delete(project, DdevProjectRoot.of(project))),
+                runAction("delete", DdevDeleteAction::new, (runner, project) -> runner.delete(project, DatabaseTarget.capture(project, null), DatabaseTarget.DeleteOptions.from(project))),
                 runAction("share", DdevShareAction::new, DdevRunner::share),
                 runAction("config", DdevConfigAction::new, DdevRunner::config)
         );

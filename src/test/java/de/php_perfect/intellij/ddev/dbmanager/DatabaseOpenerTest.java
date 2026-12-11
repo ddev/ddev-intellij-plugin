@@ -10,6 +10,7 @@ import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
+import de.php_perfect.intellij.ddev.cmd.DatabaseTarget;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
@@ -106,6 +107,7 @@ final class DatabaseOpenerTest extends BasePlatformTestCase {
 
     @Test
     void openAddOnOffersInstallWhenServiceIsMissingAndConfirmed() throws Exception {
+        final String root = DdevStateStub.configure(getProject(), getTestRootDisposable()).getParent().getParent().toString();
         TestDialogManager.setTestDialog(TestDialog.YES);
         final Description description = Description.builder()
                 .name("my-site")
@@ -114,11 +116,12 @@ final class DatabaseOpenerTest extends BasePlatformTestCase {
         Mockito.when(this.ddev.describeProject(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("my-site")))
                 .thenReturn(description);
 
-        DatabaseOpener.openAddOn(getProject(), "my-site", "/tmp/site", DatabaseManager.ADMINER, true, url -> {
+        DatabaseOpener.openAddOn(getProject(), "my-site", root, DatabaseManager.ADMINER, true, url -> {
         });
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
 
-        Mockito.verify(this.runner).installAddOn(Mockito.eq(getProject()), Mockito.eq("/tmp/site"),
+        final DatabaseTarget expected = DatabaseTarget.capture(getProject(), root);
+        Mockito.verify(this.runner).installAddOn(Mockito.eq(getProject()), Mockito.eq(expected),
                 Mockito.eq("ddev/ddev-adminer"), Mockito.any(Runnable.class));
     }
 

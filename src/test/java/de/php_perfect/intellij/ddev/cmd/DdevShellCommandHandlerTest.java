@@ -3,7 +3,7 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.Executor;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
+import de.php_perfect.intellij.ddev.actions.DdevStateStub;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -22,6 +22,7 @@ final class DdevShellCommandHandlerTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
+        DdevStateStub.configure(getProject(), getTestRootDisposable());
     }
 
     @Override
@@ -61,7 +62,7 @@ final class DdevShellCommandHandlerTest extends BasePlatformTestCase {
                 case STOP -> Mockito.verify(ddevRunner).stop(project);
                 case RESTART -> Mockito.verify(ddevRunner).restart(project);
                 case POWER_OFF -> Mockito.verify(ddevRunner).powerOff(project);
-                case DELETE -> Mockito.verify(ddevRunner).delete(project, DdevProjectRoot.of(project));
+                case DELETE -> Mockito.verify(ddevRunner).delete(project, DatabaseTarget.capture(project, null), DatabaseTarget.DeleteOptions.from(project));
                 case SHARE -> Mockito.verify(ddevRunner).share(project);
                 case CONFIG -> Mockito.verify(ddevRunner).config(project);
             }
@@ -69,6 +70,19 @@ final class DdevShellCommandHandlerTest extends BasePlatformTestCase {
         } finally {
             TestDialogManager.setTestDialog(previousDialog);
         }
+    }
+
+    @Test
+    void leavesAnotherCheckoutsDeleteInItsOwnTerminal(@org.junit.jupiter.api.io.TempDir java.nio.file.Path other) throws Exception {
+        final var handler = new DdevShellCommandHandlerImpl();
+        final var runner = Mockito.mock(DdevRunner.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevRunner.class, runner, getTestRootDisposable());
+        java.nio.file.Files.writeString(java.nio.file.Files.createDirectory(other.resolve(".ddev")).resolve("config.yaml"), "name: other");
+        Assertions.assertFalse(handler.matches(getProject(), other.toString(), true, "ddev delete"));
+        Assertions.assertFalse(handler.execute(getProject(), other.toString(), true, "ddev delete", Mockito.mock(Executor.class)));
+        Assertions.assertFalse(handler.matches(getProject(), null, false, "ddev delete"));
+        Assertions.assertTrue(handler.matches(getProject(), getProject().getBasePath() + "/web", true, "ddev delete"));
+        Mockito.verifyNoInteractions(runner);
     }
 
     @Test

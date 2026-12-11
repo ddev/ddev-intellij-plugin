@@ -15,7 +15,7 @@ public interface DdevRunner {
 
     void powerOff(@NotNull Project project);
 
-    void delete(@NotNull Project project, @NotNull String root);
+    void delete(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull DatabaseTarget.DeleteOptions options);
 
     void share(@NotNull Project project);
 
@@ -25,34 +25,29 @@ public interface DdevRunner {
 
     void createSnapshot(@NotNull Project project, @Nullable String workingDirectory);
 
-    void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName);
+    void restoreSnapshot(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull Snapshot snapshot);
 
-    void restoreSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName);
-
-    void deleteSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName);
+    void deleteSnapshot(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull Snapshot snapshot);
 
     void clearSnapshots(@NotNull Project project);
 
-    void clearSnapshots(@NotNull Project project, @Nullable String workingDirectory, @Nullable Runnable afterCompletion);
+    void clearSnapshots(@NotNull Project project, @NotNull DatabaseTarget target, @Nullable Runnable afterCompletion);
 
     void importDatabase(@NotNull Project project, @NotNull String filePath);
 
-    void importDatabase(@NotNull Project project, @NotNull String workingDirectory, @NotNull String filePath,
-                        @Nullable String projectName, @Nullable String projectType);
+    void importDatabase(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String filePath);
 
-    void exportDatabase(@NotNull Project project, @NotNull String filePath);
-
-    void exportDatabase(@NotNull Project project, @Nullable String workingDirectory, @NotNull String filePath);
+    void exportDatabase(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String filePath);
 
     /**
      * Runs one of DDEV's host commands, such as {@code ddev tableplus}, for the project in {@code workingDirectory}.
      */
     void runHostCommand(@NotNull Project project, @Nullable String workingDirectory, @NotNull String command);
 
-    void installAddOn(@NotNull Project project, @Nullable String workingDirectory, @NotNull String addOnName,
+    void installAddOn(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String addOnName,
                       @Nullable Runnable afterCompletion);
 
-    void restartProject(@NotNull Project project, @NotNull String projectName, @Nullable Runnable afterCompletion);
+    void restartDatabaseProject(@NotNull Project project, @NotNull DatabaseTarget target, @Nullable Runnable afterCompletion);
 
     void deleteProject(@NotNull Project project, @NotNull String projectName, @Nullable String workingDirectory,
                        @Nullable Runnable afterCompletion);

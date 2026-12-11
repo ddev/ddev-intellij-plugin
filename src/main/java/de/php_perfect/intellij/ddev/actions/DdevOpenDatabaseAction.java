@@ -4,7 +4,7 @@ import com.intellij.openapi.project.Project;
 import de.php_perfect.intellij.ddev.dbmanager.DatabaseOpener;
 import org.jetbrains.annotations.NotNull;
 
-public final class DdevOpenDatabaseAction extends DdevRunningAction {
+public final class DdevOpenDatabaseAction extends DdevDatabaseAction {
     @Override
     protected void run(@NotNull Project project) {
         DatabaseOpener.open(project, null, null);

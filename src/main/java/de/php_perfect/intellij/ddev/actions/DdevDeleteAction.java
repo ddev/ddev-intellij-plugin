@@ -1,14 +1,12 @@
 package de.php_perfect.intellij.ddev.actions;
 
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.MessageDialogBuilder;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.DatabaseTarget;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.DdevRunnerImpl;
-import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevDeleteAction extends DdevRunAction {
@@ -18,22 +16,21 @@ public final class DdevDeleteAction extends DdevRunAction {
     }
 
     public static void confirmAndDelete(@NotNull Project project) {
-        final String root = DdevProjectRoot.of(project);
-        if (root == null) {
+        final String title = DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title");
+        final DatabaseTarget target = DatabaseTarget.current(project, title);
+        if (target == null) {
             return;
         }
-        final Description description = DdevStateManager.getInstance(project).getState().getDescription();
-        final String projectName = description != null && description.getName() != null
-                ? description.getName()
-                : project.getName();
-        final boolean confirmed = MessageDialogBuilder.yesNo(
-                DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
-                confirmMessage(project, projectName) + "\n" + root
-        ).ask(project);
-
-        if (confirmed) {
-            DdevRunner.getInstance().delete(project, root);
+        final DatabaseTarget.DeleteOptions options = DatabaseTarget.DeleteOptions.from(project);
+        final String name = target.name() == null ? project.getName() : target.name();
+        if (!target.confirm(project, title, DdevRunnerImpl.deleteConfirmationMessage(options, name))) {
+            return;
         }
+        if (!options.equals(DatabaseTarget.DeleteOptions.from(project))) {
+            DatabaseTarget.warn(project, title);
+            return;
+        }
+        DdevRunner.getInstance().delete(project, target, options);
     }
 
     public static @NotNull String confirmMessage(@NotNull Project project, @NotNull String projectName) {

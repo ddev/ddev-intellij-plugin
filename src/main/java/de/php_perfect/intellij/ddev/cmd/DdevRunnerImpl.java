@@ -6,7 +6,10 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -73,26 +76,17 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     @Override
-    public void delete(@NotNull Project project, @NotNull String root) {
-        // Without a local config DDEV would walk upward and could delete the parent.
-        if (!java.nio.file.Files.isRegularFile(Path.of(root, ".ddev", "config.yaml"))) {
-            com.intellij.openapi.ui.Messages.showErrorDialog(project,
-                    DdevIntegrationBundle.message("deleteProject.targetChanged", root),
-                    DdevIntegrationBundle.message("ddev.run.delete"));
+    public void delete(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull DatabaseTarget.DeleteOptions options) {
+        final String title = DdevIntegrationBundle.message("ddev.run.delete");
+        if (!target.verify(project, title)) {
             return;
         }
-        final String title = DdevIntegrationBundle.message("ddev.run.delete");
         final Runner runner = Runner.getInstance(project);
-        final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project, root).withParameters(FLAG_YES);
-
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        commandLine.addParameter(deleteSnapshotFlag(settings));
-
-        final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
-        final DdevProjectFiles.ConfigIdentity original = deleteDdevFolder ? configIdentity(root) : null;
+        final GeneralCommandLine commandLine = commandFor(CMD_DELETE, target)
+                .withParameters(FLAG_YES, deleteSnapshotFlag(options));
         runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            if (deleteDdevFolder) {
-                this.deleteDdevFolder(project, root, original);
+            if (options.deleteFolder()) {
+                this.deleteDdevFolder(project, target.root(), target.config());
                 if (!project.isDisposed()) {
                     DdevStateManager.getInstance(project).updateConfiguration();
                 }
@@ -127,108 +121,140 @@ public final class DdevRunnerImpl implements DdevRunner {
     @Override
     public void createSnapshot(@NotNull Project project, @Nullable String workingDirectory) {
         final String title = DdevIntegrationBundle.message("ddev.run.createSnapshot");
-        final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory), title);
+        final DatabaseTarget target = DatabaseTarget.capture(project, workingDirectory);
+        if (target == null) {
+            DatabaseTarget.warn(project, title);
+        } else if (target.verify(project, title)) {
+            Runner.getInstance(project).run(commandFor(CMD_SNAPSHOT, target), title);
+        }
     }
 
     @Override
-    public void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName) {
-        this.restoreSnapshot(project, null, snapshotName);
+    public void restoreSnapshot(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull Snapshot snapshot) {
+        this.runSnapshot(project, target, snapshot, true);
     }
 
     @Override
-    public void restoreSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName) {
-        if (snapshotName.isBlank()) {
+    public void deleteSnapshot(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull Snapshot snapshot) {
+        this.runSnapshot(project, target, snapshot, false);
+    }
+
+    private void runSnapshot(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull Snapshot snapshot, boolean restore) {
+        final String name = snapshot.getName();
+        if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("A single snapshot operation requires a name");
         }
-        final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
-        final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters("restore", snapshotName),
-                title, () -> this.runAfterTargetCommand(project, workingDirectory, null));
-    }
+        final String title = DdevIntegrationBundle.message(restore ? "ddev.run.restoreSnapshot" : "ddev.run.deleteSnapshot");
+        new Task.Backgroundable(project, DdevIntegrationBundle.message("snapshot.loading"), true) {
+            private boolean verified;
 
-    @Override
-    public void deleteSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName) {
-        if (snapshotName.isBlank()) {
-            throw new IllegalArgumentException("A single snapshot operation requires a name");
-        }
-        final String title = DdevIntegrationBundle.message("ddev.run.deleteSnapshot");
-        final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)
-                .withParameters(FLAG_CLEANUP, "--name", snapshotName, FLAG_YES), title);
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                if (!target.unchanged(project)) {
+                    return;
+                }
+                try {
+                    final List<Snapshot> matching = Ddev.getInstance().listSnapshots(target.binary(), project, target.root())
+                            .stream().filter(item -> item != null && name.equals(item.getName())).toList();
+                    this.verified = matching.equals(List.of(snapshot));
+                } catch (CommandFailedException exception) {
+                    LOG.info("Unable to recheck selected DDEV snapshot", exception);
+                }
+            }
+
+            @Override
+            public void onSuccess() {
+                if (project.isDisposed() || !target.verify(project, title)) {
+                    return;
+                }
+                if (!this.verified) {
+                    Messages.showErrorDialog(project, DdevIntegrationBundle.message("snapshot.changed"), title);
+                    return;
+                }
+                final Runner runner = Runner.getInstance(project);
+                final GeneralCommandLine command = commandFor(CMD_SNAPSHOT, target);
+                if (restore) {
+                    runner.run(command.withParameters("restore", name), title,
+                            () -> runAfterTargetCommand(project, target.root(), null));
+                } else {
+                    runner.run(command.withParameters(FLAG_CLEANUP, "--name", name, FLAG_YES), title);
+                }
+            }
+        }.queue();
     }
 
     @Override
     public void clearSnapshots(@NotNull Project project) {
-        this.clearSnapshots(project, null, null);
-    }
-
-    @Override
-    public void clearSnapshots(@NotNull Project project, @Nullable String workingDirectory, @Nullable Runnable afterCompletion) {
-        final String title = DdevIntegrationBundle.message("ddev.run.clearSnapshots");
-        final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters(FLAG_CLEANUP, FLAG_YES),
-                title, afterCompletion);
-    }
-
-    @Override
-    public void importDatabase(@NotNull Project project, @NotNull String filePath) {
-        final String workingDirectory = DdevProjectRoot.of(project);
-        final Description description = DdevStateManager.getInstance(project).getState().getDescription();
-        final String projectName = description != null ? description.getName() : null;
-        final String projectType = description != null ? description.getType() : null;
-
-        if (workingDirectory != null) {
-            this.importDatabase(project, workingDirectory, filePath, projectName, projectType);
+        final DatabaseTarget target = DatabaseTarget.capture(project, null);
+        if (target != null) {
+            this.clearSnapshots(project, target, null);
         }
     }
 
     @Override
-    public void importDatabase(@NotNull Project project, @NotNull String workingDirectory,
-                               @NotNull String filePath, @Nullable String projectName,
-                               @Nullable String projectType) {
+    public void clearSnapshots(@NotNull Project project, @NotNull DatabaseTarget target, @Nullable Runnable afterCompletion) {
+        final String title = DdevIntegrationBundle.message("ddev.run.clearSnapshots");
+        if (target.verify(project, title)) {
+            Runner.getInstance(project).run(commandFor(CMD_SNAPSHOT, target).withParameters(FLAG_CLEANUP, FLAG_YES),
+                    title, afterCompletion);
+        }
+    }
+
+    @Override
+    public void importDatabase(@NotNull Project project, @NotNull String filePath) {
+        final DatabaseTarget target = DatabaseTarget.capture(project, null);
+        if (target != null) {
+            this.importDatabase(project, target, filePath);
+        }
+    }
+
+    @Override
+    public void importDatabase(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
-        final Runner runner = Runner.getInstance(project);
-        runner.runOnSuccess(this.createCommandLine("import-db", project, workingDirectory)
-                .withParameters("--file=" + WslAware.toCommandPath(filePath, workingDirectory)), title,
-                () -> this.runAfterTargetCommand(project, workingDirectory, null));
+        if (target.verify(project, title)) {
+            Runner.getInstance(project).runOnSuccess(commandFor("import-db", target)
+                    .withParameters("--file=" + WslAware.toCommandPath(filePath, target.root())), title,
+                    () -> this.runAfterTargetCommand(project, target.root(), null));
+        }
     }
 
     @Override
-    public void exportDatabase(@NotNull Project project, @NotNull String filePath) {
-        this.exportDatabase(project, null, filePath);
-    }
-
-    @Override
-    public void exportDatabase(@NotNull Project project, @Nullable String workingDirectory, @NotNull String filePath) {
+    public void exportDatabase(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
-        final Runner runner = Runner.getInstance(project);
-        final String effectiveWorkingDirectory = workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project);
-        runner.run(this.createCommandLine("export-db", project, workingDirectory).withParameters("--file="
-                + WslAware.toCommandPath(filePath, effectiveWorkingDirectory)), title);
+        if (target.verify(project, title)) {
+            Runner.getInstance(project).run(commandFor("export-db", target)
+                    .withParameters("--file=" + WslAware.toCommandPath(filePath, target.root())), title);
+        }
     }
 
     @Override
     public void runHostCommand(@NotNull Project project, @Nullable String workingDirectory, @NotNull String command) {
-        Runner.getInstance(project).run(this.createCommandLine(command, project, workingDirectory),
-                DdevIntegrationBundle.message("ddev.run.hostCommand", command));
+        final DatabaseTarget target = DatabaseTarget.capture(project, workingDirectory);
+        final String title = DdevIntegrationBundle.message("ddev.run.hostCommand", command);
+        if (target == null) {
+            DatabaseTarget.warn(project, title);
+        } else if (target.verify(project, title)) {
+            Runner.getInstance(project).run(commandFor(command, target), title);
+        }
     }
 
     @Override
-    public void installAddOn(@NotNull Project project, @Nullable String workingDirectory, @NotNull String addOnName,
+    public void installAddOn(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String addOnName,
                              @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.installAddOn", addOnName);
-        final Runner runner = Runner.getInstance(project);
-        runner.runOnSuccess(this.createCommandLine("add-on", project, workingDirectory).withParameters("get", addOnName), title,
-                () -> this.runAfterTargetCommand(project, workingDirectory, afterCompletion));
+        if (target.verify(project, title)) {
+            Runner.getInstance(project).runOnSuccess(commandFor("add-on", target).withParameters("get", addOnName), title,
+                    () -> this.runAfterTargetCommand(project, target.root(), afterCompletion));
+        }
     }
 
     @Override
-    public void restartProject(@NotNull Project project, @NotNull String projectName, @Nullable Runnable afterCompletion) {
-        final String title = DdevIntegrationBundle.message("ddev.run.restartProject", projectName);
-        final Runner runner = Runner.getInstance(project);
-        runner.runOnSuccess(this.createCommandLine(CMD_RESTART, project).withParameters(projectName), title,
-                () -> this.runAfterProjectCommand(project, afterCompletion));
+    public void restartDatabaseProject(@NotNull Project project, @NotNull DatabaseTarget target, @Nullable Runnable afterCompletion) {
+        final String title = DdevIntegrationBundle.message("ddev.run.restartProject", target.root());
+        if (target.verify(project, title)) {
+            Runner.getInstance(project).runOnSuccess(commandFor(CMD_RESTART, target), title,
+                    () -> this.runAfterTargetCommand(project, target.root(), afterCompletion));
+        }
     }
 
     @Override
@@ -237,10 +263,10 @@ public final class DdevRunnerImpl implements DdevRunner {
         final String title = DdevIntegrationBundle.message("ddev.run.deleteProject", projectName);
         final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project).withParameters(projectName, FLAG_YES);
 
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        commandLine.addParameter(deleteSnapshotFlag(settings));
+        final DatabaseTarget.DeleteOptions options = DatabaseTarget.DeleteOptions.from(project);
+        commandLine.addParameter(deleteSnapshotFlag(options));
 
-        final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
+        final boolean deleteDdevFolder = options.deleteFolder();
         final DdevProjectFiles.ConfigIdentity original = deleteDdevFolder ? configIdentity(workingDirectory) : null;
         ProjectDeletion.run(project, projectName, workingDirectory, commandLine, title,
                 () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
@@ -260,29 +286,24 @@ public final class DdevRunnerImpl implements DdevRunner {
         }));
     }
 
-    private static @NotNull String deleteSnapshotFlag(@NotNull DdevSettingsState settings) {
+    private static @NotNull String deleteSnapshotFlag(@NotNull DatabaseTarget.DeleteOptions options) {
         // Override DDEV's global omit_snapshot_on_delete when the confirmation promises a backup.
-        return settings.omitSnapshotOnDelete || settings.deleteDdevFolderOnDelete
+        return options.omitSnapshot() || options.deleteFolder()
                 ? FLAG_OMIT_SNAPSHOT : FLAG_OMIT_SNAPSHOT + "=false";
     }
 
     public static @NotNull String deleteConfirmationMessage(@NotNull Project project, @NotNull String projectName) {
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        if (settings.deleteDdevFolderOnDelete) {
+        return deleteConfirmationMessage(DatabaseTarget.DeleteOptions.from(project), projectName);
+    }
+
+    public static @NotNull String deleteConfirmationMessage(@NotNull DatabaseTarget.DeleteOptions options, @NotNull String projectName) {
+        if (options.deleteFolder()) {
             return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message.deleteDdev", projectName);
         }
-        if (settings.omitSnapshotOnDelete) {
+        if (options.omitSnapshot()) {
             return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message.omitSnapshot", projectName);
         }
         return DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.message", projectName);
-    }
-
-    private void runAfterProjectCommand(@NotNull Project project, @Nullable Runnable afterCompletion) {
-        this.updateDescription(project);
-
-        if (afterCompletion != null) {
-            afterCompletion.run();
-        }
     }
 
     private void runAfterTargetCommand(@NotNull Project project, @Nullable String workingDirectory,
@@ -363,12 +384,20 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     private @NotNull GeneralCommandLine createCommandLine(@NotNull String ddevAction, @NotNull Project project,
                                                           @Nullable String workingDirectory) {
-        State state = DdevStateManager.getInstance(project).getState();
+        final State state = DdevStateManager.getInstance(project).getState();
+        return commandFor(ddevAction, Objects.requireNonNull(state.getDdevBinary()),
+                workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project));
+    }
 
-        return new PtyCommandLine(List.of(Objects.requireNonNull(state.getDdevBinary()), ddevAction))
+    private static GeneralCommandLine commandFor(String action, DatabaseTarget target) {
+        return commandFor(action, target.binary(), target.root());
+    }
+
+    private static GeneralCommandLine commandFor(String action, String binary, @Nullable String directory) {
+        return new PtyCommandLine(List.of(binary, action))
                 .withInitialRows(30)
                 .withInitialColumns(120)
-                .withWorkDirectory(workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project))
+                .withWorkDirectory(directory)
                 .withCharset(StandardCharsets.UTF_8)
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
     }
