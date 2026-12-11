@@ -74,6 +74,13 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void delete(@NotNull Project project, @NotNull String root) {
+        // Without a local config DDEV would walk upward and could delete the parent.
+        if (!java.nio.file.Files.isRegularFile(Path.of(root, ".ddev", "config.yaml"))) {
+            com.intellij.openapi.ui.Messages.showErrorDialog(project,
+                    DdevIntegrationBundle.message("deleteProject.targetChanged", root),
+                    DdevIntegrationBundle.message("ddev.run.delete"));
+            return;
+        }
         final String title = DdevIntegrationBundle.message("ddev.run.delete");
         final Runner runner = Runner.getInstance(project);
         final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project, root).withParameters(FLAG_YES);
@@ -131,6 +138,9 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void restoreSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName) {
+        if (snapshotName.isBlank()) {
+            throw new IllegalArgumentException("A single snapshot operation requires a name");
+        }
         final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
         final Runner runner = Runner.getInstance(project);
         runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory).withParameters("restore", snapshotName),
@@ -139,6 +149,9 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void deleteSnapshot(@NotNull Project project, @Nullable String workingDirectory, @NotNull String snapshotName) {
+        if (snapshotName.isBlank()) {
+            throw new IllegalArgumentException("A single snapshot operation requires a name");
+        }
         final String title = DdevIntegrationBundle.message("ddev.run.deleteSnapshot");
         final Runner runner = Runner.getInstance(project);
         runner.run(this.createCommandLine(CMD_SNAPSHOT, project, workingDirectory)
@@ -222,7 +235,6 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void deleteProject(@NotNull Project project, @NotNull String projectName, @Nullable String workingDirectory,
                               @Nullable Runnable afterCompletion) {
         final String title = DdevIntegrationBundle.message("ddev.run.deleteProject", projectName);
-        final Runner runner = Runner.getInstance(project);
         final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project).withParameters(projectName, FLAG_YES);
 
         final DdevSettingsState settings = DdevSettingsState.getInstance(project);
@@ -230,7 +242,8 @@ public final class DdevRunnerImpl implements DdevRunner {
 
         final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
         final DdevProjectFiles.ConfigIdentity original = deleteDdevFolder ? configIdentity(workingDirectory) : null;
-        runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
+        ProjectDeletion.run(project, projectName, workingDirectory, commandLine, title,
+                () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (deleteDdevFolder) {
                 this.deleteDdevFolder(project, workingDirectory, original);
             }

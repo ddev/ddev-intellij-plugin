@@ -17,11 +17,11 @@ public final class DdevProjectFiles {
     }
 
     // A project may be moved or replaced while the external delete command runs.
-    record ConfigIdentity(@Nullable Object directoryKey, @NotNull FileTime directoryCreated,
+    public record ConfigIdentity(@Nullable Object directoryKey, @NotNull FileTime directoryCreated,
                           @Nullable Object configKey, @NotNull FileTime configModified, long configSize) {
     }
 
-    static @Nullable ConfigIdentity identity(@NotNull Path root) throws IOException {
+    public static @Nullable ConfigIdentity identity(@NotNull Path root) throws IOException {
         final Path directory = root.resolve(".ddev");
         final BasicFileAttributes folder = Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!folder.isDirectory()) {

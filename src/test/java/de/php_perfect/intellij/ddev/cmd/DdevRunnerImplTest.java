@@ -93,7 +93,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void delete() throws InterruptedException {
+    void delete(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        Files.writeString(Files.createDirectory(root.resolve(".ddev")).resolve("config.yaml"), "name: current");
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
         final ArgumentCaptor<Runnable> afterSuccess = ArgumentCaptor.forClass(Runnable.class);
         final CountDownLatch updated = new CountDownLatch(1);
@@ -102,7 +103,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return null;
         }).when(this.stateManager).updateDescription();
 
-        new DdevRunnerImpl().delete(getProject(), DdevProjectRoot.of(getProject()));
+        new DdevRunnerImpl().delete(getProject(), root.toString());
 
         Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), afterSuccess.capture());
         Assertions.assertEquals("ddev delete --yes --omit-snapshot=false", commandLine.getValue().getCommandLineString());
@@ -112,15 +113,24 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
     }
 
+    private void registerRoot(String root) throws CommandFailedException {
+        final Ddev registry = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, registry, getTestRootDisposable());
+        Mockito.when(registry.listProjects("ddev", getProject())).thenReturn(List.of(
+                DdevProject.builder().name("my-site").appRoot(root).build()));
+    }
+
     @Test
-    void namedDeleteOverridesTheGlobalSnapshotDefaultUnlessExplicitlySkipped() {
+    void namedDeleteOverridesTheGlobalSnapshotDefaultUnlessExplicitlySkipped() throws Exception {
+        this.registerRoot("/tmp/my-site");
         final DdevRunnerImpl runner = new DdevRunnerImpl();
         final ArgumentCaptor<GeneralCommandLine> commands = ArgumentCaptor.forClass(GeneralCommandLine.class);
-        runner.deleteProject(getProject(), "my-site", null, null);
+        runner.deleteProject(getProject(), "my-site", "/tmp/my-site", null);
+        Mockito.verify(this.runner, Mockito.timeout(5000)).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
         DdevSettingsState.getInstance(getProject()).omitSnapshotOnDelete = true;
-        runner.deleteProject(getProject(), "my-site", null, null);
+        runner.deleteProject(getProject(), "my-site", "/tmp/my-site", null);
 
-        Mockito.verify(this.runner, Mockito.times(2)).runOnSuccess(commands.capture(), Mockito.anyString(), Mockito.any());
+        Mockito.verify(this.runner, Mockito.timeout(5000).times(2)).runOnSuccess(commands.capture(), Mockito.anyString(), Mockito.any());
         Assertions.assertEquals("ddev delete my-site --yes --omit-snapshot=false", commands.getAllValues().getFirst().getCommandLineString());
         Assertions.assertEquals("ddev delete my-site --yes --omit-snapshot", commands.getAllValues().getLast().getCommandLineString());
     }
@@ -138,9 +148,10 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             final ArgumentCaptor<Runnable> afterSuccess = ArgumentCaptor.forClass(Runnable.class);
             final CountDownLatch callbackRan = new CountDownLatch(1);
 
+            this.registerRoot(tempRoot.toString());
             new DdevRunnerImpl().deleteProject(getProject(), "my-site", tempRoot.toString(), callbackRan::countDown);
 
-            Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete my-site"), afterSuccess.capture());
+            Mockito.verify(this.runner, Mockito.timeout(5000)).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete my-site"), afterSuccess.capture());
             Assertions.assertEquals("ddev delete my-site --yes --omit-snapshot", commandLine.getValue().getCommandLineString());
 
             afterSuccess.getValue().run();
@@ -161,8 +172,9 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, notifier, getTestRootDisposable());
         final ArgumentCaptor<Runnable> success = ArgumentCaptor.forClass(Runnable.class);
         final CountDownLatch done = new CountDownLatch(1);
+        this.registerRoot(root.toString());
         new DdevRunnerImpl().deleteProject(getProject(), "my-site", root.toString(), done::countDown);
-        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), success.capture());
+        Mockito.verify(this.runner, Mockito.timeout(5000)).runOnSuccess(Mockito.any(), Mockito.anyString(), success.capture());
         Files.writeString(config, "name: new-project");
         success.getValue().run();
         Assertions.assertTrue(done.await(10, TimeUnit.SECONDS));
@@ -377,5 +389,21 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
             }
         }
+    }
+
+    @Test
+    void rejectsBlankSnapshotNamesAtTheCommandBoundary() {
+        final DdevRunnerImpl commands = new DdevRunnerImpl();
+        Assertions.assertThrows(IllegalArgumentException.class, () -> commands.deleteSnapshot(getProject(), null, ""));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> commands.restoreSnapshot(getProject(), "  "));
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void refusesToDeleteIfTheNamedProjectMovedOrHasNoRoot() throws Exception {
+        this.registerRoot("/new/site");
+        Assertions.assertFalse(ProjectDeletion.stillRegistered(getProject(), "ddev", "my-site", "/old/site"));
+        Assertions.assertFalse(ProjectDeletion.stillRegistered(getProject(), "ddev", "my-site", null));
+        Assertions.assertTrue(ProjectDeletion.stillRegistered(getProject(), "ddev", "my-site", "/new/site"));
     }
 }

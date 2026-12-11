@@ -72,6 +72,14 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
+    void neverOffersABlankSnapshotAsASingleDeleteTarget() throws Exception {
+        final Snapshot blank = new Snapshot("", "2026-01-02T00:00:00Z");
+        final Snapshot keep = new Snapshot("keep", "2026-01-01T00:00:00Z");
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject(), null)).thenReturn(List.of(blank, keep));
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", null)).containsExactly(keep);
+    }
+
+    @Test
     void createSnapshotActionInvokesRunner() {
         final DdevCreateSnapshotAction action = new DdevCreateSnapshotAction();
         action.actionPerformed(event(action));
@@ -148,7 +156,10 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     void restoreAndDeleteSnapshotActionsRunThroughPopupChooser() throws Exception {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
         final Snapshot snap = new Snapshot("snap-restore", "2026-01-01T00:00:00Z");
-        Mockito.when(this.ddev.listSnapshots(Mockito.anyString(), Mockito.eq(getProject()), Mockito.isNull()))
+        final String root = de.php_perfect.intellij.ddev.util.DdevProjectRoot.of(getProject());
+        final Path config = java.nio.file.Files.createDirectories(Path.of(root, ".ddev")).resolve("config.yaml");
+        java.nio.file.Files.writeString(config, "name: example");
+        Mockito.when(this.ddev.listSnapshots(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq(root)))
                 .thenReturn(List.of(snap));
 
         final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
@@ -175,7 +186,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(snap);
-        Mockito.verify(this.runner).restoreSnapshot(getProject(), null, "snap-restore");
+        Mockito.verify(this.runner).restoreSnapshot(getProject(), root, "snap-restore");
 
         // Also test delete action chooser flow (declined & confirmed)
         TestDialogManager.setTestDialog(TestDialog.NO);
@@ -187,7 +198,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(snap);
-        Mockito.verify(this.runner).deleteSnapshot(getProject(), null, "snap-restore");
+        Mockito.verify(this.runner).deleteSnapshot(getProject(), root, "snap-restore");
+
+        java.nio.file.Files.delete(config);
+        callbackCaptor.getValue().consume(snap);
+        Mockito.verify(this.runner, Mockito.times(1)).deleteSnapshot(Mockito.any(), Mockito.any(), Mockito.any());
 
         // Empty snapshot list shows info dialog without creating popup
         Mockito.when(this.ddev.listSnapshots(Mockito.anyString(), Mockito.eq(getProject()), Mockito.eq("/empty")))

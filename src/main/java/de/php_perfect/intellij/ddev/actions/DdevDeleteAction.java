@@ -28,7 +28,7 @@ public final class DdevDeleteAction extends DdevRunAction {
                 : project.getName();
         final boolean confirmed = MessageDialogBuilder.yesNo(
                 DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
-                confirmMessage(project, projectName)
+                confirmMessage(project, projectName) + "\n" + root
         ).ask(project);
 
         if (confirmed) {
