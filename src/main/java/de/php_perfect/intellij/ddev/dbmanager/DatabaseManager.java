@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.dbmanager;
 
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -64,17 +65,23 @@ public enum DatabaseManager {
         return this.label;
     }
 
-    public boolean isSupported() {
+    public boolean isSupported(@Nullable String workingDirectory) {
         return switch (this) {
             case TABLEPRO, SEQUEL_ACE, QUERIOUS -> SystemInfo.isMac;
-            case TABLEPLUS -> SystemInfo.isMac || SystemInfo.isWindows;
+            case TABLEPLUS -> supportsTablePlus(SystemInfo.isMac, workingDirectory,
+                    SystemInfo.isLinux && System.getenv("WSL_INTEROP") != null);
             case HEIDISQL -> SystemInfo.isWindows || SystemInfo.isLinux;
             default -> true;
         };
     }
 
-    public static @NotNull List<DatabaseManager> available() {
-        return Arrays.stream(values()).filter(DatabaseManager::isSupported).toList();
+    // DDEV's tableplus host command declares darwin and wsl2, excluding native Windows.
+    static boolean supportsTablePlus(boolean mac, @Nullable String workingDirectory, boolean insideWsl) {
+        return mac || insideWsl || (workingDirectory != null && WslPath.parseWindowsUncPath(workingDirectory) != null);
+    }
+
+    public static @NotNull List<DatabaseManager> available(@Nullable String workingDirectory) {
+        return Arrays.stream(values()).filter(manager -> manager.isSupported(workingDirectory)).toList();
     }
 
     /**

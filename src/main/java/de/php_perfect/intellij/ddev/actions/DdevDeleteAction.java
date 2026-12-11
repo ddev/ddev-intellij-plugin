@@ -8,6 +8,7 @@ import de.php_perfect.intellij.ddev.cmd.DdevRunnerImpl;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevDeleteAction extends DdevRunAction {
@@ -17,6 +18,10 @@ public final class DdevDeleteAction extends DdevRunAction {
     }
 
     public static void confirmAndDelete(@NotNull Project project) {
+        final String root = DdevProjectRoot.of(project);
+        if (root == null) {
+            return;
+        }
         final Description description = DdevStateManager.getInstance(project).getState().getDescription();
         final String projectName = description != null && description.getName() != null
                 ? description.getName()
@@ -27,7 +32,7 @@ public final class DdevDeleteAction extends DdevRunAction {
         ).ask(project);
 
         if (confirmed) {
-            DdevRunner.getInstance().delete(project);
+            DdevRunner.getInstance().delete(project, root);
         }
     }
 

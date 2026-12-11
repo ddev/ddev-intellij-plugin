@@ -151,6 +151,17 @@ public final class DdevNotifierImpl implements DdevNotifier {
     }
 
     @Override
+    public void notifyDeleteCleanupSkipped() {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(NON_STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.deleteCleanupSkipped"),
+                        NotificationType.WARNING
+                )
+                .notify(this.project), this.project.getDisposed());
+    }
+
+    @Override
     public void notifySnapshotListFailed() {
         ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
                 .getNotificationGroup(NON_STICKY)

@@ -34,9 +34,10 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox omitSnapshotOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.omitSnapshotOnDelete"));
     private final @NotNull JBCheckBox deleteDdevFolderOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.deleteDdevFolderOnDelete"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
-    private final @NotNull ComboBox<String> databaseManager = new ComboBox<>(databaseManagerOptions());
+    private final @NotNull ComboBox<String> databaseManager;
 
     public DdevSettingsComponent(Project project) {
+        this.databaseManager = new ComboBox<>(databaseManagerOptions(project));
         // Create panels with checkboxes and comments manually instead of using deprecated UI.PanelFactory
         JPanel checkForUpdatesPanel = new JPanel(new BorderLayout());
         checkForUpdatesPanel.add(this.checkForUpdatesCheckbox, BorderLayout.NORTH);
@@ -113,10 +114,10 @@ public final class DdevSettingsComponent {
                 .getPanel();
     }
 
-    private static @NotNull String[] databaseManagerOptions() {
+    private static @NotNull String[] databaseManagerOptions(Project project) {
         final List<String> options = new ArrayList<>();
         options.add(DdevIntegrationBundle.message("settings.database.manager.ask"));
-        DatabaseManager.available().forEach(manager -> options.add(manager.label()));
+        DatabaseManager.available(project.getBasePath()).forEach(manager -> options.add(manager.label()));
         return options.toArray(new String[0]);
     }
 

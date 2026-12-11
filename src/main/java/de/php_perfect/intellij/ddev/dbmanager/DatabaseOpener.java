@@ -16,6 +16,7 @@ import de.php_perfect.intellij.ddev.cmd.Service;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -35,7 +36,7 @@ public final class DatabaseOpener {
     public static void open(@NotNull Project project, @Nullable String projectName, @Nullable String workingDirectory) {
         final DatabaseManager manager = DatabaseManager.fromValue(DdevSettingsState.getInstance(project).databaseManager);
 
-        if (manager == null || !manager.isSupported()) {
+        if (manager == null || !manager.isSupported(workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project))) {
             chooseAndOpen(project, projectName, workingDirectory);
             return;
         }
@@ -45,7 +46,7 @@ public final class DatabaseOpener {
 
     public static void chooseAndOpen(@NotNull Project project, @Nullable String projectName, @Nullable String workingDirectory) {
         JBPopupFactory.getInstance()
-                .createPopupChooserBuilder(DatabaseManager.available())
+                .createPopupChooserBuilder(DatabaseManager.available(workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project)))
                 .setTitle(DdevIntegrationBundle.message("database.open.popupTitle"))
                 .setItemChosenCallback(manager -> open(project, projectName, workingDirectory, manager))
                 .createPopup()

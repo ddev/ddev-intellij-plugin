@@ -12,6 +12,7 @@ import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -55,7 +56,7 @@ final class DdevRunActionTest extends BasePlatformTestCase {
                 runAction("restart", DdevRestartAction::new, DdevRunner::restart),
                 runAction("stop", DdevStopAction::new, DdevRunner::stop),
                 runAction("power off", DdevPowerOffAction::new, DdevRunner::powerOff),
-                runAction("delete", DdevDeleteAction::new, DdevRunner::delete),
+                runAction("delete", DdevDeleteAction::new, (runner, project) -> runner.delete(project, DdevProjectRoot.of(project))),
                 runAction("share", DdevShareAction::new, DdevRunner::share),
                 runAction("config", DdevConfigAction::new, DdevRunner::config)
         );

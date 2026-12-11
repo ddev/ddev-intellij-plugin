@@ -1,6 +1,8 @@
 package de.php_perfect.intellij.ddev.dbmanager;
 
+import com.intellij.execution.wsl.WslPath;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,8 +28,22 @@ final class DatabaseManagerTest {
     }
 
     @Test
+    void tablePlusFollowsTheDdevHost() {
+        try (var wsl = Mockito.mockStatic(WslPath.class)) {
+            final String root = "//wsl.localhost/Ubuntu/home/shop";
+            wsl.when(() -> WslPath.parseWindowsUncPath(root))
+                    .thenReturn(new WslPath("\\\\wsl.localhost\\", "Ubuntu", "/home/shop"));
+            assertThat(DatabaseManager.supportsTablePlus(false, "C:/sites/shop", false)).isFalse();
+            assertThat(DatabaseManager.supportsTablePlus(false, root, false)).isTrue();
+        }
+        assertThat(DatabaseManager.supportsTablePlus(false, "/home/shop", true)).isTrue();
+        assertThat(DatabaseManager.supportsTablePlus(false, "/home/shop", false)).isFalse();
+        assertThat(DatabaseManager.supportsTablePlus(true, "/Users/site", false)).isTrue();
+    }
+
+    @Test
     void availableAlwaysIncludesCrossPlatformManagers() {
-        assertThat(DatabaseManager.available())
+        assertThat(DatabaseManager.available(null))
                 .contains(DatabaseManager.IDE, DatabaseManager.PHPMYADMIN, DatabaseManager.ADMINER, DatabaseManager.DBEAVER);
     }
 }

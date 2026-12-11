@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.Executor;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -60,7 +61,7 @@ final class DdevShellCommandHandlerTest extends BasePlatformTestCase {
                 case STOP -> Mockito.verify(ddevRunner).stop(project);
                 case RESTART -> Mockito.verify(ddevRunner).restart(project);
                 case POWER_OFF -> Mockito.verify(ddevRunner).powerOff(project);
-                case DELETE -> Mockito.verify(ddevRunner).delete(project);
+                case DELETE -> Mockito.verify(ddevRunner).delete(project, DdevProjectRoot.of(project));
                 case SHARE -> Mockito.verify(ddevRunner).share(project);
                 case CONFIG -> Mockito.verify(ddevRunner).config(project);
             }

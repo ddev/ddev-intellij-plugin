@@ -13,6 +13,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
+import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
@@ -72,18 +73,19 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     @Override
-    public void delete(@NotNull Project project) {
+    public void delete(@NotNull Project project, @NotNull String root) {
         final String title = DdevIntegrationBundle.message("ddev.run.delete");
         final Runner runner = Runner.getInstance(project);
-        final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project).withParameters(FLAG_YES);
+        final GeneralCommandLine commandLine = this.createCommandLine(CMD_DELETE, project, root).withParameters(FLAG_YES);
 
         final DdevSettingsState settings = DdevSettingsState.getInstance(project);
         commandLine.addParameter(deleteSnapshotFlag(settings));
 
         final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
+        final DdevProjectFiles.ConfigIdentity original = deleteDdevFolder ? configIdentity(root) : null;
         runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (deleteDdevFolder) {
-                this.deleteDdevFolder(DdevProjectRoot.of(project));
+                this.deleteDdevFolder(project, root, original);
                 if (!project.isDisposed()) {
                     DdevStateManager.getInstance(project).updateConfiguration();
                 }
@@ -227,9 +229,10 @@ public final class DdevRunnerImpl implements DdevRunner {
         commandLine.addParameter(deleteSnapshotFlag(settings));
 
         final boolean deleteDdevFolder = settings.deleteDdevFolderOnDelete;
+        final DdevProjectFiles.ConfigIdentity original = deleteDdevFolder ? configIdentity(workingDirectory) : null;
         runner.runOnSuccess(commandLine, title, () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (deleteDdevFolder) {
-                this.deleteDdevFolder(workingDirectory);
+                this.deleteDdevFolder(project, workingDirectory, original);
             }
             if (!project.isDisposed()) {
                 if (deleteDdevFolder && targetsIdeProject(project, workingDirectory)) {
@@ -300,11 +303,26 @@ public final class DdevRunnerImpl implements DdevRunner {
         ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).updateConfiguration());
     }
 
-    private void deleteDdevFolder(@Nullable String workingDirectory) {
-        if (workingDirectory == null) {
+    private static @Nullable DdevProjectFiles.ConfigIdentity configIdentity(@Nullable String directory) {
+        if (directory == null) {
+            return null;
+        }
+        try {
+            return DdevProjectFiles.identity(Path.of(directory));
+        } catch (IOException exception) {
+            LOG.warn("Cannot verify .ddev configuration in " + directory, exception);
+            return null;
+        }
+    }
+
+    private void deleteDdevFolder(@NotNull Project project, @Nullable String workingDirectory,
+                                  @Nullable DdevProjectFiles.ConfigIdentity original) {
+        if (workingDirectory == null || original == null || !original.equals(configIdentity(workingDirectory))) {
+            if (!project.isDisposed()) {
+                DdevNotifier.getInstance(project).notifyDeleteCleanupSkipped();
+            }
             return;
         }
-
         try {
             final Path root = Path.of(workingDirectory);
             if (DdevProjectFiles.deleteDdevConfig(root)) {

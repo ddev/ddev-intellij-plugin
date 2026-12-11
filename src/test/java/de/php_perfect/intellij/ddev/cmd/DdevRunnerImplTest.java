@@ -5,6 +5,8 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
+import de.php_perfect.intellij.ddev.notification.DdevNotifier;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -100,7 +102,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return null;
         }).when(this.stateManager).updateDescription();
 
-        new DdevRunnerImpl().delete(getProject());
+        new DdevRunnerImpl().delete(getProject(), DdevProjectRoot.of(getProject()));
 
         Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), afterSuccess.capture());
         Assertions.assertEquals("ddev delete --yes --omit-snapshot=false", commandLine.getValue().getCommandLineString());
@@ -148,6 +150,24 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         } finally {
             Files.deleteIfExists(tempRoot);
         }
+    }
+
+    @Test
+    void deleteKeepsReplacementConfigurationAndWarns(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        final Path config = Files.createDirectory(root.resolve(".ddev")).resolve("config.yaml");
+        Files.writeString(config, "name: my-site");
+        DdevSettingsState.getInstance(getProject()).deleteDdevFolderOnDelete = true;
+        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
+        ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, notifier, getTestRootDisposable());
+        final ArgumentCaptor<Runnable> success = ArgumentCaptor.forClass(Runnable.class);
+        final CountDownLatch done = new CountDownLatch(1);
+        new DdevRunnerImpl().deleteProject(getProject(), "my-site", root.toString(), done::countDown);
+        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.anyString(), success.capture());
+        Files.writeString(config, "name: new-project");
+        success.getValue().run();
+        Assertions.assertTrue(done.await(10, TimeUnit.SECONDS));
+        Assertions.assertEquals("name: new-project", Files.readString(config));
+        Mockito.verify(notifier).notifyDeleteCleanupSkipped();
     }
 
     @Test
@@ -312,5 +332,50 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         afterCompletion.getValue().run();
 
         Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void deleteKeepsTheOriginalRootAfterNestedProjectAppears() throws Exception {
+        Path parent = Files.createTempDirectory("review-569-");
+        Path child = Files.createDirectories(parent.resolve("child"));
+        Files.writeString(Files.createDirectories(parent.resolve(".ddev")).resolve("config.yaml"), "name: parent");
+        Project project = Mockito.mock(Project.class);
+        Mockito.when(project.getBasePath()).thenReturn(child.toString());
+        var cache = new java.util.HashMap<Object, Object>();
+        Mockito.doAnswer(call -> cache.put(call.getArgument(0), call.getArgument(1)))
+                .when(project)
+                .putUserData(Mockito.any(), Mockito.any());
+        Mockito.doAnswer(call -> cache.get(call.getArgument(0))).when(project).getUserData(Mockito.any());
+        Mockito.when(project.getService(Runner.class)).thenReturn(this.runner);
+        Mockito.when(project.getService(DdevStateManager.class)).thenReturn(this.stateManager);
+        final var settings = new DdevSettingsState();
+        settings.deleteDdevFolderOnDelete = true;
+        Mockito.when(project.getService(DdevSettingsState.class)).thenReturn(settings);
+        var done = new CountDownLatch(1);
+        Mockito.doAnswer(call -> {
+                   done.countDown();
+                   return null;
+               })
+                .when(this.stateManager)
+                .updateConfiguration();
+        var cmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        var success = ArgumentCaptor.forClass(Runnable.class);
+        try {
+            new DdevRunnerImpl().delete(project, DdevProjectRoot.of(project));
+            Mockito.verify(this.runner).runOnSuccess(cmd.capture(), Mockito.anyString(), success.capture());
+            Assertions.assertEquals(parent, cmd.getValue().getWorkDirectory().toPath());
+            var nested = Files.writeString(
+                    Files.createDirectories(child.resolve(".ddev")).resolve("config.yaml"), "name: child");
+            DdevProjectRoot.refresh(project);
+            success.getValue().run();
+            Assertions.assertTrue(done.await(10, TimeUnit.SECONDS));
+            Assertions.assertFalse(Files.exists(parent.resolve(".ddev")));
+            Assertions.assertTrue(
+                    Files.exists(nested), "Child config deleted after command was launched against parent");
+        } finally {
+            try (var paths = Files.walk(parent)) {
+                for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
     }
 }

@@ -15,7 +15,7 @@ public interface DdevRunner {
 
     void powerOff(@NotNull Project project);
 
-    void delete(@NotNull Project project);
+    void delete(@NotNull Project project, @NotNull String root);
 
     void share(@NotNull Project project);
 
