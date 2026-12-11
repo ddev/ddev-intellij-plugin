@@ -45,6 +45,7 @@ final class LauncherScriptsTest {
                 fi
                 printf '%s|' "$PWD" "$@" > "$DDEV_LOG"
                 for arg in "$@"; do
+                  case "$arg" in --config=*) arg=${arg#*=} ;; esac
                   case "$arg" in
                     /var/www/html/.ddev/.exposed-*) printf 'edited' >> "$PROJECT_ROOT${arg#/var/www/html}" ;;
                   esac
@@ -209,7 +210,8 @@ final class LauncherScriptsTest {
         final String ps = LauncherScripts.powershell("site", "C:\\Users\\mü\\site", "ddev.exe", true);
         assertThat(ps)
                 .startsWith("\uFEFF")
-                .contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($argument)")
+                .contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($value)")
+                .contains("$translated += $prefix + (ConvertTo-ContainerPath $copy)")
                 .contains("outside the DDEV project root");
     }
 
@@ -285,5 +287,17 @@ final class LauncherScriptsTest {
     private static void executable(Path file, String content) throws Exception {
         Files.writeString(file, content);
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwx------"));
+    }
+
+    @Test
+    void stagesAndCopiesBackExternalOptionValues() throws Exception {
+        Path config = Files.writeString(this.temp.resolve("outside = file.ini"), "example");
+        this.run(this.projectRoot, 0, "--config=" + config);
+        assertThat(Files.readString(config)).isEqualTo("exampleedited");
+        assertThat(this.recorded().getLast()).startsWith("--config=/var/www/html/.ddev/.exposed-");
+        this.run(this.projectRoot, 0, config.toString());
+        assertThat(this.recorded().getLast()).startsWith("/var/www/html/.ddev/.exposed-");
+        assertThat(Files.readString(config)).isEqualTo("exampleeditededited");
+        assertThat(this.projectRoot.resolve(".ddev")).isEmptyDirectory();
     }
 }
