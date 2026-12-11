@@ -8,8 +8,10 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.DdevConfigFiles;
+import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Path;
@@ -21,14 +23,16 @@ import java.nio.file.Path;
 public final class DdevEditWebserverConfigAction extends DdevRunAction {
     @Override
     protected void run(@NotNull Project project) {
-        final String basePath = project.getBasePath();
+        final String basePath = DdevProjectRoot.of(project);
 
         if (basePath == null) {
             return;
         }
 
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            final Path config = DdevConfigFiles.findWebserverConfig(Path.of(basePath));
+            final Description description = DdevStateManager.getInstance(project).getState().getDescription();
+            final Path config = DdevConfigFiles.findWebserverConfig(Path.of(basePath),
+                    description == null ? null : description.getWebserverType());
 
             if (config == null) {
                 ApplicationManager.getApplication().invokeLater(() -> {

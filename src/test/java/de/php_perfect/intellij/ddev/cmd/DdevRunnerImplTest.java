@@ -270,6 +270,47 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(List.of("ddev poweroff", "ddev delete images --yes", "ddev start site-a"), commands);
     }
 
+    private void registerCreatedSnapshot(Path root, String command) throws CommandFailedException {
+        final String prefix = "ddev snapshot --name ";
+        if (command.startsWith(prefix)) {
+            Mockito.when(this.ddev.listSnapshots("ddev", getProject(), root.toString()))
+                    .thenReturn(List.of(new Snapshot(command.substring(prefix.length()), null)));
+        }
+    }
+
+    @Test
+    void renameAbortsBeforeUnlistingIfSnapshotIsMissingOrCannotBeVerified() throws Exception {
+        final String root = getProject().getBasePath();
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                .thenReturn(Description.builder().name("old-site").status(Description.Status.STOPPED).build());
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject(), root))
+                .thenReturn(List.of(new Snapshot("earlier", null)))
+                .thenThrow(new CommandFailedException("Unable to list snapshots"));
+        final List<String> commands = new java.util.ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+            inv.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+        final Runnable completed = Mockito.mock(Runnable.class);
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            final CountDownLatch dialogShown = new CountDownLatch(1);
+            TestDialogManager.setTestDialog(message -> {
+                Assertions.assertTrue(message.contains("not renamed"));
+                dialogShown.countDown();
+                return 0;
+            });
+            new DdevRunnerImpl().renameProject(getProject(), root, "old-site", "new-site", completed);
+            Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+                ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+                return dialogShown.getCount() == 0;
+            });
+            Assertions.assertEquals(attempt, commands.size());
+            Assertions.assertTrue(commands.getLast().startsWith("ddev snapshot --name rename__"));
+        }
+        Mockito.verifyNoInteractions(completed);
+    }
+
     @Test
     void renameProjectSnapshotsStopsConfiguresStartsAndRestoresDatabase() throws Exception {
         final Path tempRoot = Files.createTempDirectory("ddev-rename-test");
@@ -281,7 +322,9 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             final List<String> commands = new java.util.ArrayList<>();
             final CountDownLatch done = new CountDownLatch(1);
             Mockito.doAnswer(inv -> {
-                commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+                final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+                commands.add(cmd);
+                registerCreatedSnapshot(tempRoot, cmd);
                 inv.getArgument(2, Runnable.class).run();
                 return null;
             }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
@@ -330,6 +373,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
             Mockito.doAnswer(inv -> {
                 final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+                registerCreatedSnapshot(tempRoot, cmd);
                 if (cmd.startsWith("ddev snapshot --name ")) {
                     final String snapName = cmd.substring("ddev snapshot --name ".length());
                     snapshotFile.set(Files.createFile(snapshotDir.resolve(snapName + "-mariadb_10.11.gz")));
@@ -377,6 +421,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
             Mockito.doAnswer(inv -> {
                 final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+                registerCreatedSnapshot(tempRoot, cmd);
                 if (cmd.equals("ddev start")) {
                     inv.getArgument(3, Runnable.class).run();
                 } else {
