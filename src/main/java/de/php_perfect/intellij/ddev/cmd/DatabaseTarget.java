@@ -28,8 +28,11 @@ public record DatabaseTarget(@NotNull String root, @NotNull String binary, boole
         }
         try {
             final DdevProjectFiles.ConfigIdentity config = DdevProjectFiles.identity(Path.of(root));
+            if (config == null) {
+                return null;
+            }
             final Description description = directory == null ? state.getDescription() : null;
-            return config == null ? null : new DatabaseTarget(root, binary, directory == null,
+            return new DatabaseTarget(root, binary, directory == null,
                     description == null ? null : description.getName(), config);
         } catch (IOException | InvalidPathException | DirectoryIteratorException ignored) {
             // DDEV walks up to a parent project when the local configuration disappears.

@@ -58,11 +58,11 @@ public final class SnapshotChooser {
                 }
             }
             final List<Snapshot> unique = snapshots.stream()
-                    .filter(item -> item != null && item.getName() != null && !item.getName().isBlank())
+                    .filter(item -> item != null && item.hasUsableName())
                     .filter(item -> !duplicates.contains(item.getName()))
                     .sorted(Comparator.comparing(Snapshot::getCreated, Comparator.nullsLast(Comparator.reverseOrder())))
                     .toList();
-            return new Choices(unique, !duplicates.isEmpty());
+            return new Choices(unique, unique.size() != snapshots.size());
         } catch (CommandFailedException exception) {
             DdevNotifier.getInstance(project).notifySnapshotListFailed();
             return null;
@@ -71,8 +71,8 @@ public final class SnapshotChooser {
 
     private static void choose(@NotNull Project project, @NotNull String binary, @Nullable String workingDirectory,
                                boolean restore) {
-        final String title = restore ? DdevIntegrationBundle.message("snapshot.restore.popupTitle")
-                : DdevIntegrationBundle.message("snapshot.delete.popupTitle");
+        final String title = DdevIntegrationBundle.message(
+                restore ? "snapshot.restore.popupTitle" : "snapshot.delete.popupTitle");
         new Task.Backgroundable(project, DdevIntegrationBundle.message("snapshot.loading"), true) {
             private @Nullable Choices choices;
             private DatabaseTarget target;
@@ -97,46 +97,51 @@ public final class SnapshotChooser {
                     return;
                 }
 
-                if (this.choices.ambiguous()) {
-                    Messages.showWarningDialog(project, DdevIntegrationBundle.message("snapshot.ambiguous"), title);
-                    if (this.choices.items().isEmpty()) {
-                        return;
-                    }
-                } else if (this.choices.items().isEmpty()) {
-                    Messages.showInfoMessage(project, DdevIntegrationBundle.message("snapshot.none.message"), title);
-                    return;
-                }
-
-                JBPopupFactory.getInstance()
-                        .createPopupChooserBuilder(this.choices.items())
-                        .setTitle(title)
-                        .setRenderer(new SimpleListCellRenderer<Snapshot>() {
-                            @Override
-                            public void customize(@NotNull JList<? extends Snapshot> list, Snapshot snapshot, int index, boolean selected, boolean hasFocus) {
-                                this.setText(snapshot.getName()
-                                    + (snapshot.databaseVersion() == null ? "" : " · " + snapshot.databaseVersion())
-                                    + (snapshot.getCreated() == null ? "" : " · " + snapshot.getCreated()));
-                            }
-                        })
-                        .setNamerForFiltering(Snapshot::getName)
-                        .setFilterAlwaysVisible(true)
-                        .setItemChosenCallback(snapshot -> confirm(project, this.target, snapshot, restore))
-                        .createPopup()
-                        .showCenteredInCurrentWindow(project);
+                showChoices(project, this.target, this.choices, title, restore);
             }
         }.queue();
+    }
+
+    private static void showChoices(@NotNull Project project, @NotNull DatabaseTarget target,
+                                    @NotNull Choices choices, @NotNull String title, boolean restore) {
+        if (choices.ambiguous()) {
+            Messages.showWarningDialog(project, DdevIntegrationBundle.message("snapshot.ambiguous"), title);
+            if (choices.items().isEmpty()) {
+                return;
+            }
+        } else if (choices.items().isEmpty()) {
+            Messages.showInfoMessage(project, DdevIntegrationBundle.message("snapshot.none.message"), title);
+            return;
+        }
+
+        JBPopupFactory.getInstance()
+                .createPopupChooserBuilder(choices.items())
+                .setTitle(title)
+                .setRenderer(new SimpleListCellRenderer<Snapshot>() {
+                    @Override
+                    public void customize(@NotNull JList<? extends Snapshot> list, Snapshot snapshot, int index, boolean selected, boolean hasFocus) {
+                        this.setText(snapshot.getName()
+                            + (snapshot.databaseVersion() == null ? "" : " · " + snapshot.databaseVersion())
+                            + (snapshot.getCreated() == null ? "" : " · " + snapshot.getCreated()));
+                    }
+                })
+                .setNamerForFiltering(Snapshot::getName)
+                .setFilterAlwaysVisible(true)
+                .setItemChosenCallback(snapshot -> confirm(project, target, snapshot, restore))
+                .createPopup()
+                .showCenteredInCurrentWindow(project);
     }
 
     private static void confirm(@NotNull Project project, @NotNull DatabaseTarget target,
                                 @NotNull Snapshot snapshot, boolean restore) {
         final String name = snapshot.getName();
-        if (name == null || name.isBlank()) {
+        if (!snapshot.hasUsableName()) {
             return;
         }
-        final String title = restore ? DdevIntegrationBundle.message("snapshot.restore.confirm.title")
-                : DdevIntegrationBundle.message("snapshot.delete.confirm.title");
-        final String message = restore ? DdevIntegrationBundle.message("snapshot.restore.confirm.message", name)
-                : DdevIntegrationBundle.message("snapshot.delete.confirm.message", name);
+        final String title = DdevIntegrationBundle.message(
+                restore ? "snapshot.restore.confirm.title" : "snapshot.delete.confirm.title");
+        final String message = DdevIntegrationBundle.message(
+                restore ? "snapshot.restore.confirm.message" : "snapshot.delete.confirm.message", name);
         if (!target.confirm(project, title, message)) {
             return;
         }

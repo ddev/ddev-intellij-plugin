@@ -141,8 +141,8 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     private void runSnapshot(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull Snapshot snapshot, boolean restore) {
         final String name = snapshot.getName();
-        if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("A single snapshot operation requires a name");
+        if (!snapshot.hasUsableName()) {
+            throw new IllegalArgumentException("A single snapshot operation requires an unambiguous name");
         }
         final String title = DdevIntegrationBundle.message(restore ? "ddev.run.restoreSnapshot" : "ddev.run.deleteSnapshot");
         new Task.Backgroundable(project, DdevIntegrationBundle.message("snapshot.loading"), true) {
@@ -150,16 +150,7 @@ public final class DdevRunnerImpl implements DdevRunner {
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                if (!target.unchanged(project)) {
-                    return;
-                }
-                try {
-                    final List<Snapshot> matching = Ddev.getInstance().listSnapshots(target.binary(), project, target.root())
-                            .stream().filter(item -> item != null && name.equals(item.getName())).toList();
-                    this.verified = matching.equals(List.of(snapshot));
-                } catch (CommandFailedException exception) {
-                    LOG.info("Unable to recheck selected DDEV snapshot", exception);
-                }
+                this.verified = snapshotUnchanged(project, target, snapshot);
             }
 
             @Override
@@ -181,6 +172,21 @@ public final class DdevRunnerImpl implements DdevRunner {
                 }
             }
         }.queue();
+    }
+
+    private static boolean snapshotUnchanged(Project project, DatabaseTarget target, Snapshot snapshot) {
+        final String name = snapshot.getName();
+        if (!target.unchanged(project)) {
+            return false;
+        }
+        try {
+            final List<Snapshot> matching = Ddev.getInstance().listSnapshots(target.binary(), project, target.root())
+                    .stream().filter(item -> item != null && Objects.equals(name, item.getName())).toList();
+            return matching.equals(List.of(snapshot));
+        } catch (CommandFailedException exception) {
+            LOG.info("Unable to recheck selected DDEV snapshot", exception);
+            return false;
+        }
     }
 
     @Override
@@ -283,21 +289,26 @@ public final class DdevRunnerImpl implements DdevRunner {
         final boolean deleteDdevFolder = options.deleteFolder();
         final DdevProjectFiles.ConfigIdentity original = deleteDdevFolder ? configIdentity(workingDirectory) : null;
         ProjectDeletion.run(project, projectName, workingDirectory, commandLine, title,
-                () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            if (deleteDdevFolder) {
-                this.deleteDdevFolder(project, workingDirectory, original);
+                () -> ApplicationManager.getApplication().executeOnPooledThread(() ->
+                        this.finishDeletion(project, workingDirectory, deleteDdevFolder, original, afterCompletion)));
+    }
+
+    private void finishDeletion(@NotNull Project project, @Nullable String workingDirectory,
+                                boolean deleteDdevFolder, @Nullable DdevProjectFiles.ConfigIdentity original,
+                                @Nullable Runnable afterCompletion) {
+        if (deleteDdevFolder) {
+            this.deleteDdevFolder(project, workingDirectory, original);
+        }
+        if (!project.isDisposed()) {
+            if (deleteDdevFolder && targetsIdeProject(project, workingDirectory)) {
+                DdevStateManager.getInstance(project).updateConfiguration();
+            } else {
+                DdevStateManager.getInstance(project).updateDescription();
             }
-            if (!project.isDisposed()) {
-                if (deleteDdevFolder && targetsIdeProject(project, workingDirectory)) {
-                    DdevStateManager.getInstance(project).updateConfiguration();
-                } else {
-                    DdevStateManager.getInstance(project).updateDescription();
-                }
-            }
-            if (afterCompletion != null) {
-                afterCompletion.run();
-            }
-        }));
+        }
+        if (afterCompletion != null) {
+            afterCompletion.run();
+        }
     }
 
     private static @NotNull String deleteSnapshotFlag(@NotNull DatabaseTarget.DeleteOptions options) {

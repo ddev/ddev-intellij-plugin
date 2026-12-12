@@ -26,6 +26,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -130,12 +133,12 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void namedDeleteOverridesTheGlobalSnapshotDefaultUnlessExplicitlySkipped() throws Exception {
         this.registerRoot("/tmp/my-site");
-        final DdevRunnerImpl runner = new DdevRunnerImpl();
+        final DdevRunnerImpl commandsRunner = new DdevRunnerImpl();
         final ArgumentCaptor<GeneralCommandLine> commands = ArgumentCaptor.forClass(GeneralCommandLine.class);
-        runner.deleteProject(getProject(), "my-site", "/tmp/my-site", null);
+        commandsRunner.deleteProject(getProject(), "my-site", "/tmp/my-site", null);
         Mockito.verify(this.runner, Mockito.timeout(5000)).runOnSuccess(Mockito.any(), Mockito.anyString(), Mockito.any());
         DdevSettingsState.getInstance(getProject()).omitSnapshotOnDelete = true;
-        runner.deleteProject(getProject(), "my-site", "/tmp/my-site", null);
+        commandsRunner.deleteProject(getProject(), "my-site", "/tmp/my-site", null);
 
         Mockito.verify(this.runner, Mockito.timeout(5000).times(2)).runOnSuccess(commands.capture(), Mockito.anyString(), Mockito.any());
         Assertions.assertEquals("ddev delete my-site --yes --omit-snapshot=false", commands.getAllValues().getFirst().getCommandLineString());
@@ -406,12 +409,16 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         }
     }
 
-    @Test
-    void rejectsBlankSnapshotNamesAtTheCommandBoundary() throws Exception {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "  ", "--latest", "-h"})
+    void rejectsAmbiguousSnapshotNamesAtTheCommandBoundary(String name) throws Exception {
         final var target = this.target();
+        final var project = getProject();
+        final var snapshot = new Snapshot(name, null);
         final DdevRunnerImpl commands = new DdevRunnerImpl();
-        Assertions.assertThrows(IllegalArgumentException.class, () -> commands.deleteSnapshot(getProject(), target, new Snapshot("", null)));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> commands.restoreSnapshot(getProject(), target, new Snapshot("  ", null)));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> commands.deleteSnapshot(project, target, snapshot));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> commands.restoreSnapshot(project, target, snapshot));
         Mockito.verifyNoInteractions(this.runner);
     }
 

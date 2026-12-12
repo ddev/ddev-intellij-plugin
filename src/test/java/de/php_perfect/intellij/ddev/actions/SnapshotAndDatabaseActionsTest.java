@@ -74,10 +74,10 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void neverOffersABlankSnapshotAsASingleDeleteTarget() throws Exception {
+    void excludesBlankAndOptionLikeSnapshotNames() throws Exception {
         final Snapshot blank = new Snapshot("", "2026-01-02T00:00:00Z");
         final Snapshot keep = new Snapshot("keep", "2026-01-01T00:00:00Z");
-        Mockito.when(this.ddev.listSnapshots("ddev", getProject(), null)).thenReturn(List.of(blank, keep));
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject(), null)).thenReturn(List.of(blank, new Snapshot("--latest", null), keep));
         assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", null)).containsExactly(keep);
     }
 
