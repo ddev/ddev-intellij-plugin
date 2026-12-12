@@ -70,17 +70,18 @@ public class WslAware {
         return wslRoot + path.replace('/', '\\');
     }
 
-    public static @NotNull String toCommandPath(@NotNull String path, @Nullable String workingDirectory) {
+    /** Null means the selected file is not addressable from the project's distribution. */
+    public static @Nullable String toCommandPath(@NotNull String path, @Nullable String workingDirectory) {
         final WSLDistribution distribution = workingDirectory == null ? null
                 : WslPath.getDistributionByWindowsUncPath(workingDirectory);
         if (distribution == null) {
-            return path;
+            return workingDirectory != null && WslPath.parseWindowsUncPath(workingDirectory) != null ? null : path;
         }
         try {
             final String wslPath = distribution.getWslPath(Path.of(path));
-            return wslPath == null ? path : wslPath;
+            return wslPath != null && wslPath.startsWith("/") && !wslPath.startsWith("//") ? wslPath : null;
         } catch (IllegalArgumentException ignored) {
-            return path;
+            return null;
         }
     }
 

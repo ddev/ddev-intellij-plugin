@@ -1,6 +1,8 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.wsl.WSLDistribution;
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -456,6 +458,25 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
                 dispatchEvents();
             }
             Assertions.assertEquals(4, messages.size());
+            Mockito.verifyNoInteractions(this.runner);
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    @Test
+    void refusesUnmappedFilesInsteadOfWritingWindowsPathsInTheWslProject() throws Exception {
+        final DatabaseTarget target = this.target();
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
+        final var commands = new DdevRunnerImpl();
+        final TestDialog previous = TestDialogManager.setTestDialog(TestDialog.OK);
+        try (var paths = Mockito.mockStatic(WslPath.class)) {
+            paths.when(() -> WslPath.getDistributionByWindowsUncPath(target.root())).thenReturn(distribution);
+            Mockito.when(distribution.getWslPath(Mockito.any(Path.class))).thenReturn(null)
+                    .thenThrow(new IllegalArgumentException("Different distribution"));
+            commands.exportDatabase(getProject(), target, "Z:/backup.sql");
+            commands.importDatabase(getProject(), target, "Z:/backup.sql");
+            Mockito.verify(distribution, Mockito.times(2)).getWslPath(Mockito.any(Path.class));
             Mockito.verifyNoInteractions(this.runner);
         } finally {
             TestDialogManager.setTestDialog(previous);

@@ -211,9 +211,10 @@ public final class DdevRunnerImpl implements DdevRunner {
     @Override
     public void importDatabase(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
-        if (target.verify(project, title)) {
+        final String path = databaseFile(project, target, filePath, title);
+        if (path != null) {
             Runner.getInstance(project).runOnSuccess(commandFor("import-db", target)
-                    .withParameters("--file=" + WslAware.toCommandPath(filePath, target.root())), title,
+                    .withParameters("--file=" + path), title,
                     () -> this.runAfterTargetCommand(project, target.root(), null));
         }
     }
@@ -221,10 +222,23 @@ public final class DdevRunnerImpl implements DdevRunner {
     @Override
     public void exportDatabase(@NotNull Project project, @NotNull DatabaseTarget target, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
-        if (target.verify(project, title)) {
+        final String path = databaseFile(project, target, filePath, title);
+        if (path != null) {
             Runner.getInstance(project).run(commandFor("export-db", target)
-                    .withParameters("--file=" + WslAware.toCommandPath(filePath, target.root())), title);
+                    .withParameters("--file=" + path), title);
         }
+    }
+
+    private static @Nullable String databaseFile(@NotNull Project project, @NotNull DatabaseTarget target,
+                                                  @NotNull String filePath, @NotNull String title) {
+        if (!target.verify(project, title)) {
+            return null;
+        }
+        final String path = WslAware.toCommandPath(filePath, target.root());
+        if (path == null) {
+            Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), title);
+        }
+        return path;
     }
 
     @Override

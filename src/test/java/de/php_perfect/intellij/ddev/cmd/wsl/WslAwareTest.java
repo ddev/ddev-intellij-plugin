@@ -127,7 +127,7 @@ final class WslAwareTest extends BasePlatformTestCase {
             final String otherDistroFile = "\\\\wsl.localhost\\Debian\\tmp\\dump.sql";
             Mockito.when(distribution.getWslPath(Path.of(otherDistroFile)))
                     .thenThrow(new IllegalArgumentException("Different WSL distribution"));
-            Assertions.assertEquals(otherDistroFile, WslAware.toCommandPath(otherDistroFile, selected));
+            Assertions.assertNull(WslAware.toCommandPath(otherDistroFile, selected));
         }
     }
 }
