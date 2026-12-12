@@ -106,7 +106,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void configOpensExistingConfigFile() throws InterruptedException {
         ExtensionTestUtil.maskExtensions(CONFIG_ARGUMENT_PROVIDER_EP, List.of(), getTestRootDisposable());
-        // The YAML usage collector can read the file after the temporary project is deleted.
+        // The YAML collector can read this file after teardown.
         final VirtualFile config = new LightVirtualFile("config.yaml", "name: test\n");
         Mockito.when(this.configLoader.load()).thenReturn(config);
 

@@ -225,17 +225,16 @@ tasks {
 
     /* Tests */
     test {
-        // PhpStorm 2026.1 puts Laravel's private Sentry SDK alongside ours in the test JVM.
+        // Laravel's bundled Sentry SDK conflicts with ours during tests.
         classpath = classpath.filter {
             it.parentFile?.parentFile?.name != "laravel-idea" || !it.name.startsWith("sentry-")
         }
 
-        // Headless tests don't need desktop discovery or URI handling. Starting jetbrainsd
-        // for either service fails on elevated Windows runners.
+        // jetbrainsd refuses to start on elevated Windows runners.
         systemProperty("jetbrainsd.discovery.enabled", "false")
         systemProperty("jetbrainsd.uri.handling.enabled", "false")
 
-        // IntelliJ can log errors or throw on background threads without failing JUnit.
+        // JUnit can miss IntelliJ errors on background threads.
         val backgroundFailures = ConcurrentSkipListSet<String>()
         addTestOutputListener { descriptor, event ->
             if (event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
