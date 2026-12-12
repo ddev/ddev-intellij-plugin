@@ -238,9 +238,10 @@ tasks {
         // IntelliJ can log errors or throw on background threads without failing JUnit.
         val backgroundFailures = ConcurrentSkipListSet<String>()
         addTestOutputListener { descriptor, event ->
-            if (event.message.startsWith("ERROR:") ||
-                event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
-                event.message.startsWith("Exception in thread \"")
+            if (event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
+                event.message.lineSequence().any { line ->
+                    line.startsWith("ERROR:") || line.startsWith("Exception in thread \"")
+                }
             ) {
                 backgroundFailures.add(descriptor.className ?: descriptor.displayName)
             }
