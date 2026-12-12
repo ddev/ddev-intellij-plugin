@@ -180,6 +180,34 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertTrue(notifications[0].getContent().contains("cc83481fd7b74744afdd7f36ba827f7b"));
     }
 
+    @Test
+    void notifyWordPressShareSetupFailed() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifyWordPressShareSetupFailed("wp-config.php missing");
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("wp-config.php missing"));
+    }
+
+    @Test
+    void notifyWordPressConfigOwnershipTaken() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifyWordPressConfigOwnershipTaken();
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("#ddev-generated"));
+    }
+
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }

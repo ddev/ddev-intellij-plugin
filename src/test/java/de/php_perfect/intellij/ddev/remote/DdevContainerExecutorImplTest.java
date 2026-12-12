@@ -121,7 +121,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void buildsPosixExecCommandLineWithEnvAndSeparator() {
+    void buildsPosixExecCommandLineWithEnvAndSeparator() throws Exception {
         final Map<String, String> env = new LinkedHashMap<>();
         env.put("JETBRAINS_REMOTE_RUN", "1");
         env.put("XDEBUG_MODE", "debug");
@@ -162,7 +162,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void buildsExecCommandLineDefaultsServiceAndOmitsBlankOptions() {
+    void buildsExecCommandLineDefaultsServiceAndOmitsBlankOptions() throws Exception {
         final Map<String, String> env = new HashMap<>();
         env.put("", "ignored");
         env.put(null, "ignored");
@@ -199,7 +199,7 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void prependsPathWithoutClobberingContainerPath() {
+    void prependsPathWithoutClobberingContainerPath() throws Exception {
         final Map<String, String> env = new LinkedHashMap<>();
         env.put("PATH", "/usr/local/bin");
         env.put("NODE_ENV", "test");

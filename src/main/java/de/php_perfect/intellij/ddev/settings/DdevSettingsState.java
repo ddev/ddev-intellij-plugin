@@ -6,6 +6,7 @@ import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.xmlb.XmlSerializerUtil;
+import de.php_perfect.intellij.ddev.wordpress.WordPressImportPolicy;
 import org.jetbrains.annotations.NotNull;
 
 @State(name = "de.php_perfect.intellij.ddev.settings.DdevSettingsState", storages = @Storage("DdevIntegration.xml"))
@@ -17,6 +18,8 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     public boolean autoConfigureDataSource;
     public boolean autoConfigurePhpInterpreter;
     public boolean autoConfigureNodeJsInterpreter;
+    public @NotNull String wordpressTablePrefixImportPolicy;
+    public @NotNull String wordpressUrlImportPolicy;
 
     public DdevSettingsState() {
         // Set default values for new installations
@@ -26,6 +29,8 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
         this.autoConfigureDataSource = true;
         this.autoConfigurePhpInterpreter = true;
         this.autoConfigureNodeJsInterpreter = true;
+        this.wordpressTablePrefixImportPolicy = WordPressImportPolicy.ASK.value();
+        this.wordpressUrlImportPolicy = WordPressImportPolicy.ASK.value();
     }
 
     public static @NotNull DdevSettingsState getInstance(Project project) {
@@ -40,5 +45,9 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     @Override
     public void loadState(@NotNull DdevSettingsState state) {
         XmlSerializerUtil.copyBean(state, this);
+        this.wordpressTablePrefixImportPolicy = WordPressImportPolicy
+                .fromValue(this.wordpressTablePrefixImportPolicy).value();
+        this.wordpressUrlImportPolicy = WordPressImportPolicy
+                .fromValue(this.wordpressUrlImportPolicy).value();
     }
 }
