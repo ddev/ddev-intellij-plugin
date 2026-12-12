@@ -45,7 +45,13 @@
                   topic="de.php_perfect.intellij.ddev.StateChangedListener" activeInTestMode="false"/>
         <listener class="de.php_perfect.intellij.ddev.remote.DdevUploadCacheResetListener"
                   topic="de.php_perfect.intellij.ddev.DescriptionChangedListener" activeInTestMode="false"/>
+        <listener class="de.php_perfect.intellij.ddev.state.AutoStartStop$StartListener"
+                  topic="de.php_perfect.intellij.ddev.StateInitializedListener" activeInTestMode="false"/>
     </projectListeners>
+    <applicationListeners>
+        <listener class="de.php_perfect.intellij.ddev.state.AutoStartStop$StopListener"
+                  topic="com.intellij.openapi.project.ProjectCloseListener" activeInTestMode="false"/>
+    </applicationListeners>
 
     <extensionPoints>
         <extensionPoint name="ddevConfigArgumentProvider"
