@@ -215,4 +215,15 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
             super.tearDown();
         }
     }
+
+    @Test
+    void applyRejectsCanceledVerificationDespiteValidLookingVersionOutput() {
+        this.processExecutor().addProcessOutput("/opt/partial/ddev --version",
+                new ProcessOutput("ddev version v1.23.0", "", 0, false, true));
+        this.configurable.reset();
+        this.binaryField().setText("/opt/partial/ddev");
+        Assertions.assertThrows(ConfigurationException.class, this.configurable::apply);
+        Assertions.assertEquals("", this.workspaceSettings.ddevBinary);
+        Mockito.verify(this.stateWatcher, Mockito.never()).stopWatching();
+    }
 }

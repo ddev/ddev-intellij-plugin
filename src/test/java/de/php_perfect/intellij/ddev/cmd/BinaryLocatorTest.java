@@ -66,4 +66,32 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
         Assertions.assertNotNull(cmd.getWorkDirectory());
         Assertions.assertNotEquals("/untrusted/repo", cmd.getWorkDirectory().getPath());
     }
+
+    @Test
+    void rejectsPartialResultsEvenWithAZeroExitCode() {
+        final var executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        final String lookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        for (boolean timeout : new boolean[]{true, false}) {
+            executor.addProcessOutput(lookup, new ProcessOutput("/usr/bin/ddev\n", "", 0, timeout, !timeout));
+            Assertions.assertNull(new BinaryLocatorImpl().findInPath(getProject()));
+        }
+    }
+
+    @Test
+    void skipsLoginMessagesAndRelativeExecutables() {
+        final var executor = (MockProcessExecutor) ProcessExecutor.getInstance();
+        final String lookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        executor.addProcessOutput(lookup, new ProcessOutput("Welcome!\n./ddev\n/opt/DDEV Apps/bin/ddev\n", "", 0, false, false));
+        Assertions.assertEquals("/opt/DDEV Apps/bin/ddev", new BinaryLocatorImpl().findInPath(getProject()));
+    }
+
+    @Test
+    void acceptsWindowsAndWslPathsWhileRejectingShellNoise() {
+        for (String path : java.util.List.of("C:\\Program Files\\DDEV\\ddev.EXE", "\\\\server\\DDEV\\ddev.cmd", "/opt/bin/ddev")) {
+            Assertions.assertTrue(BinaryLocatorImpl.isAbsoluteDdevPath(path), path);
+        }
+        for (String line : java.util.List.of("Welcome!", "ddev", "./ddev", "C:ddev.exe", "/bin/sh: profile warning", "/root/\0/ddev")) {
+            Assertions.assertFalse(BinaryLocatorImpl.isAbsoluteDdevPath(line), line);
+        }
+    }
 }

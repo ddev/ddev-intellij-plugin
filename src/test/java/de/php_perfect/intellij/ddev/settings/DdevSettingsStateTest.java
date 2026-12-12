@@ -69,4 +69,17 @@ final class DdevSettingsStateTest {
         Assertions.assertEquals("", state.getDdevBinary());
         Assertions.assertEquals("", state.getLegacyDdevBinary());
     }
+
+    @Test
+    void readsLegacyXmlWithoutWritingTheBinaryBack() {
+        final var xml = new org.jdom.Element("state");
+        xml.addContent(new org.jdom.Element("option").setAttribute("name", "ddevBinary")
+                .setAttribute("value", "/opt/old/ddev"));
+        final var loaded = com.intellij.util.xmlb.XmlSerializer.deserialize(xml, DdevSettingsState.class);
+        final var actual = new DdevSettingsState();
+        actual.loadState(loaded);
+        Assertions.assertEquals("/opt/old/ddev", actual.getLegacyDdevBinary());
+        final var written = com.intellij.util.xmlb.XmlSerializer.serialize(actual);
+        Assertions.assertFalse(new org.jdom.output.XMLOutputter().outputString(written).contains("/opt/old/ddev"));
+    }
 }

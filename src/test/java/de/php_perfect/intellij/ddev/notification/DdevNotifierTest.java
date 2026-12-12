@@ -8,12 +8,15 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 final class DdevNotifierTest extends BasePlatformTestCase {
     @Override
@@ -123,6 +126,8 @@ final class DdevNotifierTest extends BasePlatformTestCase {
     @Test
     void notifyLegacyBinaryIgnoredEscapesPathAndAppliesOverrideOnAction() {
         Project project = getProject();
+        final DdevStateManager stateManager = Mockito.mock(DdevStateManager.class);
+        ServiceContainerUtil.replaceService(project, DdevStateManager.class, stateManager, getTestRootDisposable());
         DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(project);
         workspaceSettings.ddevBinary = "";
         workspaceSettings.legacyBinaryMigrated = false;
@@ -147,6 +152,7 @@ final class DdevNotifierTest extends BasePlatformTestCase {
                 notifications[0]
         );
 
+        Mockito.verify(stateManager, Mockito.timeout(10_000)).reinitialize();
         assertEquals("/opt/<custom>/ddev", workspaceSettings.ddevBinary);
         assertTrue(workspaceSettings.legacyBinaryMigrated);
         assertEquals("", workspaceSettings.pendingLegacyBinary);
@@ -228,5 +234,28 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         }
 
         super.tearDown();
+    }
+
+    @Test
+    void staleIgnoreCannotDismissAnotherPendingBinary() {
+        final Project project = getProject();
+        final var workspace = DdevWorkspaceSettings.getInstance(project);
+        workspace.ddevBinary = "";
+        workspace.legacyBinaryMigrated = false;
+        workspace.pendingLegacyBinary = "/first/ddev";
+        try {
+            new DdevNotifierImpl(project).notifyLegacyBinaryIgnored("/first/ddev");
+            this.waitForEventQueue();
+            final var notification = NotificationsManager.getNotificationsManager()
+                    .getNotificationsOfType(Notification.class, project)[0];
+            workspace.pendingLegacyBinary = "/second/ddev";
+            final var action = (NotificationAction) notification.getActions().get(1);
+            action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)), notification);
+            assertEquals("/second/ddev", workspace.pendingLegacyBinary);
+            assertFalse(workspace.legacyBinaryMigrated);
+        } finally {
+            workspace.pendingLegacyBinary = "";
+            workspace.legacyBinaryMigrated = false;
+        }
     }
 }

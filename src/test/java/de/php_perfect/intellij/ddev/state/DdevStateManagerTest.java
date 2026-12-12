@@ -383,4 +383,13 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
         super.tearDown();
     }
+
+    @Test
+    void invalidWslMigrationPathsDoNotAbortInitialization() {
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
+        Mockito.when(distribution.getWindowsPath("/invalid")).thenThrow(new IllegalArgumentException("invalid path"));
+        Assertions.assertFalse(DdevStateManagerImpl.matchesPathBinary("/invalid", "/opt/ddev", distribution));
+        Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/invalid", distribution));
+        Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/unmapped", distribution));
+    }
 }

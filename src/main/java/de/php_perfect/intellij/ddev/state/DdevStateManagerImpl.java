@@ -18,7 +18,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -145,14 +144,15 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     private void checkIsInstalled() {
         final DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
         final DdevSettingsState sharedSettings = DdevSettingsState.getInstance(this.project);
-        String ddevBinary = DdevSettingsState.getConfiguredBinary(this.project);
-        String pathBinary = null;
+        final String pathBinary = DdevSettingsState.getConfiguredBinary(this.project).isEmpty()
+                ? BinaryLocator.getInstance().findInPath(this.project) : null;
+        // A PATH lookup may outlive a settings change.
+        final String ddevBinary = DdevSettingsState.getConfiguredBinary(this.project);
 
         if (!workspaceSettings.legacyBinaryMigrated) {
             final String legacyBinary = workspaceSettings.pendingLegacyBinary.isEmpty()
                     ? sharedSettings.getLegacyDdevBinary().trim() : workspaceSettings.pendingLegacyBinary;
             if (ddevBinary.isEmpty() && !legacyBinary.isEmpty()) {
-                pathBinary = BinaryLocator.getInstance().findInPath(this.project);
                 final WSLDistribution wslDistribution = resolveWslDistribution(this.project.getBasePath());
                 if (!matchesPathBinary(legacyBinary, pathBinary, wslDistribution)
                         && isExistingBinary(legacyBinary, wslDistribution)) {
@@ -170,15 +170,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
             }
         }
 
-        // An explicit local override is used strictly; only an empty override resolves from PATH.
-        if (ddevBinary.isEmpty()) {
-            if (pathBinary == null) {
-                pathBinary = BinaryLocator.getInstance().findInPath(this.project);
-            }
-            ddevBinary = Objects.requireNonNullElse(pathBinary, "");
-        }
-
-        this.state.setDdevBinary(ddevBinary);
+        this.state.setDdevBinary(ddevBinary.isEmpty() ? Objects.requireNonNullElse(pathBinary, "") : ddevBinary);
     }
 
     static boolean matchesPathBinary(@NotNull String legacyBinary, @Nullable String pathBinary,
@@ -189,13 +181,13 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         if (legacyBinary.equals(pathBinary)) {
             return true;
         }
-        final String legacyHost = resolveHostPath(legacyBinary, wslDistribution);
-        final String resolvedHost = resolveHostPath(pathBinary, wslDistribution);
         try {
+            final String legacyHost = resolveHostPath(legacyBinary, wslDistribution);
+            final String resolvedHost = resolveHostPath(pathBinary, wslDistribution);
             final Path legacyPath = normalizeExisting(Path.of(legacyHost));
             final Path resolvedPath = normalizeExisting(Path.of(resolvedHost));
             return legacyPath.equals(resolvedPath);
-        } catch (InvalidPathException ignored) {
+        } catch (IllegalArgumentException ignored) {
             return false;
         }
     }
@@ -209,13 +201,10 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     }
 
     static boolean isExistingBinary(@NotNull String binaryPath, @Nullable WSLDistribution wslDistribution) {
-        final String hostPath = resolveHostPath(binaryPath, wslDistribution);
         try {
-            final Path path = Path.of(hostPath);
-            return path.isAbsolute()
-                    && !Files.isDirectory(path)
-                    && (Files.isRegularFile(path) || Files.isSymbolicLink(path));
-        } catch (InvalidPathException ignored) {
+            final Path path = Path.of(resolveHostPath(binaryPath, wslDistribution));
+            return path.isAbsolute() && Files.isRegularFile(path);
+        } catch (IllegalArgumentException ignored) {
             return false;
         }
     }
@@ -223,7 +212,11 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     private static @NotNull String resolveHostPath(@NotNull String binaryPath,
                                                    @Nullable WSLDistribution wslDistribution) {
         if (wslDistribution != null && binaryPath.startsWith("/")) {
-            return wslDistribution.getWindowsPath(binaryPath);
+            final String host = wslDistribution.getWindowsPath(binaryPath);
+            if (host == null || host.isBlank()) {
+                throw new IllegalArgumentException("Unmapped WSL path");
+            }
+            return host;
         }
         return binaryPath;
     }
