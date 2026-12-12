@@ -8,8 +8,6 @@ on:
 jobs:
   checks:
     uses: ./.github/workflows/build.yml
-    with:
-      version: ${{ github.ref_name }}
 
   release:
     needs: checks

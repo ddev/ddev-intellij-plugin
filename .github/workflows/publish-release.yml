@@ -21,8 +21,6 @@ jobs:
   checks:
     needs: validate
     uses: ./.github/workflows/build.yml
-    with:
-      version: ${{ github.event.release.tag_name }}
 
   publish:
     needs: checks
