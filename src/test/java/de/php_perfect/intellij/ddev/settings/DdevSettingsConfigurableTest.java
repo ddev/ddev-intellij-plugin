@@ -196,6 +196,23 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     }
 
     @Test
+    void clearingOverrideUsesDefaultPlaceholderUntilReinitialized() throws Exception {
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.getDdevBinary()).thenReturn("/custom/ddev");
+        Mockito.when(this.stateManager.getState()).thenReturn(state);
+
+        this.workspaceSettings.ddevBinary = "/custom/ddev";
+        this.configurable.reset();
+        this.binaryField().setText("");
+
+        this.configurable.apply();
+
+        Assertions.assertEquals("", this.workspaceSettings.ddevBinary);
+        Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+        Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
     void recreatedComponentShowsFreshForm() {
         this.binaryField().setText("/unsaved/ddev");
 

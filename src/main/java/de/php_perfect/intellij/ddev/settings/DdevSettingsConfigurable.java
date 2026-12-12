@@ -66,14 +66,20 @@ public final class DdevSettingsConfigurable implements Configurable {
         DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
         DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
         String newBinary = this.ddevSettingsComponent.getDdevBinary().trim();
+        boolean binaryChanged = !newBinary.equals(workspaceSettings.ddevBinary);
 
-        if (!newBinary.isEmpty() && !newBinary.equals(workspaceSettings.ddevBinary)) {
+        if (!newBinary.isEmpty() && binaryChanged) {
             verifyBinary(newBinary);
         }
 
         workspaceSettings.ddevBinary = newBinary;
         this.ddevSettingsComponent.setDdevBinary(newBinary);
-        this.updateBinaryPlaceholder(workspaceSettings);
+        if (binaryChanged) {
+            this.ddevSettingsComponent.setDdevBinaryPlaceholder(
+                    DdevIntegrationBundle.message("settings.ddevBinary.placeholder.default"));
+        } else {
+            this.updateBinaryPlaceholder(workspaceSettings);
+        }
         settings.checkForUpdates = this.ddevSettingsComponent.getCheckForUpdatedStatus();
         settings.watchDdev = this.ddevSettingsComponent.getWatchDdevCheckboxStatus();
         settings.autoConfigureDataSource = this.ddevSettingsComponent.getAutoConfigureDataSource();
