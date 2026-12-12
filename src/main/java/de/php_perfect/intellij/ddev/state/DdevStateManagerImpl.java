@@ -142,35 +142,35 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     }
 
     private void checkIsInstalled() {
-        final DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
-        final DdevSettingsState sharedSettings = DdevSettingsState.getInstance(this.project);
         final String pathBinary = DdevSettingsState.getConfiguredBinary(this.project).isEmpty()
                 ? BinaryLocator.getInstance().findInPath(this.project) : null;
         // A PATH lookup may outlive a settings change.
         final String ddevBinary = DdevSettingsState.getConfiguredBinary(this.project);
 
-        if (!workspaceSettings.legacyBinaryMigrated) {
-            final String legacyBinary = workspaceSettings.pendingLegacyBinary.isEmpty()
-                    ? sharedSettings.getLegacyDdevBinary().trim() : workspaceSettings.pendingLegacyBinary;
-            if (ddevBinary.isEmpty() && !legacyBinary.isEmpty()) {
-                final WSLDistribution wslDistribution = resolveWslDistribution(this.project.getBasePath());
-                if (!matchesPathBinary(legacyBinary, pathBinary, wslDistribution)
-                        && isExistingBinary(legacyBinary, wslDistribution)) {
-                    workspaceSettings.pendingLegacyBinary = legacyBinary;
-                    if (this.isLegacyBinaryPromptShown.compareAndSet(false, true)) {
-                        DdevNotifier.getInstance(this.project).notifyLegacyBinaryIgnored(legacyBinary);
-                    }
-                } else {
-                    workspaceSettings.finishBinaryMigration();
-                    sharedSettings.clearLegacyDdevBinary();
+        this.migrateLegacyBinary(ddevBinary, pathBinary);
+        this.state.setDdevBinary(ddevBinary.isEmpty() ? Objects.requireNonNullElse(pathBinary, "") : ddevBinary);
+    }
+
+    private void migrateLegacyBinary(@NotNull String configured, @Nullable String pathBinary) {
+        final var workspace = DdevWorkspaceSettings.getInstance(this.project);
+        if (workspace.legacyBinaryMigrated) {
+            return;
+        }
+        final var shared = DdevSettingsState.getInstance(this.project);
+        final String legacy = workspace.pendingLegacyBinary.isEmpty()
+                ? shared.getLegacyDdevBinary().trim() : workspace.pendingLegacyBinary;
+        if (configured.isEmpty() && !legacy.isEmpty()) {
+            final var distribution = resolveWslDistribution(this.project.getBasePath());
+            if (!matchesPathBinary(legacy, pathBinary, distribution) && isExistingBinary(legacy, distribution)) {
+                workspace.pendingLegacyBinary = legacy;
+                if (this.isLegacyBinaryPromptShown.compareAndSet(false, true)) {
+                    DdevNotifier.getInstance(this.project).notifyLegacyBinaryIgnored(legacy);
                 }
-            } else {
-                workspaceSettings.finishBinaryMigration();
-                sharedSettings.clearLegacyDdevBinary();
+                return;
             }
         }
-
-        this.state.setDdevBinary(ddevBinary.isEmpty() ? Objects.requireNonNullElse(pathBinary, "") : ddevBinary);
+        workspace.finishBinaryMigration();
+        shared.clearLegacyDdevBinary();
     }
 
     static boolean matchesPathBinary(@NotNull String legacyBinary, @Nullable String pathBinary,
@@ -213,7 +213,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
                                                    @Nullable WSLDistribution wslDistribution) {
         if (wslDistribution != null && binaryPath.startsWith("/")) {
             final String host = wslDistribution.getWindowsPath(binaryPath);
-            if (host == null || host.isBlank()) {
+            if (host.isBlank()) {
                 throw new IllegalArgumentException("Unmapped WSL path");
             }
             return host;

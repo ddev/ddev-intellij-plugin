@@ -390,6 +390,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         Mockito.when(distribution.getWindowsPath("/invalid")).thenThrow(new IllegalArgumentException("invalid path"));
         Assertions.assertFalse(DdevStateManagerImpl.matchesPathBinary("/invalid", "/opt/ddev", distribution));
         Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/invalid", distribution));
+        Mockito.when(distribution.getWindowsPath("/unmapped")).thenReturn("");
         Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/unmapped", distribution));
     }
 }
