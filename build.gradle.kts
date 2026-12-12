@@ -1,3 +1,4 @@
+import java.util.concurrent.ConcurrentSkipListSet
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
@@ -224,7 +225,31 @@ tasks {
 
     /* Tests */
     test {
-        ignoreFailures = System.getProperty("test.ignoreFailures")?.toBoolean() ?: false
+        // Laravel's bundled Sentry SDK conflicts with ours during tests.
+        classpath = classpath.filter {
+            it.parentFile?.parentFile?.name != "laravel-idea" || !it.name.startsWith("sentry-")
+        }
+
+        // jetbrainsd refuses to start on elevated Windows runners.
+        systemProperty("jetbrainsd.discovery.enabled", "false")
+        systemProperty("jetbrainsd.uri.handling.enabled", "false")
+
+        // JUnit can miss IntelliJ errors on background threads.
+        val backgroundFailures = ConcurrentSkipListSet<String>()
+        addTestOutputListener { descriptor, event ->
+            if (event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
+                event.message.lineSequence().any { it.startsWith("Exception in thread \"") }
+            ) {
+                backgroundFailures.add(descriptor.className ?: descriptor.displayName)
+            }
+        }
+        doLast {
+            if (backgroundFailures.isNotEmpty()) {
+                throw GradleException(
+                    "Unexpected test errors in ${backgroundFailures.joinToString()}. See the test report for details."
+                )
+            }
+        }
 
         useJUnitPlatform()
 
