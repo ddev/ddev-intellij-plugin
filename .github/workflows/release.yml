@@ -6,7 +6,13 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+'
 
 jobs:
+  checks:
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ github.ref_name }}
+
   release:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       # Check out current repository

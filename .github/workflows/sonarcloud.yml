@@ -52,6 +52,6 @@ jobs:
 
       - name: Run SonarCloud analysis
         if: ${{ env.SONAR_TOKEN != null }}
-        run: ./gradlew -Dtest.ignoreFailures=true sonar --info --stacktrace
+        run: ./gradlew sonar --info --stacktrace
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
