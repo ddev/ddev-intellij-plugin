@@ -426,4 +426,26 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(managed.getId(), manager.findInterpreter(composer.getInterpreterName()).getId());
         Assertions.assertEquals("/tools/composer", composer.getComposerPath());
     }
+
+    @Test
+    void keepsAnExplicitLocalReplacementEvenWhenItReusesTheManagedId() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        final var config = new DdevInterpreterConfig("site", "php8.3");
+        provider.registerInterpreter(config);
+        final var local = new PhpInterpreter();
+        local.setId(manager.findInterpreter("site").getId());
+        local.setName("local");
+        local.setIsProjectLevel(true);
+        local.setHomePath("/opt/php");
+        manager.setInterpreters(new ArrayList<>(List.of(local)));
+        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        selection.setInterpreterName("local");
+        provider.registerInterpreter(config);
+        Assertions.assertEquals("/opt/php", local.getHomePath());
+        Assertions.assertEquals("local", selection.getInterpreterName());
+        Assertions.assertNotEquals(local.getId(), manager.findInterpreter("site").getId());
+        provider.registerInterpreter(config);
+        Assertions.assertEquals(2, manager.getInterpreters().size());
+    }
 }
