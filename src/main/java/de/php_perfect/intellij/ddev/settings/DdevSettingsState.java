@@ -11,7 +11,6 @@ import org.jetbrains.annotations.NotNull;
 @State(name = "de.php_perfect.intellij.ddev.settings.DdevSettingsState", storages = @Storage("DdevIntegration.xml"))
 @Service(Service.Level.PROJECT)
 public final class DdevSettingsState implements PersistentStateComponent<DdevSettingsState> {
-    public @NotNull String ddevBinary;
     public boolean checkForUpdates;
     public boolean watchDdev;
     public boolean autoConfigureDataSource;
@@ -20,7 +19,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
 
     public DdevSettingsState() {
         // Set default values for new installations
-        this.ddevBinary = "";
         this.checkForUpdates = true;
         this.watchDdev = true;
         this.autoConfigureDataSource = true;

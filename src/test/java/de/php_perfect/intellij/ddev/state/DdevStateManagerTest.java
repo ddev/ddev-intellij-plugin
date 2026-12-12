@@ -6,16 +6,20 @@ import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.notification.DdevNotifier;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -31,15 +35,12 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testInitialize() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
 
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
         final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+        mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
 
         ddevConfigLoader.setExists(true);
         this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
@@ -61,6 +62,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
                 .build());
 
         Assertions.assertEquals(expectedState, ddevStateManager.getState());
+        Assertions.assertEquals("", DdevWorkspaceSettings.getInstance(project).ddevBinary);
     }
 
     @Test
@@ -84,15 +86,12 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testUpdateDescription() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
+        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
 
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
         MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+        mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
 
         ddevConfigLoader.setExists(true);
         this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
@@ -131,28 +130,30 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void testInitializeReplacesMissingConfiguredBinary() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
-
+    void testFailingOverrideDoesNotFallBackToPath() {
         final Project project = this.getProject();
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
         final String missingBinary = Path.of(System.getProperty("java.io.tmpdir"), "missing-ddev-" + System.nanoTime(), "ddev").toString();
         settings.ddevBinary = missingBinary;
 
+        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
+        ServiceContainerUtil.replaceService(project, DdevNotifier.class, notifier, this.getTestRootDisposable());
+        final BinaryLocator binaryLocator = Mockito.mock(BinaryLocator.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BinaryLocator.class, binaryLocator, this.getTestRootDisposable());
+
         try {
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
-            this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
+            mockProcessExecutor.addProcessFailure(missingBinary + " --version",
+                    new ProcessNotCreatedException("Cannot run program", new GeneralCommandLine(missingBinary, "--version")));
 
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
             ddevStateManager.initialize();
 
-            Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
-            Assertions.assertEquals("/foo/bar/bin/ddev", settings.ddevBinary);
-            Assertions.assertEquals(new Version("v1.19.0"), ddevStateManager.getState().getDdevVersion());
+            Assertions.assertEquals(missingBinary, ddevStateManager.getState().getDdevBinary());
+            Assertions.assertEquals(missingBinary, settings.ddevBinary);
+            Assertions.assertNull(ddevStateManager.getState().getDdevVersion());
+            Mockito.verify(binaryLocator, Mockito.never()).findInPath(project);
+            Mockito.verify(notifier).notifyDdevCommandFailed(Mockito.eq("--version"), Mockito.anyString());
         } finally {
             settings.ddevBinary = "";
         }
@@ -161,7 +162,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     @Test
     void testFailingDescribeLeavesDescriptionEmpty() {
         final Project project = this.getProject();
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
         settings.ddevBinary = "ddev";
 
         try {
@@ -186,7 +187,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     @Test
     void testRepeatedVersionFailureKeepsVersionEmpty() {
         final Project project = this.getProject();
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
         settings.ddevBinary = "ddev";
 
         try {
@@ -208,29 +209,26 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void testUnstartableBinaryIsReplacedByPathBinary() {
-        String expectedWhich = "which";
-        if (SystemInfo.isWindows) {
-            expectedWhich = "where";
-        }
-
+    void testUnstartableOverrideIsNotReplacedByPathBinary() {
         final Project project = this.getProject();
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
         settings.ddevBinary = "ddev-unstartable";
+
+        final BinaryLocator binaryLocator = Mockito.mock(BinaryLocator.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BinaryLocator.class, binaryLocator, this.getTestRootDisposable());
 
         try {
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
             mockProcessExecutor.addProcessFailure("ddev-unstartable --version",
                     new ProcessNotCreatedException("Cannot run program", new GeneralCommandLine("ddev-unstartable", "--version")));
-            mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
-            this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
 
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
             ddevStateManager.initialize();
 
-            Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
-            Assertions.assertEquals("/foo/bar/bin/ddev", settings.ddevBinary);
-            Assertions.assertEquals(new Version("v1.19.0"), ddevStateManager.getState().getDdevVersion());
+            Assertions.assertEquals("ddev-unstartable", ddevStateManager.getState().getDdevBinary());
+            Assertions.assertEquals("ddev-unstartable", settings.ddevBinary);
+            Assertions.assertNull(ddevStateManager.getState().getDdevVersion());
+            Mockito.verify(binaryLocator, Mockito.never()).findInPath(project);
         } finally {
             settings.ddevBinary = "";
         }
@@ -239,12 +237,10 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     @Test
     void testUnparsableBinaryPathIsKept() {
         final Project project = this.getProject();
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
         settings.ddevBinary = "dd\0ev";
 
         try {
-            final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-
             final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
             ddevStateManager.initialize();
 

@@ -1,14 +1,17 @@
 package de.php_perfect.intellij.ddev.notification;
 
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNotifierImpl implements DdevNotifier {
@@ -124,29 +127,23 @@ public final class DdevNotifierImpl implements DdevNotifier {
     }
 
     @Override
-    public void notifyDdevDetected(final @NotNull String binary) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ddevDetected.title"),
-                        DdevIntegrationBundle.message("notification.ddevDetected.text", binary),
-                        NotificationType.INFORMATION
-                )
-                .addAction(new ChangeSettingsAction())
-                .notify(this.project), ModalityState.nonModal());
-    }
-
-    @Override
     public void notifyDdevCommandFailed(final @NotNull String command, final @NotNull String reason) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.title"),
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.text", command, StringUtil.escapeXmlEntities(reason)),
-                        NotificationType.WARNING
-                )
-                .addAction(new ReloadPluginAction())
-                .addAction(new ChangeSettingsAction())
-                .notify(this.project), ModalityState.nonModal());
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
+            NotificationGroupManager.getInstance()
+                    .getNotificationGroup(NON_STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.title"),
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.text", command, StringUtil.escapeXmlEntities(reason)),
+                            NotificationType.WARNING
+                    )
+                    .addAction(new ReloadPluginAction())
+                    .addAction(NotificationAction.createSimpleExpiring(
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
+                            () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
+                    .notify(this.project);
+        }, ModalityState.nonModal());
     }
 }
