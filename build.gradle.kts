@@ -230,6 +230,11 @@ tasks {
             it.parentFile?.parentFile?.name != "laravel-idea" || !it.name.startsWith("sentry-")
         }
 
+        // Headless tests don't need desktop discovery or URI handling. Starting jetbrainsd
+        // for either service fails on elevated Windows runners.
+        systemProperty("jetbrainsd.discovery.enabled", "false")
+        systemProperty("jetbrainsd.uri.handling.enabled", "false")
+
         // IntelliJ can throw on a background thread after logging an error, leaving JUnit green.
         val backgroundFailures = ConcurrentSkipListSet<String>()
         addTestOutputListener { descriptor, event ->
