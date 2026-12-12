@@ -32,6 +32,7 @@ final class LauncherScripts {
             command=@COMMAND@
             container_root=/var/www/html
 
+            unset CDPATH
             current=$PWD
             approot_windows=""
             case "$OSTYPE" in
@@ -113,6 +114,11 @@ final class LauncherScripts {
                 copy=${copies[i]}
                 host=${copies[i+1]}
                 baseline="$originals/$i"
+                if [ -L "$copy" ]; then
+                  echo "Refusing to copy a symbolic link back to $host" >&2
+                  if [ "$status" -eq 0 ]; then status=1; fi
+                  continue
+                fi
                 [ -f "$copy" ] || continue
                 # A reader must never undo a concurrent edit or recreate a deleted host file.
                 if cmp -s "$copy" "$baseline" || cmp -s "$copy" "$host"; then
@@ -137,10 +143,13 @@ final class LauncherScripts {
             for arg in "$@"; do
               prefix=
               value=$arg
-              case "$arg" in
-                /*|[A-Za-z]:[\\\\/]*) ;;
-                *=*) prefix="${arg%%=*}="; value=${arg#*=} ;;
-              esac
+              # An existing literal file wins over option=value, even when its parent contains '='.
+              if [ ! -e "$arg" ]; then
+                case "$arg" in
+                  /*|[A-Za-z]:[\\\\/]*) ;;
+                  *=*) prefix="${arg%%=*}="; value=${arg#*=} ;;
+                esac
+              fi
               # Resolve existing paths before cd, retaining relative arguments inside the mount.
               if [ -f "$value" ] && [[ "$value" == */* ]]; then
                 parent=$(cd -P -- "${value%/*}/" 2>/dev/null && pwd -P) || exit 1
@@ -157,6 +166,13 @@ final class LauncherScripts {
               case "$value" in
                 /*|[A-Za-z]:[\\\\/]*)
                   if [ -f "$value" ]; then
+                    # Repeated arguments must see the same staged file, including edits.
+                    for ((i = 0; i < ${#copies[@]}; i += 2)); do
+                      if [ "$value" = "${copies[i+1]}" ]; then
+                        args+=("$prefix$(to_container "${copies[i]}")")
+                        continue 2
+                      fi
+                    done
                     if [ -z "$tmpdir" ]; then
                       tmpdir=$(mktemp -d "$approot/.ddev/.exposed-XXXXXX") || exit 1
                       originals=$(mktemp -d "${TMPDIR:-/tmp}/ddev-originals-XXXXXX") || exit 1
@@ -235,61 +251,72 @@ final class LauncherScripts {
 
             $tmp = $null
             $copies = @()
+            $stagedPaths = @{}
             $translated = @()
-            foreach ($argument in $arguments) {
-                $prefix = ''
-                $value = $argument
-                $eqIndex = $argument.IndexOf('=')
-                if ($eqIndex -gt 0 -and $argument -notmatch '^(?:[A-Za-z]:)?[\\\\/]') {
-                    $prefix = $argument.Substring(0, $eqIndex + 1)
-                    $value = $argument.Substring($eqIndex + 1)
-                }
-                if ($value -match '[\\\\/]' -and (Test-Path -LiteralPath $value -PathType Leaf -ErrorAction SilentlyContinue)) {
-                    $resolved = (Get-Item -LiteralPath $value -ErrorAction Stop).FullName
-                    if ([IO.Path]::IsPathRooted($value) -or -not (ConvertTo-ContainerPath $resolved)) {
-                        $value = $resolved
-                    }
-                }
-                $containerPath = ConvertTo-ContainerPath $value
-                if ($containerPath) {
-                    $translated += $prefix + $containerPath
-                    continue
-                }
-                $isOutsideFile = $false
-                try {
-                    $isOutsideFile = [IO.Path]::IsPathRooted($value) -and (Test-Path -LiteralPath $value -PathType Leaf)
-                } catch {
-                    $isOutsideFile = $false
-                }
-                if ($isOutsideFile) {
-                    if (-not $tmp) {
-                        $tmp = Join-Path $approot ('.ddev\\.exposed-' + [Guid]::NewGuid().ToString('N'))
-                        New-Item -ItemType Directory -Path $tmp | Out-Null
-                    }
-                    $copy = Join-Path $tmp ("$($copies.Count)-" + [IO.Path]::GetFileName($value))
-                    Copy-Item -LiteralPath $value -Destination $copy -ErrorAction Stop
-                    $baseline = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
-                    $copies += ,@($copy, $value, $baseline)
-                    $translated += $prefix + (ConvertTo-ContainerPath $copy)
-                    continue
-                }
-                $translated += $argument
-            }
-
-            # A quoted '--' reaches ddev; a bare one would end PowerShell's own parameter parsing.
-            $execArguments = @('exec'@QUIET_PS@, '--raw', '--dir', $dir, '--', $command) + $translated
             $status = 1
-            Push-Location -LiteralPath $approot
+            $pushed = $false
             try {
+                foreach ($argument in $arguments) {
+                    $prefix = ''
+                    $value = $argument
+                    $eqIndex = $argument.IndexOf('=')
+                    if ($eqIndex -gt 0 -and -not (Test-Path -LiteralPath $argument -ErrorAction SilentlyContinue) -and $argument -notmatch '^(?:[A-Za-z]:)?[\\\\/]') {
+                        $prefix = $argument.Substring(0, $eqIndex + 1)
+                        $value = $argument.Substring($eqIndex + 1)
+                    }
+                    if ($value -match '[\\\\/]' -and (Test-Path -LiteralPath $value -PathType Leaf -ErrorAction SilentlyContinue)) {
+                        $resolved = (Get-Item -LiteralPath $value -ErrorAction Stop).FullName
+                        if ([IO.Path]::IsPathRooted($value) -or -not (ConvertTo-ContainerPath $resolved)) {
+                            $value = $resolved
+                        }
+                    }
+                    $containerPath = ConvertTo-ContainerPath $value
+                    if ($containerPath) {
+                        $translated += $prefix + $containerPath
+                        continue
+                    }
+                    $isOutsideFile = $false
+                    try {
+                        $isOutsideFile = [IO.Path]::IsPathRooted($value) -and (Test-Path -LiteralPath $value -PathType Leaf)
+                    } catch {
+                        $isOutsideFile = $false
+                    }
+                    if ($isOutsideFile) {
+                        if ($stagedPaths.ContainsKey($value)) {
+                            $translated += $prefix + $stagedPaths[$value]
+                            continue
+                        }
+                        if (-not $tmp) {
+                            $tmp = Join-Path $approot ('.ddev\\.exposed-' + [Guid]::NewGuid().ToString('N'))
+                            New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+                        }
+                        $copy = Join-Path $tmp ("$($copies.Count)-" + [IO.Path]::GetFileName($value))
+                        Copy-Item -LiteralPath $value -Destination $copy -ErrorAction Stop
+                        $baseline = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
+                        $copies += ,@($copy, $value, $baseline)
+                        $stagedPaths[$value] = ConvertTo-ContainerPath $copy
+                        $translated += $prefix + $stagedPaths[$value]
+                        continue
+                    }
+                    $translated += $argument
+                }
+
+                # A quoted '--' reaches ddev; a bare one would end PowerShell's own parameter parsing.
+                $execArguments = @('exec'@QUIET_PS@, '--raw', '--dir', $dir, '--', $command) + $translated
+                Push-Location -LiteralPath $approot -ErrorAction Stop
+                $pushed = $true
                 & $ddev @execArguments
                 $status = $LASTEXITCODE
             } finally {
-                Pop-Location
+                if ($pushed) { Pop-Location }
                 $keep = $false
                 foreach ($pair in $copies) {
                     $copy, $original, $baseline = $pair
                     if (-not (Test-Path -LiteralPath $copy -PathType Leaf)) { continue }
                     try {
+                        if ((Get-Item -LiteralPath $copy -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                            throw "Staged file was replaced by a link"
+                        }
                         $staged = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
                         if ($staged -eq $baseline) { continue }
                         $current = (Get-FileHash -LiteralPath $original -ErrorAction Stop).Hash

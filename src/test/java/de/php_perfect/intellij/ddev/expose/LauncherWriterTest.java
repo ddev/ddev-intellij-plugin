@@ -64,4 +64,19 @@ final class LauncherWriterTest {
             return files.map(file -> file.getFileName().toString()).toList();
         }
     }
+
+    @Test
+    @org.junit.jupiter.api.condition.DisabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    void refusesToCleanOrPopulateALinkedLauncherDirectory() throws Exception {
+        final Path elsewhere = Files.createDirectory(this.directory.resolve("other"));
+        final Path original = Files.writeString(elsewhere.resolve("original"), "keep");
+        final Path linked = Files.createSymbolicLink(this.directory.resolve("linked"), elsewhere);
+        LauncherWriter.clear(linked);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                LauncherWriter.write(linked, LauncherWriter.Target.UNIX, "site", "/site", "ddev",
+                        List.of(new ExposedCommands.Launcher("wp", "wp")), true))
+                .isInstanceOf(java.io.IOException.class);
+        assertThat(original).hasContent("keep");
+        assertThat(elsewhere.resolve("wp")).doesNotExist();
+    }
 }

@@ -45,13 +45,16 @@ final class LauncherWriter {
      * @param ddevBinary the DDEV binary as the launchers' shell sees it
      * @return the bash launchers written and the full list of bash launchers (for WSL chmod retry)
      */
-    static @NotNull WriteResult write(@NotNull Path directory, @NotNull Target target, @NotNull String projectName,
+    static synchronized @NotNull WriteResult write(@NotNull Path directory, @NotNull Target target, @NotNull String projectName,
                                       @NotNull String approot, @NotNull String ddevBinary,
                                       @NotNull List<ExposedCommands.Launcher> launchers, boolean quietFlag)
             throws IOException {
         final List<String> bashLaunchers = new ArrayList<>();
         final Map<String, String> files = buildFiles(target, projectName, approot, ddevBinary, launchers, quietFlag, bashLaunchers);
 
+        if (Files.isSymbolicLink(directory)) {
+            throw new IOException("Refusing to write launchers in a linked directory");
+        }
         Files.createDirectories(directory);
         removeStaleFiles(directory, files);
         final List<Path> written = writeChangedFiles(directory, files, bashLaunchers);
@@ -82,8 +85,8 @@ final class LauncherWriter {
         return files;
     }
 
-    static void clear(@NotNull Path directory) throws IOException {
-        if (!Files.isDirectory(directory)) {
+    static synchronized void clear(@NotNull Path directory) throws IOException {
+        if (!Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         removeStaleFiles(directory, Map.of());
@@ -105,7 +108,7 @@ final class LauncherWriter {
         for (Map.Entry<String, String> file : files.entrySet()) {
             final Path path = directory.resolve(file.getKey());
             final boolean isBashLauncher = bashLaunchers.contains(file.getKey());
-            if (!Files.isRegularFile(path) || !file.getValue().equals(Files.readString(path, StandardCharsets.UTF_8))) {
+            if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !file.getValue().equals(Files.readString(path, StandardCharsets.UTF_8))) {
                 writeAtomically(directory, path, file.getValue(), isBashLauncher);
                 if (isBashLauncher) {
                     written.add(path);

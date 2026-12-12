@@ -226,8 +226,9 @@ final class LauncherScriptsTest {
         final String ps = LauncherScripts.powershell("site", "C:\\Users\\mü\\site", "ddev.exe", true);
         assertThat(ps)
                 .startsWith("\uFEFF")
-                .contains("try {\r\n        $isOutsideFile = [IO.Path]::IsPathRooted($value)")
-                .contains("$translated += $prefix + (ConvertTo-ContainerPath $copy)")
+                .contains("try {\r\n            $isOutsideFile = [IO.Path]::IsPathRooted($value)")
+                .contains("$stagedPaths[$value] = ConvertTo-ContainerPath $copy")
+                .contains("$value -match '[\\\\/]'", "Test-Path -LiteralPath $argument")
                 .contains("outside the DDEV project root");
     }
 
@@ -334,5 +335,30 @@ final class LauncherScriptsTest {
         this.activeProjects("{\"raw\":[{\"name\":\"site\",\"status\":\"running\"}]}");
         this.run(this.projectRoot, 1);
         assertThat(this.log).doesNotExist();
+    }
+
+    @Test
+    void relativeFilenameWithEqualsIsStillAnExternalFile() throws Exception {
+        final Path external = Files.writeString(this.temp.resolve("outside=name.ini"), "original ");
+        this.run(this.projectRoot, 0, "../outside=name.ini");
+        assertThat(external).hasContent("original edited");
+    }
+
+    @Test
+    void repeatedArgumentsShareStagedEditsWithRelativeOptionValues() throws Exception {
+        final Path external = Files.writeString(this.temp.resolve("outside=name.ini"), "original ");
+        this.run(this.projectRoot, 0, "../outside=name.ini", "--config=../outside=name.ini");
+        final List<String> recorded = this.recorded();
+        assertThat(recorded.getLast()).isEqualTo("--config=" + recorded.get(recorded.size() - 2));
+        assertThat(external).hasContent("original editededited");
+        assertThat(this.projectRoot.resolve(".ddev")).isEmptyDirectory();
+    }
+
+    @Test
+    void equalsInParentDirectoryDoesNotTurnAPathIntoAnOption() throws Exception {
+        final Path folder = Files.createDirectory(this.temp.resolve("with=equals"));
+        final Path external = Files.writeString(folder.resolve("file"), "original ");
+        this.run(this.projectRoot, 0, "../with=equals/file");
+        assertThat(external).hasContent("original edited");
     }
 }
