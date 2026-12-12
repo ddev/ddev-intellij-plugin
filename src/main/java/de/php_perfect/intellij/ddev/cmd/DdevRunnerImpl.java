@@ -82,7 +82,8 @@ public final class DdevRunnerImpl implements DdevRunner {
         final AtomicReference<ProcessHandler> shareProcess = new AtomicReference<>();
         final String configuredProvider = DdevSettingsState.getInstance(project).defaultShareProvider;
         final String effectiveProvider = resolveShareProvider(provider, configuredProvider);
-        final GeneralCommandLine commandLine = this.createCommandLine("share", project, workingDirectory);
+        final String root = workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project);
+        final GeneralCommandLine commandLine = this.createCommandLine("share", project, root);
         if (effectiveProvider != null && supportsShareProvider(project)) {
             commandLine.addParameter("--provider=" + effectiveProvider);
         }
@@ -93,8 +94,7 @@ public final class DdevRunnerImpl implements DdevRunner {
             }
         }, processHandler -> {
             shareProcess.set(processHandler);
-            shareManager.setShareProcessHandler(processHandler,
-                    workingDirectory != null ? workingDirectory : DdevProjectRoot.of(project));
+            shareManager.setShareProcessHandler(processHandler, root);
         });
     }
 

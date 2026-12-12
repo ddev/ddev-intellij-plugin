@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessListener;
+import com.intellij.execution.process.ProcessOutputType;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.project.Project;
@@ -13,6 +14,8 @@ import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,11 +37,12 @@ public final class ShareManager implements Disposable {
     private static final @NotNull Pattern SHARE_ERROR_PATTERN = Pattern.compile(
             "ERR_NGROK_\\d+");
     // Printed by DDEV's built-in share provider scripts when their tunnel binary is missing.
-    private static final @NotNull Pattern MISSING_TOOL_PATTERN = Pattern.compile("Error: (\\S+) not found in PATH");
+    private static final @NotNull Pattern MISSING_TOOL_PATTERN = Pattern.compile("Error: ([a-zA-Z0-9._-]+) not found in PATH");
     private static final int MAX_BUFFER_LENGTH = 65_536;
 
     private final @NotNull Project project;
     private @Nullable ProcessHandler shareProcessHandler;
+    private boolean disposed;
     private @Nullable String sharedWorkingDirectory;
 
     public ShareManager(@NotNull Project project) {
@@ -57,16 +61,25 @@ public final class ShareManager implements Disposable {
                                        @Nullable String workingDirectory) {
         final ProcessHandler previous;
         synchronized (this) {
+            if (this.disposed) {
+                if (processHandler != null && !processHandler.isProcessTerminated()) {
+                    processHandler.destroyProcess();
+                }
+                return;
+            }
             previous = this.shareProcessHandler;
+            if (previous == processHandler) {
+                return;
+            }
+            if (previous != null) {
+                this.expireShareUrlNotification();
+            }
             this.shareProcessHandler = processHandler;
             this.sharedWorkingDirectory = workingDirectory;
         }
 
-        if (previous != null && previous != processHandler) {
-            this.expireShareUrlNotification();
-            if (!previous.isProcessTerminated()) {
-                previous.destroyProcess();
-            }
+        if (previous != null && !previous.isProcessTerminated()) {
+            previous.destroyProcess();
         }
         if (processHandler != null) {
             processHandler.addProcessListener(new ShareUrlNotifyingListener(processHandler, workingDirectory));
@@ -82,45 +95,31 @@ public final class ShareManager implements Disposable {
     }
 
     public void stopSharing() {
-        final ProcessHandler processHandler;
-        synchronized (this) {
-            processHandler = this.shareProcessHandler;
-            this.shareProcessHandler = null;
-            this.sharedWorkingDirectory = null;
-        }
-
-        if (processHandler != null) {
-            this.expireShareUrlNotification();
-            if (!processHandler.isProcessTerminated()) {
-                processHandler.destroyProcess();
-            }
-        }
+        this.stopSharing(null);
     }
 
-    /**
-     * Stops sharing only while {@code processHandler} is still the tracked share, so a finished
-     * share never tears down the one that replaced it.
-     */
-    public void stopSharing(@NotNull ProcessHandler processHandler) {
-        final boolean matched;
+    /** Passing a handler only stops that exact session, even after a replacement. */
+    public void stopSharing(@Nullable ProcessHandler expected) {
+        final ProcessHandler current;
         synchronized (this) {
-            matched = this.shareProcessHandler == processHandler;
-            if (matched) {
-                this.shareProcessHandler = null;
-                this.sharedWorkingDirectory = null;
+            current = this.shareProcessHandler;
+            if (current == null || (expected != null && current != expected)) {
+                return;
             }
-        }
-
-        if (matched) {
+            this.shareProcessHandler = null;
+            this.sharedWorkingDirectory = null;
             this.expireShareUrlNotification();
-            if (!processHandler.isProcessTerminated()) {
-                processHandler.destroyProcess();
-            }
+        }
+        if (!current.isProcessTerminated()) {
+            current.destroyProcess();
         }
     }
 
     @Override
     public void dispose() {
+        synchronized (this) {
+            this.disposed = true;
+        }
         this.stopSharing();
     }
 
@@ -142,8 +141,17 @@ public final class ShareManager implements Disposable {
         final String clean = stripAnsi(text);
         for (Pattern pattern : List.of(TUNNEL_URL_PATTERN, FORWARDING_URL_PATTERN, PROVIDER_URL_PATTERN)) {
             final Matcher matcher = pattern.matcher(clean);
-            if (matcher.find()) {
-                return matcher.group(1);
+            while (matcher.find()) {
+                final String candidate = matcher.group(1);
+                try {
+                    final URI uri = new URI(candidate);
+                    if (uri.getHost() != null && uri.getRawUserInfo() == null && uri.getPort() <= 65535
+                            && !uri.getRawAuthority().endsWith(":") && !"api.trycloudflare.com".equalsIgnoreCase(uri.getHost())) {
+                        return candidate;
+                    }
+                } catch (URISyntaxException ignored) {
+                    // Provider diagnostics may precede the usable URL.
+                }
             }
         }
         return null;
@@ -158,11 +166,37 @@ public final class ShareManager implements Disposable {
         return project.getService(ShareManager.class);
     }
 
+    private static final class LineBuffer {
+        private final StringBuilder pending = new StringBuilder();
+        private boolean oversized;
+
+        @Nullable String push(char ch) {
+            if (ch == '\n' || ch == '\r') {
+                return this.finish();
+            }
+            if (this.pending.length() >= MAX_BUFFER_LENGTH) {
+                this.pending.setLength(0);
+                this.oversized = true;
+            }
+            if (!this.oversized) {
+                this.pending.append(ch);
+            }
+            return null;
+        }
+
+        String finish() {
+            final String line = this.pending.toString();
+            this.pending.setLength(0);
+            this.oversized = false;
+            return line;
+        }
+    }
+
     private final class ShareUrlNotifyingListener implements ProcessListener {
         private final @NotNull ProcessHandler handler;
         private final @Nullable String workingDirectory;
-        private final @NotNull StringBuilder pendingLine = new StringBuilder();
-        private boolean skippingLongLine;
+        private final LineBuffer stdout = new LineBuffer();
+        private final LineBuffer stderr = new LineBuffer();
         private boolean notified = false;
 
         private ShareUrlNotifyingListener(@NotNull ProcessHandler handler, @Nullable String workingDirectory) {
@@ -180,21 +214,19 @@ public final class ShareManager implements Disposable {
             if (chunk == null || chunk.isEmpty()) {
                 return;
             }
-            // Bound each incomplete line, not the lifetime of a long-running provider.
+            // ANSI-colored keys share their base stream. IDE status messages belong to neither.
+            final LineBuffer buffer;
+            if (ProcessOutputType.isStdout(outputType)) {
+                buffer = this.stdout;
+            } else if (ProcessOutputType.isStderr(outputType)) {
+                buffer = this.stderr;
+            } else {
+                return;
+            }
             for (int i = 0; i < chunk.length(); i++) {
-                final char ch = chunk.charAt(i);
-                if (ch == '\n' || ch == '\r') {
-                    this.skippingLongLine = false;
-                    final String line = this.pendingLine.toString();
-                    this.pendingLine.setLength(0);
-                    if (this.inspectLine(line)) {
-                        return;
-                    }
-                } else if (this.pendingLine.length() >= MAX_BUFFER_LENGTH) {
-                    this.pendingLine.setLength(0);
-                    this.skippingLongLine = true;
-                } else if (!this.skippingLongLine) {
-                    this.pendingLine.append(ch);
+                final String line = buffer.push(chunk.charAt(i));
+                if (line != null && this.inspectLine(line)) {
+                    return;
                 }
             }
         }
@@ -202,9 +234,8 @@ public final class ShareManager implements Disposable {
         @Override
         public void processTerminated(@NotNull ProcessEvent event) {
             synchronized (this) {
-                if (!this.notified && !this.pendingLine.isEmpty() && isCurrent(this.handler)) {
-                    this.inspectLine(this.pendingLine.toString());
-                    this.pendingLine.setLength(0);
+                if (!this.notified && !this.inspectLine(this.stdout.finish())) {
+                    this.inspectLine(this.stderr.finish());
                 }
             }
             ShareManager.this.stopSharing(this.handler);
@@ -214,18 +245,26 @@ public final class ShareManager implements Disposable {
             if (rawLine.isBlank() || ShareManager.this.project.isDisposed()) {
                 return false;
             }
+            synchronized (ShareManager.this) {
+                if (!isCurrent(this.handler)) {
+                    return true;
+                }
+                this.notified = this.publish(rawLine);
+                return this.notified;
+            }
+        }
+
+        private boolean publish(@NotNull String rawLine) {
             final String cleanLine = stripAnsi(rawLine);
 
             final String shareUrl = extractShareUrl(cleanLine);
             if (shareUrl != null) {
-                this.notified = true;
                 DdevNotifier.getInstance(ShareManager.this.project).notifyShareUrl(shareUrl);
                 return true;
             }
 
             final String missingTool = extractMissingTool(cleanLine);
             if (missingTool != null) {
-                this.notified = true;
                 DdevNotifier.getInstance(ShareManager.this.project)
                         .notifyShareToolMissing(missingTool, this.workingDirectory);
                 return true;
@@ -233,7 +272,6 @@ public final class ShareManager implements Disposable {
 
             final Matcher errorMatcher = SHARE_ERROR_PATTERN.matcher(cleanLine);
             if (errorMatcher.find()) {
-                this.notified = true;
                 DdevNotifier.getInstance(ShareManager.this.project).notifyShareFailed(errorMatcher.group());
                 return true;
             }

@@ -159,4 +159,49 @@ final class ShareManagerTest extends BasePlatformTestCase {
         listener.onTextAvailable(new ProcessEvent(handler, "\rTunnel URL: https://ready.test\n"), ProcessOutputTypes.STDOUT);
         verify(this.notifier).notifyShareUrl("https://ready.test");
     }
+
+    @Test
+    void keepsOutputStreamsSeparateAcrossChunks() {
+        final ProcessHandler handler = mock(ProcessHandler.class);
+        ShareManager.getInstance(getProject()).setShareProcessHandler(handler);
+        final ProcessListener listener = captureListener(handler);
+        listener.onTextAvailable(new ProcessEvent(handler, "Tunnel URL: https://part"), ProcessOutputTypes.STDOUT);
+        listener.onTextAvailable(new ProcessEvent(handler, "warning: retrying\n"), ProcessOutputTypes.STDERR);
+        listener.onTextAvailable(new ProcessEvent(handler, "ial.example.test\n"), ProcessOutputTypes.STDOUT);
+        verify(this.notifier).notifyShareUrl("https://partial.example.test");
+    }
+
+    @Test
+    void ignoresStatusMessagesAndOversizedStdoutWhileReadingStderr() {
+        final var handler = mock(ProcessHandler.class);
+        ShareManager.getInstance(getProject()).setShareProcessHandler(handler);
+        final var listener = captureListener(handler);
+        listener.onTextAvailable(new ProcessEvent(handler, "Tunnel URL: https://ignored.test\n"), ProcessOutputTypes.SYSTEM);
+        listener.onTextAvailable(new ProcessEvent(handler, "x".repeat(70000)), ProcessOutputTypes.STDOUT);
+        listener.onTextAvailable(new ProcessEvent(handler, "Error: cloud"), ProcessOutputTypes.STDERR);
+        listener.onTextAvailable(new ProcessEvent(handler, "flared not found in PATH."), ProcessOutputTypes.STDERR);
+        listener.processTerminated(new ProcessEvent(handler, 1));
+        verify(this.notifier, never()).notifyShareUrl(anyString());
+        verify(this.notifier).notifyShareToolMissing(eq("cloudflared"), any());
+    }
+
+    @Test
+    void malformedOrDiagnosticLinksDoNotHideTheRealTunnel() {
+        for (String value : java.util.List.of("https://", "https://invalid:", "http://host:99999",
+                "https://demo.test/<tag>", "https://user@site", "https://api.trycloudflare.com/tunnel")) {
+            assertThat(ShareManager.extractShareUrl("Tunnel URL: " + value)).isNull();
+        }
+        assertThat(ShareManager.extractShareUrl("Tunnel URL: https://bad:\nTunnel URL: https://good.test/path?q=1"))
+                .isEqualTo("https://good.test/path?q=1");
+    }
+
+    @Test
+    void lateLaunchAfterDisposalIsStoppedAndNeverTracked() {
+        final var manager = new ShareManager(getProject());
+        manager.dispose();
+        final var handler = mock(ProcessHandler.class);
+        manager.setShareProcessHandler(handler, "/project");
+        verify(handler).destroyProcess();
+        assertThat(manager.isSharing()).isFalse();
+    }
 }

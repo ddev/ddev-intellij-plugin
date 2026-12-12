@@ -10,6 +10,7 @@ import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -62,6 +63,9 @@ final class DdevRunActionTest extends BasePlatformTestCase {
     void actionRunsDdevCommandForProject(Supplier<DdevRunAction> actionSupplier, BiConsumer<DdevRunner, Project> command) {
         final DdevRunAction action = actionSupplier.get();
 
+        if (action instanceof DdevShareAction) {
+            DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        }
         action.actionPerformed(event(action, SimpleDataContext.getProjectContext(getProject())));
 
         command.accept(Mockito.verify(this.runner), getProject());

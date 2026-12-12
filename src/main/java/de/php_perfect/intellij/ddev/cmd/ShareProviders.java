@@ -29,7 +29,7 @@ public final class ShareProviders {
     public static @NotNull List<String> list(@Nullable String projectRoot) {
         final List<String> providers = new ArrayList<>(BUILT_IN);
 
-        if (projectRoot == null) {
+        if (projectRoot == null || projectRoot.isBlank()) {
             return providers;
         }
 
@@ -44,11 +44,11 @@ public final class ShareProviders {
             for (Path script : scripts) {
                 final String fileName = script.getFileName().toString();
                 final String name = fileName.substring(0, fileName.length() - ".sh".length());
-                if (Files.isRegularFile(script) && !providers.contains(name)) {
+                if (!name.isBlank() && Files.isRegularFile(script) && !providers.contains(name)) {
                     custom.add(name);
                 }
             }
-        } catch (IOException ignored) {
+        } catch (IOException | java.nio.file.DirectoryIteratorException ignored) {
             // The built-in providers remain usable without the directory listing.
         }
         custom.sort(String::compareTo);

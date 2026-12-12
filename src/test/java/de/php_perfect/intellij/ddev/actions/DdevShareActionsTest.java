@@ -57,7 +57,18 @@ final class DdevShareActionsTest extends BasePlatformTestCase {
         assertThat(shareWithAction.isActive(getProject())).isFalse();
         assertThat(stopAction.isActive(getProject())).isTrue();
 
+        shareAction.actionPerformed(TestActionEvent.createTestEvent(shareAction, SimpleDataContext.getProjectContext(getProject())));
+        shareWithAction.actionPerformed(TestActionEvent.createTestEvent(shareWithAction, SimpleDataContext.getProjectContext(getProject())));
+        Mockito.verifyNoInteractions(this.runner);
         stopAction.actionPerformed(TestActionEvent.createTestEvent(stopAction, SimpleDataContext.getProjectContext(getProject())));
         Mockito.verify(this.runner).stopShare(getProject());
+    }
+
+    @Test
+    void shareCannotRunAfterTheProjectStops() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
+        final var action = new DdevShareAction();
+        action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject())));
+        Mockito.verifyNoInteractions(this.runner);
     }
 }

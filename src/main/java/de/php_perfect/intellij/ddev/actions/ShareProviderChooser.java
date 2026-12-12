@@ -5,6 +5,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.ShareManager;
 import de.php_perfect.intellij.ddev.cmd.ShareProviders;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
@@ -33,8 +34,12 @@ public final class ShareProviderChooser {
                 JBPopupFactory.getInstance()
                         .createPopupChooserBuilder(providers)
                         .setTitle(DdevIntegrationBundle.message("share.provider.popupTitle"))
-                        .setItemChosenCallback(provider ->
-                                DdevRunner.getInstance().share(project, workingDirectory, provider))
+                        .setItemChosenCallback(provider -> {
+                            if (!project.isDisposed() && !ShareManager.getInstance(project).isSharing()
+                                    && (workingDirectory != null || java.util.Objects.equals(projectRoot, DdevProjectRoot.of(project)))) {
+                                DdevRunner.getInstance().share(project, projectRoot, provider);
+                            }
+                        })
                         .createPopup()
                         .showCenteredInCurrentWindow(project);
             });

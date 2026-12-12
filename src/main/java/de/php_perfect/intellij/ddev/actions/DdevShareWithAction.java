@@ -8,6 +8,9 @@ import org.jetbrains.annotations.NotNull;
 public final class DdevShareWithAction extends DdevRunningAction {
     @Override
     protected void run(@NotNull Project project) {
+        if (!this.isActive(project)) {
+            return;
+        }
         ShareProviderChooser.share(project, null);
     }
 

@@ -15,6 +15,7 @@ final class ShareProvidersTest {
     @Test
     void listsBuiltInProvidersFirstAndThenCustomScripts() throws Exception {
         final Path providers = Files.createDirectories(this.projectRoot.resolve(".ddev/share-providers"));
+        Files.writeString(providers.resolve(".sh"), "");
         Files.writeString(providers.resolve("ngrok.sh"), "");
         Files.writeString(providers.resolve("zrok.sh"), "");
         Files.writeString(providers.resolve("expose.sh"), "");
