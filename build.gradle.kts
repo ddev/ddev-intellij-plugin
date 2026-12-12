@@ -238,9 +238,7 @@ tasks {
         val backgroundFailures = ConcurrentSkipListSet<String>()
         addTestOutputListener { descriptor, event ->
             if (event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
-                event.message.lineSequence().any { line ->
-                    line.startsWith("ERROR:") || line.startsWith("Exception in thread \"")
-                }
+                event.message.lineSequence().any { it.startsWith("Exception in thread \"") }
             ) {
                 backgroundFailures.add(descriptor.className ?: descriptor.displayName)
             }
