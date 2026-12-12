@@ -2,8 +2,6 @@ package de.php_perfect.intellij.ddev.terminal;
 
 import com.intellij.execution.configurations.PtyCommandLine;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.progress.EmptyProgressIndicator;
-import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.jediterm.core.util.TermSize;
@@ -14,6 +12,7 @@ import com.pty4j.WinSize;
 import com.pty4j.unix.UnixPtyProcess;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.jetbrains.plugins.terminal.AbstractTerminalRunner;
 import org.jetbrains.plugins.terminal.ShellStartupOptions;
 
@@ -21,7 +20,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 2025.1 and 2025.2 lack createTtyConnector(options).
@@ -35,6 +33,10 @@ abstract class PlatformTerminalRunner extends AbstractTerminalRunner<Process> {
     }
 
     protected abstract @NotNull List<String> createSessionCommand() throws ExecutionException;
+
+    protected @Nullable String getWorkingDirectory() {
+        return this.myProject.getBasePath();
+    }
 
     @Override
     public @NotNull Process createProcess(@NotNull ShellStartupOptions startupOptions) throws ExecutionException {
@@ -50,17 +52,10 @@ abstract class PlatformTerminalRunner extends AbstractTerminalRunner<Process> {
         final PtyCommandLine commandLine = new PtyCommandLine(this.createSessionCommand())
                 .withConsoleMode(false);
 
-        commandLine.setWorkDirectory(this.myProject.getBasePath());
-
-        // Wrap WSL patching in progress indicator context to avoid "no ProgressIndicator" errors
-        final AtomicReference<PtyCommandLine> patchedCommandLineRef = new AtomicReference<>();
-        ProgressManager.getInstance().runProcess(
-                () -> patchedCommandLineRef.set(WslAware.patchCommandLine(commandLine)),
-                new EmptyProgressIndicator()
-        );
+        commandLine.setWorkDirectory(this.getWorkingDirectory());
 
         try {
-            return (PtyProcess) patchedCommandLineRef.get().createProcess();
+            return (PtyProcess) WslAware.patchWithProgress(commandLine).createProcess();
         } catch (com.intellij.execution.ExecutionException e) {
             throw new ExecutionException("Opening DDEV Terminal failed", e);
         }

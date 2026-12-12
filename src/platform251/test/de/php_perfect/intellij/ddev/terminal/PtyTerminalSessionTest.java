@@ -161,4 +161,18 @@ final class PtyTerminalSessionTest extends BasePlatformTestCase {
 
         super.tearDown();
     }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void plainCommandRunsInTheRequestedDirectory(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+        final Path working = Files.createDirectory(temp.resolve("other checkout")).toRealPath();
+        final var runner = DdevTerminalRunner.forCommand(getProject(), java.util.List.of("/bin/pwd"), "Working directory", working.toString());
+        final PtyProcess process = runner.createSessionProcess();
+        try {
+            final CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> readOutput(process));
+            Assertions.assertEquals(working.toString(), output.get(10, TimeUnit.SECONDS).trim());
+        } finally {
+            process.destroy();
+        }
+    }
 }
