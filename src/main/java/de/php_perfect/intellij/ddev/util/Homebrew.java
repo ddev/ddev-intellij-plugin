@@ -55,17 +55,16 @@ public final class Homebrew {
         }
         final Path activePath;
         try {
-            activePath = Path.of(activeDdevBinary).toRealPath();
+            final Path configured = Path.of(activeDdevBinary);
+            if (!configured.isAbsolute()) {
+                return null;
+            }
+            activePath = configured.toRealPath();
         } catch (IOException | InvalidPathException ignored) {
             return null;
         }
         for (final Path brew : candidates) {
-            final Path binDir = brew.getParent();
-            final Path prefix = binDir == null ? null : binDir.getParent();
-            // brew lives at <prefix>/bin/brew; DDEV installed via Homebrew has a keg at <prefix>/Cellar/ddev.
-            if (prefix != null && isExecutableFile(brew)
-                    && Files.isDirectory(prefix.resolve("Cellar").resolve("ddev"))
-                    && belongsToPrefix(activePath, prefix)) {
+            if (isExecutableFile(brew) && activePath.equals(linkedKeg(brew))) {
                 return brew.toString();
             }
         }
@@ -75,10 +74,9 @@ public final class Homebrew {
 
     public static @Nullable String findInstalledDdev(@NotNull String brewBinary) {
         try {
-            final Path sibling = Path.of(brewBinary).resolveSibling("ddev");
-            final Path prefix = sibling.getParent() == null ? null : sibling.getParent().getParent();
-            return prefix != null && belongsToPrefix(sibling.toRealPath(), prefix) ? sibling.toString() : null;
-        } catch (IOException | InvalidPathException ignored) {
+            final Path brew = Path.of(brewBinary);
+            return linkedKeg(brew) == null ? null : brew.resolveSibling("ddev").toString();
+        } catch (InvalidPathException ignored) {
             return null;
         }
     }
@@ -87,12 +85,23 @@ public final class Homebrew {
         return Files.isRegularFile(path) && Files.isExecutable(path);
     }
 
-    private static boolean belongsToPrefix(@NotNull Path activePath, @NotNull Path prefix) {
-        try {
-            // bin/ddev can be a manually installed executable or a link outside Homebrew.
-            return isExecutableFile(activePath) && activePath.startsWith(prefix.resolve("Cellar/ddev").toRealPath());
-        } catch (IOException ignored) {
-            return false;
+    /** Only the linked DDEV executable is upgraded, not an old keg or a helper in the Cellar. */
+    private static @Nullable Path linkedKeg(@NotNull Path brew) {
+        final Path bin = brew.getParent();
+        if (bin == null || bin.getParent() == null) {
+            return null;
         }
+        try {
+            final Path active = bin.resolve("ddev").toRealPath();
+            final Path cellar = bin.getParent().resolve("Cellar/ddev").toRealPath();
+            // The version directory sits immediately below Cellar/ddev.
+            if (active.startsWith(cellar) && active.endsWith("bin/ddev")
+                    && active.getNameCount() == cellar.getNameCount() + 3 && isExecutableFile(active)) {
+                return active;
+            }
+        } catch (IOException ignored) {
+            // Missing, dangling or manually installed binaries are not upgrade targets.
+        }
+        return null;
     }
 }

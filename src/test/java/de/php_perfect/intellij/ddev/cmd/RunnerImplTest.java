@@ -14,6 +14,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -95,5 +97,29 @@ final class RunnerImplTest extends BasePlatformTestCase {
         });
 
         Assertions.assertTrue(message.get().contains(missingBinary));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void successCallbackFollowsTheProcessExitCode(boolean success) throws InterruptedException {
+        final var command = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(),
+                success ? "-version" : "--invalid-test-option");
+        final var completed = new CountDownLatch(1);
+        final var contents = Mockito.mock(RunContentManager.class);
+        ServiceContainerUtil.replaceService(getProject(), RunContentManager.class, contents, getTestRootDisposable());
+        this.runner.runOnSuccess(command, "Exit code", completed::countDown);
+        final var captured = ArgumentCaptor.forClass(RunContentDescriptor.class);
+        Mockito.verify(contents, Mockito.timeout(30000)).showRunContent(Mockito.any(), captured.capture());
+        final var descriptor = captured.getValue();
+        try {
+            final var handler = java.util.Objects.requireNonNull(descriptor.getProcessHandler());
+            Assertions.assertTrue(handler.waitFor(30000));
+            ApplicationManager.getApplication().invokeAndWait(
+                    com.intellij.testFramework.PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            Assertions.assertEquals(success, Integer.valueOf(0).equals(handler.getExitCode()));
+            Assertions.assertEquals(success, completed.await(success ? 10000 : 100, TimeUnit.MILLISECONDS));
+        } finally {
+            ApplicationManager.getApplication().invokeAndWait(() -> Disposer.dispose(descriptor));
+        }
     }
 }

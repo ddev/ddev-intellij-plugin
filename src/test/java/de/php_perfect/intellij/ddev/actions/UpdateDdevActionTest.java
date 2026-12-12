@@ -62,7 +62,7 @@ final class UpdateDdevActionTest extends BasePlatformTestCase {
 
             final ArgumentCaptor<GeneralCommandLine> cmd = ArgumentCaptor.forClass(GeneralCommandLine.class);
             final ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
-            Mockito.verify(this.runner).run(cmd.capture(), Mockito.anyString(), callback.capture());
+            Mockito.verify(this.runner).runOnSuccess(cmd.capture(), Mockito.anyString(), callback.capture());
             assertThat(cmd.getValue().getExePath()).isEqualTo("/opt/homebrew/bin/brew");
             assertThat(cmd.getValue().getParametersList().getList()).containsExactly("upgrade", "ddev/ddev/ddev");
             assertThat(callback.getValue()).isNotNull();
@@ -95,7 +95,7 @@ final class UpdateDdevActionTest extends BasePlatformTestCase {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         }
         final var callback = ArgumentCaptor.forClass(Runnable.class);
-        Mockito.verify(this.runner).run(Mockito.argThat(command -> target.brewBinary().equals(command.getExePath())),
+        Mockito.verify(this.runner).runOnSuccess(Mockito.argThat(command -> target.brewBinary().equals(command.getExePath())),
                 Mockito.anyString(), callback.capture());
         callback.getValue().run();
         Mockito.verify(manager, Mockito.timeout(5000)).reinitialize();
@@ -145,6 +145,19 @@ final class UpdateDdevActionTest extends BasePlatformTestCase {
                     TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)), items[0]));
             assertThat(checked.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(items[0].isExpired()).isTrue();
+            Mockito.verifyNoInteractions(this.runner);
+        }
+    }
+
+    @Test
+    void anUnavailableInstallationCannotBeUpgradedByAnOldNotification() {
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), false, true, null).getState();
+        final var target = new UpdateDdevAction.UpgradeTarget("/opt/homebrew/bin/ddev", "/opt/homebrew/bin/brew");
+        Mockito.when(state.getDdevBinary()).thenReturn(target.ddevBinary());
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(() -> Homebrew.findManagingDdev(target.ddevBinary())).thenReturn(target.brewBinary());
+            target.recheckOnWorker(getProject());
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
             Mockito.verifyNoInteractions(this.runner);
         }
     }

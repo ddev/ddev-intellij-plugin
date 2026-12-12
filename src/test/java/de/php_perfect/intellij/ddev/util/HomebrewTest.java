@@ -58,4 +58,39 @@ final class HomebrewTest {
         assertThat(Homebrew.findInstalledDdev(brew.toString())).isEqualTo(brewDdev.toString());
         assertThat(Homebrew.findInstalledDdev("bad\0path")).isNull();
     }
+
+    @Test
+    void selectsTheOwnerOfTheActiveBinaryAcrossTwoPrefixes() throws Exception {
+        final Path first = this.temp.resolve("one");
+        final Path second = this.temp.resolve("two");
+        for (Path prefix : List.of(first, second)) {
+            final Path brew = Files.createFile(Files.createDirectories(prefix.resolve("bin")).resolve("brew"));
+            final Path keg = Files.createFile(Files.createDirectories(prefix.resolve("Cellar/ddev/1/bin")).resolve("ddev"));
+            Files.setPosixFilePermissions(brew, PosixFilePermissions.fromString("rwx------"));
+            Files.setPosixFilePermissions(keg, PosixFilePermissions.fromString("rwx------"));
+            Files.createSymbolicLink(prefix.resolve("bin/ddev"), Path.of("../Cellar/ddev/1/bin/ddev"));
+        }
+        final List<Path> brews = List.of(first.resolve("bin/brew"), second.resolve("bin/brew"));
+        assertThat(Homebrew.findManagingDdev(brews, second.resolve("bin/ddev").toString())).isEqualTo(brews.getLast().toString());
+    }
+
+    @Test
+    void rejectsUnlinkedVersionsAndUnrelatedExecutablesInTheDdevCellar() throws Exception {
+        final Path bin = Files.createDirectories(this.temp.resolve("bin"));
+        final Path brew = Files.createFile(bin.resolve("brew"));
+        final Path cellar = Files.createDirectories(this.temp.resolve("Cellar/ddev"));
+        final Path linked = Files.createFile(Files.createDirectories(cellar.resolve("2/bin")).resolve("ddev"));
+        final Path previous = Files.createFile(Files.createDirectories(cellar.resolve("1/bin")).resolve("ddev"));
+        final Path helper = Files.createFile(linked.resolveSibling("helper"));
+        for (Path executable : List.of(brew, linked, previous, helper)) {
+            Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"));
+        }
+        final Path active = Files.createSymbolicLink(bin.resolve("ddev"), linked);
+        assertThat(Homebrew.findManagingDdev(List.of(brew), previous.toString())).isNull();
+        assertThat(Homebrew.findManagingDdev(List.of(brew), helper.toString())).isNull();
+        Files.delete(active);
+        Files.createSymbolicLink(active, helper);
+        assertThat(Homebrew.findInstalledDdev(brew.toString())).isNull();
+        assertThat(Homebrew.findManagingDdev(List.of(brew), active.toString())).isNull();
+    }
 }

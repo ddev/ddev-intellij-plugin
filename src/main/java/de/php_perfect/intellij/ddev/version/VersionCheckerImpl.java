@@ -12,6 +12,8 @@ import de.php_perfect.intellij.ddev.version.util.VersionCompare;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Objects;
+
 public final class VersionCheckerImpl implements VersionChecker {
     private final @NotNull Project project;
 
@@ -42,13 +44,15 @@ public final class VersionCheckerImpl implements VersionChecker {
             return;
         }
 
+        final String checkedBinary = state.getDdevBinary();
         ProgressManager.getInstance().run(new Task.Backgroundable(project, "Checking DDEV version", true) {
             @Override
             public void run(@NotNull ProgressIndicator progressIndicator) {
                 final LatestRelease latestRelease = ReleaseClient.getInstance().loadCurrentVersion(progressIndicator);
                 progressIndicator.checkCanceled();
 
-                if (latestRelease == null || latestRelease.tagName() == null) {
+                if (latestRelease == null || latestRelease.tagName() == null || project.isDisposed()
+                        || !isCurrent(checkedBinary, currentVersion)) {
                     return;
                 }
 
@@ -61,6 +65,11 @@ public final class VersionCheckerImpl implements VersionChecker {
                 }
             }
         });
+    }
+
+    private boolean isCurrent(@Nullable String binary, @NotNull Version version) {
+        final State state = DdevStateManager.getInstance(this.project).getState();
+        return Objects.equals(binary, state.getDdevBinary()) && version.equals(this.getCurrentVersion(state));
     }
 
     private @Nullable Version getCurrentVersion(State state) {

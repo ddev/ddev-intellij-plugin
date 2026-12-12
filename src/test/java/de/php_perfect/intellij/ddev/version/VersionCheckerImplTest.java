@@ -136,4 +136,12 @@ final class VersionCheckerImplTest extends BasePlatformTestCase {
         Mockito.when(this.state.getDdevVersion()).thenReturn(new Version(currentVersion));
         Mockito.when(this.releaseClient.loadCurrentVersion(Mockito.any(ProgressIndicator.class))).thenReturn(latestRelease);
     }
+
+    @Test
+    void switchingBinariesDuringReleaseLookupInvalidatesTheUpdateOffer() {
+        this.prepareRelease("v1.22.0", new LatestRelease("v1.23.0"));
+        Mockito.when(this.state.getDdevBinary()).thenReturn("/first/ddev", "/second/ddev");
+        new VersionCheckerImpl(getProject()).checkDdevVersion();
+        Mockito.verifyNoInteractions(this.notifier);
+    }
 }

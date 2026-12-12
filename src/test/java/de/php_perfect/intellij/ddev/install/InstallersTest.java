@@ -1,7 +1,6 @@
 package de.php_perfect.intellij.ddev.install;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
-import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -9,6 +8,7 @@ import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
 import de.php_perfect.intellij.ddev.cmd.Runner;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.util.Homebrew;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +39,7 @@ final class InstallersTest extends BasePlatformTestCase {
         super.setUp();
         this.runner = Mockito.mock(Runner.class);
         this.stateManager = Mockito.mock(DdevStateManager.class);
+        Mockito.when(this.stateManager.getState()).thenReturn(Mockito.mock(State.class));
         this.binaryLocator = Mockito.mock(BinaryLocator.class);
         DdevSettingsState.setConfiguredBinary(getProject(), "");
         ServiceContainerUtil.replaceService(getProject(), Runner.class, this.runner, getTestRootDisposable());
@@ -140,13 +141,33 @@ final class InstallersTest extends BasePlatformTestCase {
 
     @Test
     void opensOfficialDocsWhenHomebrewIsUnavailable() {
-        try (MockedStatic<Homebrew> homebrew = Mockito.mockStatic(Homebrew.class);
-             MockedStatic<BrowserUtil> browser = Mockito.mockStatic(BrowserUtil.class)) {
+        final var opened = new java.util.concurrent.atomic.AtomicReference<String>();
+        try (MockedStatic<Homebrew> homebrew = Mockito.mockStatic(Homebrew.class)) {
             homebrew.when(Homebrew::find).thenReturn(null);
+            Installers.installDdev(getProject(), opened::set);
+            homebrew.verify(Homebrew::find);
+            assertThat(opened.get()).isEqualTo(Installers.DDEV_INSTALL_DOCS);
+            Mockito.verifyNoInteractions(this.runner);
+        }
+    }
 
+    @Test
+    void staleInstallNotificationCannotStartAnInstallation() {
+        Mockito.when(this.stateManager.getState().isAvailable()).thenReturn(true);
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(Homebrew::find).thenReturn("/opt/homebrew/bin/brew");
             Installers.installDdev(getProject());
+            Mockito.verifyNoInteractions(this.runner);
+        }
+    }
 
-            browser.verify(() -> BrowserUtil.browse(Installers.DDEV_INSTALL_DOCS));
+    @Test
+    void installChecksAgainAfterHomebrewDiscovery() {
+        Mockito.when(this.stateManager.getState().isAvailable()).thenReturn(false, true);
+        try (MockedStatic<Homebrew> brew = Mockito.mockStatic(Homebrew.class)) {
+            brew.when(Homebrew::find).thenReturn("/opt/homebrew/bin/brew");
+            Installers.installDdev(getProject());
+            brew.verify(Homebrew::find);
             Mockito.verifyNoInteractions(this.runner);
         }
     }
