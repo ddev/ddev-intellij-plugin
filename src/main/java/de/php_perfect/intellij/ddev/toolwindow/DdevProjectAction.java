@@ -28,13 +28,14 @@ abstract class DdevProjectAction extends DumbAwareAction {
     }
 
     protected boolean isEnabledFor(@Nullable DdevProject selected) {
-        return selected != null && selected.getName() != null;
+        return selected != null && selected.getName() != null && !selected.getName().isBlank()
+                && !selected.getName().startsWith("-") && selected.getAppRoot() != null && !selected.getAppRoot().isBlank();
     }
 
     @Override
     public final void actionPerformed(@NotNull AnActionEvent event) {
         final DdevProject selected = this.panel.getSelectedProject();
-        if (selected != null && selected.getName() != null) {
+        if (selected != null && selected.getName() != null && this.isEnabledFor(selected)) {
             this.perform(selected);
         }
     }

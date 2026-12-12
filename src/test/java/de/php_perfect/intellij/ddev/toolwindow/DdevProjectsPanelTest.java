@@ -142,6 +142,7 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             start.update(startCEv);
             assertThat(startCEv.getPresentation().isEnabled()).isTrue();
             start.actionPerformed(startCEv);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
 
             final DdevLifecycleActions.ToggleCurrentProjectOnly toggle = new DdevLifecycleActions.ToggleCurrentProjectOnly(panel);
             assertThat(toggle.getActionUpdateThread()).isEqualTo(ActionUpdateThread.EDT);
@@ -350,6 +351,8 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
             assertThat(panel.new OpenInCurrentWindowAction().isEnabledFor(stopped)).isFalse();
             assertThat(panel.new OpenInNewWindowAction().isEnabledFor(null)).isFalse();
             assertThat(panel.new OpenInNewWindowAction().isEnabledFor(stopped)).isFalse();
+            assertThat(panel.new OpenConfigFileAction().isEnabledFor(stopped.withAppRoot(""))).isFalse();
+            assertThat(panel.new RevealDirectoryAction().isEnabledFor(stopped.withAppRoot("../other"))).isFalse();
             assertThat(panel.new RevealDirectoryAction().isEnabledFor(null)).isFalse();
             assertThat(panel.new RevealDirectoryAction().isEnabledFor(stopped)).isFalse();
             final DdevProjectsPanel.OpenConfigFileAction openConfig = panel.new OpenConfigFileAction();
@@ -617,5 +620,91 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
                     (DdevProjectsTree.ServiceItem) ((DefaultMutableTreeNode) services.getChildAt(0)).getUserObject();
             assertThat(entry.name).isEqualTo("new");
         });
+    }
+
+    @Test
+    void missingOrStartingProjectCannotBeStarted() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        final DdevProjectsPanel panel = createPanel();
+        final DdevLifecycleActions.Start start = new DdevLifecycleActions.Start(panel);
+        for (Description.Status status : List.of(Description.Status.DIR_MISSING, Description.Status.CONFIG_MISSING,
+                Description.Status.STARTING, Description.Status.UNHEALTHY)) {
+            assertThat(start.isEnabledFor(project("gone", "/tmp/gone", "~/gone", status, "missing", "php", null)))
+                    .as("Start action for %s", status).isFalse();
+        }
+    }
+
+    @Test
+    void stoppingStaleSelectionDoesNotStopANewCheckout() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final DdevProject original = project("site", "/tmp/first", "~/first", Description.Status.RUNNING, "running", "php", null);
+        final DdevProject current = project("site", "/tmp/second", "~/second", Description.Status.RUNNING, "running", "php", null);
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject()))).thenReturn(List.of(original));
+        final DdevProjectsPanel panel = createPanel();
+        final DefaultMutableTreeNode node = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject()))).thenReturn(List.of(current));
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.getTree().setSelectionPath(new TreePath(node.getPath()));
+            assertThat(panel.getSelectedProject()).isEqualTo(original);
+            final DdevLifecycleActions.Stop stop = new DdevLifecycleActions.Stop(panel);
+            stop.actionPerformed(event(stop));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            final var refreshed = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            assertThat(refreshed.getUserObject()).isEqualTo(current);
+        });
+        Mockito.verify(this.runner, Mockito.never()).stopProject(Mockito.eq(getProject()), Mockito.eq("site"), Mockito.any());
+    }
+
+    @Test
+    void stopOthersRechecksEveryDisplayedRootBeforeStoppingAnyProject() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final var selected = project("selected", "/keep", null, Description.Status.RUNNING, "", "php", null);
+        final var first = project("first", "/first", null, Description.Status.RUNNING, "", "php", null);
+        final var second = project("second", "/second", null, Description.Status.RUNNING, "", "php", null);
+        final var moved = project("second", "/replacement", null, Description.Status.RUNNING, "", "php", null);
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(List.of(selected, first, second), List.of(selected, first, moved));
+        final var panel = createPanel();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final var node = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            panel.getTree().setSelectionPath(new TreePath(node.getPath()));
+            final var action = new DdevLifecycleActions.StopOthers(panel);
+            action.actionPerformed(event(action));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(((DefaultMutableTreeNode) panel.getRootNode().getChildAt(2)).getUserObject()).isEqualTo(moved);
+        });
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void changingBinaryWhileLoadingServicesDiscardsTheOldResponse() throws Exception {
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        final var running = project("site", "/site", null, Description.Status.RUNNING, "running", "php", null);
+        Mockito.when(this.ddev.listProjects(Mockito.anyString(), Mockito.eq(getProject()))).thenReturn(List.of(running));
+        Mockito.when(this.ddev.listProjects("other-ddev", getProject())).thenReturn(List.of());
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "site")).thenAnswer(invocation -> {
+            Mockito.when(state.getDdevBinary()).thenReturn("other-ddev");
+            return Description.builder().name("site").services(Map.of("old", new Service("old", "https://old.test", null))).build();
+        });
+        final var panel = createPanel();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final var node = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            final var services = (DefaultMutableTreeNode) node.getChildAt(0);
+            final var group = (DdevProjectsTree.ServicesGroup) services.getUserObject();
+            panel.loadServices(services, group);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(group.loaded).isFalse();
+            assertThat(panel.getRootNode().getChildCount()).isZero();
+        });
+    }
+
+    @Test
+    void browserActionsRequireAWebOriginAndFallBackToAUsableServiceUrl() {
+        for (String url : List.of("file:///tmp/site", "https://", "https://user@site", "bad url", "http://host:99999")) {
+            assertThat(DdevProjectsTree.webUrl(url)).isNull();
+        }
+        final String valid = "http://[::1]:8025/";
+        final var service = new DdevProjectsTree.ServiceItem("mailpit", new Service("mailpit", "file:///tmp/site", valid));
+        assertThat(service.getUrl()).isEqualTo(valid);
     }
 }

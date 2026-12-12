@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.ToggleAction;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.DumbAwareAction;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.DdevProject;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import org.jetbrains.annotations.NotNull;
@@ -67,13 +68,15 @@ final class DdevLifecycleActions {
 
         @Override
         protected boolean isEnabledFor(@Nullable DdevProject selected) {
-            return super.isEnabledFor(selected) && !selected.isRunning();
+            return super.isEnabledFor(selected) && (selected.getStatus() == Description.Status.STOPPED
+                    || selected.getStatus() == Description.Status.PAUSED);
         }
 
         @Override
         protected void perform(@NotNull DdevProject selected) {
-            DdevRunner.getInstance().startProject(this.panel.project(),
-                    Objects.requireNonNull(selected.getName()), this.panel::refreshLater);
+            this.panel.runIfCurrent(List.of(selected), () ->
+                    DdevRunner.getInstance().startProject(this.panel.project(),
+                            Objects.requireNonNull(selected.getName()), this.panel::refreshLater));
         }
     }
 
@@ -90,8 +93,9 @@ final class DdevLifecycleActions {
 
         @Override
         protected void perform(@NotNull DdevProject selected) {
-            DdevRunner.getInstance().stopProject(this.panel.project(),
-                    Objects.requireNonNull(selected.getName()), this.panel::refreshLater);
+            this.panel.runIfCurrent(List.of(selected), () ->
+                    DdevRunner.getInstance().stopProject(this.panel.project(),
+                            Objects.requireNonNull(selected.getName()), this.panel::refreshLater));
         }
     }
 
@@ -109,8 +113,9 @@ final class DdevLifecycleActions {
         @Override
         protected void perform(@NotNull DdevProject selected) {
             final String projectName = Objects.requireNonNull(selected.getName());
-            DdevRunner.getInstance().restartProject(this.panel.project(),
-                    projectName, () -> this.panel.refreshProjectServices(projectName));
+            this.panel.runIfCurrent(List.of(selected), () ->
+                    DdevRunner.getInstance().restartProject(this.panel.project(),
+                            projectName, () -> this.panel.refreshProjectServices(projectName)));
         }
     }
 
@@ -127,8 +132,11 @@ final class DdevLifecycleActions {
 
         @Override
         protected void perform(@NotNull DdevProject selected) {
-            final List<String> projects = this.panel.collectOtherRunning(selected);
-            DdevRunner.getInstance().stopProjects(this.panel.project(), projects, this.panel::refreshLater);
+            final List<DdevProject> others = this.panel.otherRunningProjects(selected);
+            final List<DdevProject> targets = new java.util.ArrayList<>(others);
+            targets.add(selected);
+            this.panel.runIfCurrent(targets, () -> DdevRunner.getInstance().stopProjects(this.panel.project(),
+                    others.stream().map(DdevProject::getName).toList(), this.panel::refreshLater));
         }
     }
 }

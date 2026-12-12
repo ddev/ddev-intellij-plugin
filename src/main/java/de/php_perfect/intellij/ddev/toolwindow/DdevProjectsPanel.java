@@ -73,6 +73,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     private final @NotNull DefaultTreeModel treeModel = new DefaultTreeModel(this.root);
     private final @NotNull Tree tree;
     private boolean showCurrentProjectOnly;
+    private transient @Nullable String lastLoadedBinary;
     private transient @NotNull List<DdevProject> lastLoadedProjects = List.of();
     private final transient @NotNull AtomicBoolean refreshInProgress = new AtomicBoolean(false);
     private final transient @NotNull AtomicBoolean refreshPending = new AtomicBoolean(false);
@@ -243,7 +244,18 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
             @Override
             public void onSuccess() {
+                if (DdevProjectsPanel.this.ideProject.isDisposed()) {
+                    return;
+                }
+                if (!DdevProjectsPanel.this.isCurrentBinary(binary)) {
+                    DdevProjectsPanel.this.refreshPending.set(true);
+                    return;
+                }
                 if (this.projects != null) {
+                    if (!binary.equals(DdevProjectsPanel.this.lastLoadedBinary)) {
+                        DdevProjectsPanel.this.cachedServices.clear();
+                    }
+                    DdevProjectsPanel.this.lastLoadedBinary = binary;
                     DdevProjectsPanel.this.rebuildTree(this.projects);
                 } else {
                     DdevProjectsPanel.this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.loadFailed"));
@@ -262,6 +274,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     }
 
     private void clearProjects() {
+        this.lastLoadedBinary = null;
         this.lastLoadedProjects = List.of();
         this.cachedServices.clear();
         this.root.removeAllChildren();
@@ -315,8 +328,9 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
     private @NotNull DefaultMutableTreeNode createProjectNode(@NotNull DdevProject ddevProject) {
         final DefaultMutableTreeNode projectNode = new DefaultMutableTreeNode(ddevProject);
 
-        if (ddevProject.getPrimaryUrl() != null && ddevProject.isRunning()) {
-            projectNode.add(new DefaultMutableTreeNode(new UrlItem(ddevProject.getPrimaryUrl())));
+        final String primaryUrl = DdevProjectsTree.webUrl(ddevProject.getPrimaryUrl());
+        if (primaryUrl != null && ddevProject.isRunning()) {
+            projectNode.add(new DefaultMutableTreeNode(new UrlItem(primaryUrl)));
         }
 
         if (ddevProject.getShortRoot() != null) {
@@ -417,10 +431,9 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
             return;
         }
 
-        final State state = DdevStateManager.getInstance(this.ideProject).getState();
-        final String binary = state.getDdevBinary();
-
-        if (!state.isAvailable() || binary == null || binary.isBlank()) {
+        final String binary = this.lastLoadedBinary;
+        if (binary == null || !this.isCurrentBinary(binary)) {
+            this.forceRefresh();
             return;
         }
 
@@ -452,8 +465,15 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                     return;
                 }
 
+                if (!DdevProjectsPanel.this.isCurrentBinary(binary)) {
+                    servicesGroup.loaded = false;
+                    DdevProjectsPanel.this.forceRefresh();
+                    return;
+                }
+
                 if (this.description != null) {
                     final List<ServiceItem> items = this.description.getServices().entrySet().stream()
+                            .filter(entry -> entry.getKey() != null && entry.getValue() != null)
                             .filter(entry -> !"web".equals(entry.getKey()) && !"db".equals(entry.getKey()))
                             .sorted(Map.Entry.comparingByKey())
                             .map(entry -> new ServiceItem(entry.getKey(), entry.getValue()))
@@ -514,13 +534,13 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
     private static @Nullable String urlForUserObject(@Nullable Object userObject) {
         if (userObject instanceof UrlItem urlItem) {
-            return urlItem.url;
+            return DdevProjectsTree.webUrl(urlItem.url);
         }
         if (userObject instanceof ServiceItem serviceItem) {
             return serviceItem.getUrl();
         }
         if (userObject instanceof DdevProject ddevProject && ddevProject.isRunning()) {
-            return ddevProject.getPrimaryUrl();
+            return DdevProjectsTree.webUrl(ddevProject.getPrimaryUrl());
         }
         return null;
     }
@@ -542,17 +562,68 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         }
     }
 
+    @NotNull List<DdevProject> otherRunningProjects(@NotNull DdevProject selected) {
+        return this.lastLoadedProjects.stream().filter(other -> other.isRunning() && other.getName() != null
+                && !Objects.equals(other.getName(), selected.getName())).toList();
+    }
+
     @NotNull List<String> collectOtherRunning(@NotNull DdevProject selected) {
-        final List<String> result = new ArrayList<>();
+        return this.otherRunningProjects(selected).stream().map(DdevProject::getName).toList();
+    }
 
-        for (final DdevProject other : this.lastLoadedProjects) {
-            if (other.isRunning() && other.getName() != null
-                    && !Objects.equals(other.getName(), selected.getName())) {
-                result.add(other.getName());
-            }
+    private boolean isCurrentBinary(@Nullable String binary) {
+        final State state = DdevStateManager.getInstance(this.ideProject).getState();
+        return state.isAvailable() && binary != null && binary.equals(state.getDdevBinary());
+    }
+
+    // Lifecycle commands address a project by name. Check all affected rows in one fresh
+    // registry read and refuse the entire batch if a name was reused or its status changed.
+    void runIfCurrent(@NotNull List<DdevProject> targets, @NotNull Runnable command) {
+        final String binary = this.lastLoadedBinary;
+        if (binary == null || !this.isCurrentBinary(binary)) {
+            this.forceRefresh();
+            return;
         }
+        new Task.Backgroundable(this.ideProject, DdevIntegrationBundle.message("toolWindow.projects.loading"), true) {
+            private boolean verified;
 
-        return result;
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                try {
+                    final var registry = Ddev.getInstance().listProjects(binary, DdevProjectsPanel.this.ideProject);
+                    this.verified = targets.stream().allMatch(target -> stillRegistered(target, registry));
+                } catch (CommandFailedException ignored) {
+                    this.verified = false;
+                }
+            }
+
+            @Override
+            public void onSuccess() {
+                if (DdevProjectsPanel.this.ideProject.isDisposed()) {
+                    return;
+                }
+                if (this.verified && DdevProjectsPanel.this.isCurrentBinary(binary)
+                        && binary.equals(DdevProjectsPanel.this.lastLoadedBinary)) {
+                    command.run();
+                } else {
+                    DdevProjectsPanel.this.forceRefresh();
+                }
+            }
+        }.queue();
+    }
+
+    private static boolean stillRegistered(DdevProject target, List<DdevProject> registry) {
+        final String name = target.getName();
+        final String root = target.getAppRoot();
+        if (name == null || name.isBlank() || name.startsWith("-") || root == null || root.isBlank()
+                || target.getStatus() == null) {
+            return false;
+        }
+        final List<DdevProject> matches = registry.stream()
+                .filter(row -> name.equalsIgnoreCase(row.getName())).toList();
+        return matches.size() == 1 && name.equals(matches.getFirst().getName())
+                && target.getStatus() == matches.getFirst().getStatus()
+                && FileUtil.pathsEqual(root, matches.getFirst().getAppRoot());
     }
 
     private abstract class SelectionAwareAction extends DdevProjectAction {
@@ -592,6 +663,17 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
         }
     }
 
+    private static boolean hasLocalRoot(@Nullable DdevProject selected) {
+        if (selected == null || selected.getAppRoot() == null) {
+            return false;
+        }
+        try {
+            return Path.of(selected.getAppRoot()).isAbsolute();
+        } catch (java.nio.file.InvalidPathException ignored) {
+            return false;
+        }
+    }
+
     final class OpenInCurrentWindowAction extends SelectionAwareAction {
         OpenInCurrentWindowAction() {
             super(DdevIntegrationBundle.message("toolWindow.projects.action.openInCurrentWindow"), AllIcons.Actions.MenuOpen);
@@ -599,7 +681,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         @Override
         protected boolean isEnabledFor(@Nullable DdevProject selected) {
-            return selected != null && selected.getAppRoot() != null;
+            return hasLocalRoot(selected);
         }
 
         @Override
@@ -617,7 +699,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         @Override
         protected boolean isEnabledFor(@Nullable DdevProject selected) {
-            return selected != null && selected.getAppRoot() != null;
+            return hasLocalRoot(selected);
         }
 
         @Override
@@ -635,7 +717,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         @Override
         protected boolean isEnabledFor(@Nullable DdevProject selected) {
-            return selected != null && selected.getAppRoot() != null;
+            return hasLocalRoot(selected);
         }
 
         @Override
@@ -653,7 +735,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
         @Override
         protected boolean isEnabledFor(@Nullable DdevProject selected) {
-            return selected != null && selected.getAppRoot() != null;
+            return hasLocalRoot(selected);
         }
 
         @Override
@@ -684,12 +766,17 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                 return;
             }
             final String projectName = Objects.requireNonNull(selected.getName());
+            final String binary = DdevProjectsPanel.this.lastLoadedBinary;
             final boolean confirmed = MessageDialogBuilder.yesNo(
                     DdevIntegrationBundle.message("toolWindow.projects.delete.confirm.title"),
                     DdevRunnerImpl.deleteConfirmationMessage(DdevProjectsPanel.this.ideProject, projectName)
                             + "\n" + selected.getAppRoot()
             ).ask(DdevProjectsPanel.this.ideProject);
 
+            if (confirmed && !DdevProjectsPanel.this.isCurrentBinary(binary)) {
+                DdevProjectsPanel.this.forceRefresh();
+                return;
+            }
             if (confirmed) {
                 DdevRunner.getInstance().deleteProject(DdevProjectsPanel.this.ideProject,
                         projectName, selected.getAppRoot(), DdevProjectsPanel.this::refreshLater);

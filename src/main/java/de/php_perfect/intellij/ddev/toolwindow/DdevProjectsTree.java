@@ -15,9 +15,25 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JTree;
 import javax.swing.tree.DefaultMutableTreeNode;
+import java.net.URI;
+import java.net.URISyntaxException;
 
 final class DdevProjectsTree {
     private DdevProjectsTree() {
+    }
+
+    static @Nullable String webUrl(@Nullable String url) {
+        if (url == null || url.isBlank()) {
+            return null;
+        }
+        try {
+            final URI uri = new URI(url);
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && uri.getRawUserInfo() == null && uri.getPort() <= 65535
+                    ? url : null;
+        } catch (URISyntaxException ignored) {
+            return null;
+        }
     }
 
     static final class UrlItem {
@@ -57,12 +73,8 @@ final class DdevProjectsTree {
         }
 
         @Nullable String getUrl() {
-            final String httpsUrl = this.service.getHttpsUrl();
-            if (httpsUrl != null && !httpsUrl.isBlank()) {
-                return httpsUrl;
-            }
-            final String httpUrl = this.service.getHttpUrl();
-            return httpUrl != null && !httpUrl.isBlank() ? httpUrl : null;
+            final String httpsUrl = webUrl(this.service.getHttpsUrl());
+            return httpsUrl != null ? httpsUrl : webUrl(this.service.getHttpUrl());
         }
     }
 
