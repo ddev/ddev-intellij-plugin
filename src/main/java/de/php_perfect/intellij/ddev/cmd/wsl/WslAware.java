@@ -16,6 +16,9 @@ public class WslAware {
     }
 
     public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine, boolean loginShell) {
+        if (commandLine.getWorkDirectory() == null) {
+            return commandLine;
+        }
         WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(commandLine.getWorkDirectory().getPath());
 
         if (distribution == null) {

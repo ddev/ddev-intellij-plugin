@@ -55,4 +55,10 @@ final class WslAwareTest {
             Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
         }
     }
+
+    @Test
+    void leavesHostCommandsWithoutAWorkingDirectoryAlone() {
+        final GeneralCommandLine commandLine = new GeneralCommandLine("brew", "install", "ddev/ddev/ddev");
+        Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
+    }
 }

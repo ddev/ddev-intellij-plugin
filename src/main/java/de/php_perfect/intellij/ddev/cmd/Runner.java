@@ -10,6 +10,8 @@ public interface Runner {
 
     void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion);
 
+    void runOnSuccess(@NotNull GeneralCommandLine commandLine, @NotNull String title, @NotNull Runnable onSuccess);
+
     static Runner getInstance(@NotNull Project project) {
         return project.getService(Runner.class);
     }
