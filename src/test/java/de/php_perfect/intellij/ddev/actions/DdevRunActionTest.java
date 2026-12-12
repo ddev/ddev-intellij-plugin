@@ -6,15 +6,19 @@ import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
+import de.php_perfect.intellij.ddev.cmd.DatabaseTarget;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -31,14 +35,20 @@ final class DdevRunActionTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
+        DdevStateStub.configure(getProject(), getTestRootDisposable());
         this.runner = Mockito.mock(DdevRunner.class);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), DdevRunner.class, this.runner, getTestRootDisposable());
+        TestDialogManager.setTestDialog(TestDialog.YES);
     }
 
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        super.tearDown();
+        try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+        } finally {
+            super.tearDown();
+        }
     }
 
     static Stream<Arguments> runActions() {
@@ -47,7 +57,7 @@ final class DdevRunActionTest extends BasePlatformTestCase {
                 runAction("restart", DdevRestartAction::new, DdevRunner::restart),
                 runAction("stop", DdevStopAction::new, DdevRunner::stop),
                 runAction("power off", DdevPowerOffAction::new, DdevRunner::powerOff),
-                runAction("delete", DdevDeleteAction::new, DdevRunner::delete),
+                runAction("delete", DdevDeleteAction::new, (runner, project) -> runner.delete(project, DatabaseTarget.capture(project, null), DatabaseTarget.DeleteOptions.from(project))),
                 runAction("share", DdevShareAction::new, DdevRunner::share),
                 runAction("config", DdevConfigAction::new, DdevRunner::config)
         );
@@ -65,6 +75,16 @@ final class DdevRunActionTest extends BasePlatformTestCase {
         action.actionPerformed(event(action, SimpleDataContext.getProjectContext(getProject())));
 
         command.accept(Mockito.verify(this.runner), getProject());
+    }
+
+    @Test
+    void declinedDeleteRunsNothing() {
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        final DdevRunAction action = new DdevDeleteAction();
+
+        action.actionPerformed(event(action, SimpleDataContext.getProjectContext(getProject())));
+
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @ParameterizedTest
