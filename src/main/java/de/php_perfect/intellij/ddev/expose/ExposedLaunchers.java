@@ -50,7 +50,11 @@ public final class ExposedLaunchers {
      * PATH, or {@code null} when nothing is exposed. For WSL projects the directory lies inside the
      * distribution, and the terminal translates it to the distribution's path.
      */
+    @SuppressWarnings("deprecation")
     public static @Nullable String prepare(@NotNull Project project) {
+        if (!com.intellij.ide.impl.TrustedProjects.isTrusted(project)) {
+            return null;
+        }
         final String projectRoot = DdevProjectRoot.of(project);
         if (projectRoot == null) {
             return null;
@@ -264,7 +268,7 @@ public final class ExposedLaunchers {
         final GeneralCommandLine commandLine = new GeneralCommandLine(command).withWorkDirectory(projectRoot);
         try {
             final ProcessOutput output = ProcessExecutor.getInstance().executeCommandLine(commandLine, CHMOD_TIMEOUT, false);
-            if (output.getExitCode() != 0) {
+            if (output.isCancelled() || output.isTimeout() || output.getExitCode() != 0) {
                 LOG.info("Could not make the exposed DDEV commands executable: " + output.getStderr());
                 return false;
             }
