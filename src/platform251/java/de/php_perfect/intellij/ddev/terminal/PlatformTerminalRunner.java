@@ -2,8 +2,6 @@ package de.php_perfect.intellij.ddev.terminal;
 
 import com.intellij.execution.configurations.PtyCommandLine;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.progress.EmptyProgressIndicator;
-import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.jediterm.core.util.TermSize;
@@ -21,7 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 2025.1 and 2025.2 lack createTtyConnector(options).
@@ -52,15 +49,8 @@ abstract class PlatformTerminalRunner extends AbstractTerminalRunner<Process> {
 
         commandLine.setWorkDirectory(this.myProject.getBasePath());
 
-        // Wrap WSL patching in progress indicator context to avoid "no ProgressIndicator" errors
-        final AtomicReference<PtyCommandLine> patchedCommandLineRef = new AtomicReference<>();
-        ProgressManager.getInstance().runProcess(
-                () -> patchedCommandLineRef.set(WslAware.patchCommandLine(commandLine)),
-                new EmptyProgressIndicator()
-        );
-
         try {
-            return (PtyProcess) patchedCommandLineRef.get().createProcess();
+            return (PtyProcess) WslAware.patchWithProgress(commandLine).createProcess();
         } catch (com.intellij.execution.ExecutionException e) {
             throw new ExecutionException("Opening DDEV Terminal failed", e);
         }

@@ -22,6 +22,12 @@ public class Description {
 
     private final @Nullable String name;
 
+    private final @Nullable String docroot;
+
+    private final @Nullable String type;
+
+    private final @Nullable String webserverType;
+
     private final @Nullable String phpVersion;
 
     private final @Nullable Status status;
@@ -48,6 +54,9 @@ public class Description {
     // Private constructor for builder
     private Description(Builder builder) {
         this.name = builder.name;
+        this.docroot = builder.docroot;
+        this.type = builder.type;
+        this.webserverType = builder.webserverType;
         this.phpVersion = builder.phpVersion;
         this.status = builder.status;
         this.mailHogHttpsUrl = builder.mailHogHttpsUrl;
@@ -65,6 +74,9 @@ public class Description {
 
     public static class Builder {
         private @Nullable String name;
+        private @Nullable String docroot;
+        private @Nullable String type;
+        private @Nullable String webserverType;
         private @Nullable String phpVersion;
         private @Nullable Status status;
         private @Nullable String mailHogHttpsUrl;
@@ -77,8 +89,23 @@ public class Description {
 
         private Builder() {}
 
+        public Builder docroot(@Nullable String docroot) {
+            this.docroot = docroot;
+            return this;
+        }
+
+        public Builder type(@Nullable String type) {
+            this.type = type;
+            return this;
+        }
+
         public Builder name(@Nullable String name) {
             this.name = name;
+            return this;
+        }
+
+        public Builder webserverType(@Nullable String webserverType) {
+            this.webserverType = webserverType;
             return this;
         }
 
@@ -136,6 +163,18 @@ public class Description {
         return name;
     }
 
+    public @Nullable String getDocroot() {
+        return this.docroot;
+    }
+
+    public @Nullable String getType() {
+        return this.type;
+    }
+
+    public @Nullable String getWebserverType() {
+        return this.webserverType;
+    }
+
     public @Nullable String getPhpVersion() {
         return this.phpVersion;
     }
@@ -172,7 +211,7 @@ public class Description {
         }
 
         if (this.getMailpitHttpsUrl() != null || this.getMailpitHttpUrl() != null) {
-            serviceMap.put("mailpit", new Service("ddev-" + this.getName() + "-mailpit", this.getMailpitHttpsUrl(), this.getMailpitHttpsUrl()));
+            serviceMap.put("mailpit", new Service("ddev-" + this.getName() + "-mailpit", this.getMailpitHttpsUrl(), this.getMailpitHttpUrl()));
         }
 
         return serviceMap;
@@ -191,18 +230,21 @@ public class Description {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         Description that = (Description) o;
-        return Objects.equals(getName(), that.getName()) && Objects.equals(getPhpVersion(), that.getPhpVersion()) && getStatus() == that.getStatus() && Objects.equals(getMailHogHttpsUrl(), that.getMailHogHttpsUrl()) && Objects.equals(getMailHogHttpUrl(), that.getMailHogHttpUrl()) && Objects.equals(getMailpitHttpsUrl(), that.getMailpitHttpsUrl()) && Objects.equals(getMailpitHttpUrl(), that.getMailpitHttpUrl()) && Objects.equals(getServices(), that.getServices()) && Objects.equals(getDatabaseInfo(), that.getDatabaseInfo()) && Objects.equals(getPrimaryUrl(), that.getPrimaryUrl());
+        return Objects.equals(getName(), that.getName()) && Objects.equals(getDocroot(), that.getDocroot()) && Objects.equals(getType(), that.getType()) && Objects.equals(getWebserverType(), that.getWebserverType()) && Objects.equals(getPhpVersion(), that.getPhpVersion()) && getStatus() == that.getStatus() && Objects.equals(getMailHogHttpsUrl(), that.getMailHogHttpsUrl()) && Objects.equals(getMailHogHttpUrl(), that.getMailHogHttpUrl()) && Objects.equals(getMailpitHttpsUrl(), that.getMailpitHttpsUrl()) && Objects.equals(getMailpitHttpUrl(), that.getMailpitHttpUrl()) && Objects.equals(getServices(), that.getServices()) && Objects.equals(getDatabaseInfo(), that.getDatabaseInfo()) && Objects.equals(getPrimaryUrl(), that.getPrimaryUrl());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getName(), getPhpVersion(), getStatus(), getMailHogHttpsUrl(), getMailHogHttpUrl(), getMailpitHttpsUrl(), getMailpitHttpUrl(), getServices(), getDatabaseInfo(), getPrimaryUrl());
+        return Objects.hash(getName(), getDocroot(), getType(), getWebserverType(), getPhpVersion(), getStatus(), getMailHogHttpsUrl(), getMailHogHttpUrl(), getMailpitHttpsUrl(), getMailpitHttpUrl(), getServices(), getDatabaseInfo(), getPrimaryUrl());
     }
 
     @Override
     public String toString() {
         return "Description{" +
                 "name='" + name + '\'' +
+                ", docroot='" + docroot + '\'' +
+                ", type='" + type + '\'' +
+                ", webserverType='" + webserverType + '\'' +
                 ", phpVersion='" + phpVersion + '\'' +
                 ", status=" + status +
                 ", mailHogHttpsUrl='" + mailHogHttpsUrl + '\'' +
