@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     private static final @NotNull Logger LOG = Logger.getInstance(DdevContainerExecutorImpl.class);
     private static final @NotNull String DDEV_NONINTERACTIVE_ENV = "DDEV_NONINTERACTIVE";
+    private static final String CUSTOM_VALUE = "<custom>";
     private static final int POSIX_MODE_EXECUTABLE = 0_755;
     private static final int POSIX_MODE_REGULAR = 0_644;
     private static final int DEFAULT_TIMEOUT_MS = 60_000;
@@ -357,10 +358,10 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull List<String> arguments
     ) {
         final List<String> envNames = environment.keySet().stream()
-                .filter(name -> name.matches("[a-zA-Z_][a-zA-Z_0-9]*")).sorted().toList();
-        return "service=" + (service.matches("[a-zA-Z_0-9.-]+") ? service : "<custom>")
-                + ", workDir=" + (remoteWorkDir == null ? "<default>" : "<custom>")
-                + ", executable=" + (executable.matches("[a-zA-Z_0-9.+-]+") ? executable : "<custom>")
+                .filter(name -> name.matches("[a-zA-Z_]\\w*")).sorted().toList();
+        return "service=" + (service.matches("[\\w.-]+") ? service : CUSTOM_VALUE)
+                + ", workDir=" + (remoteWorkDir == null ? "<default>" : CUSTOM_VALUE)
+                + ", executable=" + (executable.matches("[\\w.+-]+") ? executable : CUSTOM_VALUE)
                 + ", envKeys=" + envNames
                 + ", argCount=" + arguments.size();
     }
