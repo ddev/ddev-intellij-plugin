@@ -18,34 +18,34 @@ final class ProjectLocksTest {
     @Test
     void theProjectStaysInUseWhileAnotherWindowHoldsIt() {
         final ProjectLocks projectLocks = new ProjectLocks(this.locks);
-        projectLocks.acquire("/work/site", "window-a", LIVE_PID);
-        projectLocks.acquire("/work/site", "window-b", LIVE_PID);
+        projectLocks.claim("/work/site", "window-a", LIVE_PID, "ddev", true);
+        projectLocks.claim("/work/site", "window-b", LIVE_PID, "ddev", true);
 
-        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID)).isTrue();
-        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-b", LIVE_PID)).isFalse();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID, null)).isTrue();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-b", LIVE_PID, null)).isFalse();
     }
 
     @Test
     void locksOfEndedProcessesAndOtherProjectsAreIgnored() {
         final ProjectLocks projectLocks = new ProjectLocks(this.locks);
-        projectLocks.acquire("/work/site", "crashed", Long.MAX_VALUE);
-        projectLocks.acquire("/work/other", "window-b", LIVE_PID);
-        projectLocks.acquire("/work/site", "window-a", LIVE_PID);
+        projectLocks.claim("/work/site", "crashed", Long.MAX_VALUE, "ddev", true);
+        projectLocks.claim("/work/other", "window-b", LIVE_PID, "ddev", true);
+        projectLocks.claim("/work/site", "window-a", LIVE_PID, "ddev", true);
 
-        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID)).isFalse();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID, null)).isFalse();
     }
 
     @Test
     void releaseWithoutExistingLockDirectoryReturnsFalseAndIgnoresMalformedLockFiles() throws IOException {
         final ProjectLocks projectLocks = new ProjectLocks(this.locks);
-        assertThat(projectLocks.releaseAndCheckInUse("/never/acquired", "window-a", LIVE_PID)).isFalse();
 
-        projectLocks.acquire("/work/malformed", "window-a", LIVE_PID);
+        projectLocks.claim("/work/malformed", "window-a", LIVE_PID, "ddev", true);
         try (var dirs = Files.list(this.locks)) {
             final Path projectDir = dirs.findFirst().orElseThrow();
             Files.writeString(projectDir.resolve("bad-lock.lock"), "corrupt");
         }
-        assertThat(projectLocks.releaseAndCheckInUse("/work/malformed", "window-a", LIVE_PID)).isFalse();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/malformed", "window-a", LIVE_PID, null)).isFalse();
+        assertThat(projectLocks.releaseAndCheckInUse("/never/acquired", "window-a", LIVE_PID, null)).isFalse();
         assertThat(ProjectLocks.shared().locksDirectory()
                 .startsWith(Path.of(System.getProperty("user.home"), ".ddev"))).isFalse();
     }
@@ -79,16 +79,48 @@ final class ProjectLocksTest {
         final ProjectLocks projectLocks = new ProjectLocks(this.locks);
 
         // No lock yet (manually started outside IDE) -> does not join.
-        assertThat(projectLocks.joinIfActive("/work/site", "window-b", LIVE_PID)).isFalse();
+        assertThat(projectLocks.claim("/work/site", "window-b", LIVE_PID, "ddev", false)).isEqualTo(ProjectLocks.Claim.NONE);
 
         // Stale crashed lock -> pruned and does not join.
-        projectLocks.acquire("/work/site", "crashed", Long.MAX_VALUE);
-        assertThat(projectLocks.joinIfActive("/work/site", "window-b", LIVE_PID)).isFalse();
+        projectLocks.claim("/work/site", "crashed", Long.MAX_VALUE, "ddev", true);
+        assertThat(projectLocks.claim("/work/site", "window-b", LIVE_PID, "ddev", false)).isEqualTo(ProjectLocks.Claim.NONE);
 
         // Live lock held by window-a -> window-b joins, so closing window-a leaves it in use.
-        projectLocks.acquire("/work/site", "window-a", LIVE_PID);
-        assertThat(projectLocks.joinIfActive("/work/site", "window-b", LIVE_PID)).isTrue();
-        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID)).isTrue();
-        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-b", LIVE_PID)).isFalse();
+        projectLocks.claim("/work/site", "window-a", LIVE_PID, "ddev", true);
+        assertThat(projectLocks.claim("/work/site", "window-b", LIVE_PID, "ddev", false)).isEqualTo(ProjectLocks.Claim.JOINED);
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-a", LIVE_PID, null)).isTrue();
+        assertThat(projectLocks.releaseAndCheckInUse("/work/site", "window-b", LIVE_PID, null)).isFalse();
+    }
+
+    @Test
+    void racingWindowsHaveOneStarterAndOneLastCloser() throws Exception {
+        final var locksA = new ProjectLocks(this.locks);
+        final var locksB = new ProjectLocks(this.locks);
+        final var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            final var a = pool.submit(() -> {
+                start.await();
+                return locksA.claim("site", "a", LIVE_PID, "ddev", true);
+            });
+            final var b = pool.submit(() -> {
+                start.await();
+                return locksB.claim("site", "b", LIVE_PID, "ddev", true);
+            });
+            start.countDown();
+            assertThat(java.util.List.of(a.get(), b.get())).containsExactlyInAnyOrder(ProjectLocks.Claim.START, ProjectLocks.Claim.JOINED);
+            final var first = pool.submit(() -> locksA.releaseAndCheckInUse("site", "a", LIVE_PID, "ddev"));
+            final var second = pool.submit(() -> locksB.releaseAndCheckInUse("site", "b", LIVE_PID, "ddev"));
+            assertThat(first.get()).isNotEqualTo(second.get());
+        }
+    }
+
+    @Test
+    void newWindowCannotTakeOverStopWithAnotherBinaryOrAMissingLock() {
+        final var sessions = new ProjectLocks(this.locks);
+        assertThat(sessions.claim("site", "a", LIVE_PID, "first", true)).isEqualTo(ProjectLocks.Claim.START);
+        assertThat(sessions.claim("site", "b", LIVE_PID, "second", true)).isEqualTo(ProjectLocks.Claim.JOINED);
+        assertThat(sessions.releaseAndCheckInUse("site", "a", LIVE_PID, "first")).isTrue();
+        assertThat(sessions.releaseAndCheckInUse("site", "b", LIVE_PID, "second")).isTrue();
+        assertThat(sessions.releaseAndCheckInUse("site", "b", LIVE_PID, "first")).isTrue();
     }
 }

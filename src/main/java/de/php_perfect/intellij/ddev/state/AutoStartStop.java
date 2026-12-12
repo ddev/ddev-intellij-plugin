@@ -2,6 +2,8 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.wsl.WSLCommandLineOptions;
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.ide.impl.TrustedProjects;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
@@ -14,7 +16,6 @@ import com.intellij.openapi.util.Key;
 import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
-import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -36,6 +37,7 @@ import java.util.function.Predicate;
  */
 public final class AutoStartStop {
     private static final Logger LOG = Logger.getInstance(AutoStartStop.class);
+    private static final Key<Boolean> CLOSING = Key.create("de.php_perfect.intellij.ddev.autoStopClosing");
     static final Key<Boolean> START_CHECKED = Key.create("de.php_perfect.intellij.ddev.autoStartChecked");
     static final Key<String> ACQUIRED_LOCK_KEY = Key.create("de.php_perfect.intellij.ddev.autoStartLockKey");
     static final Key<Boolean> AUTO_START_LAUNCHED = Key.create("de.php_perfect.intellij.ddev.autoStartLaunched");
@@ -72,9 +74,26 @@ public final class AutoStartStop {
     }
 
     static void launchDetached(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
-        final AtomicReference<GeneralCommandLine> patched = new AtomicReference<>();
-        ProgressManager.getInstance().runProcess(
-                () -> patched.set(WslAware.patchCommandLine(commandLine)), new EmptyProgressIndicator());
+        final AtomicReference<GeneralCommandLine> patched = new AtomicReference<>(commandLine);
+        final var workDir = commandLine.getWorkDirectory();
+        if (workDir != null && WslPath.parseWindowsUncPath(workDir.getPath()) != null) {
+            final AtomicReference<ExecutionException> failure = new AtomicReference<>();
+            ProgressManager.getInstance().runProcess(() -> {
+                try {
+                    final var distro = WslPath.getDistributionByWindowsUncPath(workDir.getPath());
+                    if (distro == null) {
+                        throw new ExecutionException("The selected WSL distribution is unavailable");
+                    }
+                    final var options = new WSLCommandLineOptions().setExecuteCommandInLoginShell(false);
+                    patched.set(distro.patchCommandLine(commandLine, null, options));
+                } catch (ExecutionException exception) {
+                    failure.set(exception);
+                }
+            }, new EmptyProgressIndicator());
+            if (failure.get() != null) {
+                throw failure.get();
+            }
+        }
         try {
             // Discard stdout/stderr so unread pipes never block or kill the detached `ddev stop` on IDE exit.
             patched.get().toProcessBuilder()
@@ -107,6 +126,7 @@ public final class AutoStartStop {
 
         @Override
         public void onStateInitialized(@NotNull State state) {
+            this.project.putUserData(CLOSING, null);
             final String projectRoot = this.project.getBasePath();
             if (!state.isAvailable() || !state.isConfigured() || projectRoot == null) {
                 return;
@@ -126,31 +146,45 @@ public final class AutoStartStop {
                 this.project.putUserData(AUTO_START_LAUNCHED, null);
                 this.locks.releaseAndCheckInUse(acquiredKey, ProjectLocks.windowId(this.project));
             }
-            if (!this.trustCheck.test(this.project)) {
+            final String binary = state.getDdevBinary();
+            final String name = description.getName();
+            if (!this.trustCheck.test(this.project) || binary == null || binary.isBlank()
+                    || name == null || name.isBlank() || name.startsWith("-") || description.getStatus() == null) {
                 return;
             }
-            if (this.project.getUserData(ACQUIRED_LOCK_KEY) == null && this.locks.joinIfActive(key, this.project)) {
-                this.project.putUserData(ACQUIRED_LOCK_KEY, key);
-                this.project.putUserData(START_CHECKED, Boolean.TRUE);
+            if (this.project.getUserData(ACQUIRED_LOCK_KEY) != null) {
+                if (description.getStatus() == Description.Status.RUNNING) {
+                    this.project.putUserData(AUTO_START_LAUNCHED, null);
+                }
                 return;
             }
-
-            if (!DdevWorkspaceSettings.getInstance(this.project).automaticallyStartProject) {
-                return;
-            }
-
-            // The state is initialized again on every reload; only the first one may start.
-            if (this.project.getUserData(START_CHECKED) != null) {
-                return;
-            }
-            this.project.putUserData(START_CHECKED, Boolean.TRUE);
-
+            final boolean enabled = DdevWorkspaceSettings.getInstance(this.project).automaticallyStartProject;
             final Description.Status status = description.getStatus();
-            if (status == Description.Status.STOPPED || status == Description.Status.PAUSED) {
-                this.locks.acquire(key, this.project);
-                this.project.putUserData(ACQUIRED_LOCK_KEY, key);
+            final boolean mayStart = enabled && this.project.getUserData(START_CHECKED) == null
+                    && (status == Description.Status.STOPPED || status == Description.Status.PAUSED);
+            final String window = ProjectLocks.windowId(this.project);
+            final ProjectLocks.Claim claim = this.locks.claim(key, window, ProcessHandle.current().pid(), binary, mayStart);
+            if (claim == ProjectLocks.Claim.FAILED) {
+                return;
+            }
+            if (enabled || claim == ProjectLocks.Claim.JOINED) {
+                this.project.putUserData(START_CHECKED, Boolean.TRUE);
+            }
+            if (claim == ProjectLocks.Claim.NONE) {
+                return;
+            }
+            this.project.putUserData(ACQUIRED_LOCK_KEY, key);
+            if (claim == ProjectLocks.Claim.START) {
                 this.project.putUserData(AUTO_START_LAUNCHED, Boolean.TRUE);
-                DdevRunner.getInstance().start(this.project);
+                try {
+                    DdevRunner.getInstance().start(this.project);
+                } catch (RuntimeException exception) {
+                    this.project.putUserData(AUTO_START_LAUNCHED, null);
+                    this.project.putUserData(ACQUIRED_LOCK_KEY, null);
+                    this.project.putUserData(START_CHECKED, null);
+                    this.locks.releaseAndCheckInUse(key, window);
+                    throw exception;
+                }
             }
         }
     }
@@ -207,6 +241,7 @@ public final class AutoStartStop {
             if (lockKey == null) {
                 return;
             }
+            project.putUserData(CLOSING, Boolean.TRUE);
             project.putUserData(ACQUIRED_LOCK_KEY, null);
             project.putUserData(AUTO_START_LAUNCHED, null);
 
@@ -217,22 +252,22 @@ public final class AutoStartStop {
             final String ddevBinary = state.getDdevBinary();
             final String projectName = description == null ? null : description.getName();
             final Description.Status status = description == null ? null : description.getStatus();
-            final boolean shouldStop = autoStopEnabled && isProjectTrusted(project)
+            final boolean shouldStop = autoStopEnabled && isProjectTrusted(project) && state.isAvailable() && state.isConfigured()
                     && projectRoot != null
                     && ddevBinary != null && !ddevBinary.isBlank()
-                    && projectName != null && !projectName.isBlank()
+                    && projectName != null && !projectName.isBlank() && !projectName.startsWith("-")
                     && lockKey.equals(lockKey(description, projectRoot))
-                    && (status == Description.Status.RUNNING || status == Description.Status.STARTING || startInFlight)
-                    && !isUsedByAnotherOpenProject(project, lockKey);
+                    && (status == Description.Status.RUNNING || status == Description.Status.STARTING
+                    || (startInFlight && (status == Description.Status.STOPPED || status == Description.Status.PAUSED)));
             final String window = ProjectLocks.detachWindow(project);
 
             ensureShutdownHookRegistered();
             final CompletableFuture<Void> stopTask = new CompletableFuture<>();
             PENDING_STOPS.add(stopTask);
 
-            this.backgroundExecutor.execute(() -> {
+            final Runnable release = () -> {
                 try {
-                    final boolean inUse = this.locks.releaseAndCheckInUse(lockKey, window);
+                    final boolean inUse = this.locks.releaseAndCheckInUse(lockKey, window, ProcessHandle.current().pid(), ddevBinary);
                     if (inUse || !shouldStop) {
                         return;
                     }
@@ -255,12 +290,18 @@ public final class AutoStartStop {
                     stopTask.complete(null);
                     PENDING_STOPS.remove(stopTask);
                 }
-            });
+            };
+            try {
+                this.backgroundExecutor.execute(release);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // A shutting-down application may have already stopped the pooled executor.
+                release.run();
+            }
         }
 
         private static boolean isUsedByAnotherOpenProject(@NotNull Project closing, @NotNull String lockKey) {
             for (Project open : ProjectManager.getInstance().getOpenProjects()) {
-                if (open == closing || open.isDisposed()) {
+                if (open == closing || open.isDisposed() || Boolean.TRUE.equals(open.getUserData(CLOSING))) {
                     continue;
                 }
                 final String otherKey = open.getUserData(ACQUIRED_LOCK_KEY);

@@ -8,10 +8,12 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -77,92 +79,71 @@ record ProjectLocks(@NotNull Path locksDirectory) {
         return id;
     }
 
-    void acquire(@NotNull String projectKey, @NotNull Project project) {
-        this.acquire(projectKey, windowId(project), ProcessHandle.current().pid());
+    enum Claim { START, JOINED, NONE, FAILED }
+
+    /** Serialize the decision and the write across both windows and IDE processes. */
+    @FunctionalInterface
+    private interface Operation<T> {
+        T run(Path directory) throws IOException;
     }
 
-    /**
-     * Joins an existing IDE-auto-started session if at least one live IDE window already holds a lock
-     * for {@code projectKey}. Returns {@code false} without creating a lock if no live session exists
-     * (e.g. the user started DDEV manually outside the IDE).
-     */
-    boolean joinIfActive(@NotNull String projectKey, @NotNull Project project) {
-        return this.joinIfActive(projectKey, windowId(project), ProcessHandle.current().pid());
-    }
-
-    boolean joinIfActive(@NotNull String projectKey, @NotNull String window, long pid) {
-        final Path directory = this.directory(projectKey);
-        if (!Files.isDirectory(directory)) {
-            return false;
-        }
-        try {
-            if (!hasAnyLiveLock(directory)) {
-                return false;
-            }
-        } catch (IOException exception) {
-            LOG.info("Could not inspect existing DDEV project locks", exception);
-            return false;
-        }
-        this.acquire(projectKey, window, pid);
-        return true;
-    }
-
-    /**
-     * Removes this window's lock and reports whether another live window still uses the project.
-     */
-    boolean releaseAndCheckInUse(@NotNull String projectKey, @NotNull String window) {
-        return this.releaseAndCheckInUse(projectKey, window, ProcessHandle.current().pid());
-    }
-
-    void acquire(@NotNull String projectKey, @NotNull String window, long pid) {
-        final Path directory = this.directory(projectKey);
+    private static synchronized <T> T locked(Path directory, T fallback, Operation<T> operation) {
         try {
             Files.createDirectories(directory);
-            Files.writeString(directory.resolve(lockName(window, pid)), projectKey, StandardCharsets.UTF_8);
-        } catch (IOException exception) {
-            LOG.info("Could not record the DDEV project lock", exception);
+            // Keep the guard file in place. Removing it would let waiters lock different inodes.
+            try (var channel = FileChannel.open(directory.resolve(".guard"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 var guard = channel.lock()) {
+                return operation.run(directory);
+            }
+        } catch (IOException | java.nio.file.DirectoryIteratorException | java.nio.channels.OverlappingFileLockException exception) {
+            LOG.info("Could not update DDEV project locks", exception);
+            return fallback;
         }
     }
 
-    boolean releaseAndCheckInUse(@NotNull String projectKey, @NotNull String window, long pid) {
-        final Path directory = this.directory(projectKey);
-        try {
-            Files.deleteIfExists(directory.resolve(lockName(window, pid)));
-            if (!Files.isDirectory(directory)) {
-                return false;
-            }
-            final boolean inUse = hasAnyLiveLock(directory);
-            if (!inUse) {
-                deleteEmptyDirectory(directory);
-            }
-            return inUse;
-        } catch (IOException exception) {
-            LOG.info("Could not read the DDEV project locks", exception);
-            // Keeping the project running is the safe outcome when other windows cannot be ruled out.
-            return true;
+    Claim claim(String key, String window, long pid, String binary, boolean allowStart) {
+        if (!allowStart && Files.notExists(this.directory(key))) {
+            return Claim.NONE;
         }
+        return locked(this.directory(key), Claim.FAILED, directory -> {
+            final Path existing = findLiveLock(directory);
+            if (existing == null && !allowStart) {
+                return Claim.NONE;
+            }
+            // All joining windows inherit the original executable identity. Even if the
+            // starter closes first, a window using another binary cannot stop its project.
+            final String owner = existing == null ? digest(binary) : Files.readString(existing);
+            Files.writeString(directory.resolve(lockName(window, pid)), owner, StandardCharsets.UTF_8);
+            return existing == null ? Claim.START : Claim.JOINED;
+        });
     }
 
-    private static boolean hasAnyLiveLock(@NotNull Path directory) throws IOException {
-        boolean hasLiveLock = false;
+    boolean releaseAndCheckInUse(String key, String window) {
+        return this.releaseAndCheckInUse(key, window, ProcessHandle.current().pid(), null);
+    }
+
+    /** With a binary supplied, a missing or mismatched claim must also veto the stop. */
+    boolean releaseAndCheckInUse(String key, String window, long pid, @Nullable String binary) {
+        return locked(this.directory(key), true, directory -> {
+            final Path own = directory.resolve(lockName(window, pid));
+            final boolean matches = binary == null || (Files.isRegularFile(own) && digest(binary).equals(Files.readString(own)));
+            Files.deleteIfExists(own);
+            return findLiveLock(directory) != null || !matches;
+        });
+    }
+
+    private static @Nullable Path findLiveLock(Path directory) throws IOException {
+        Path live = null;
         try (DirectoryStream<Path> locks = Files.newDirectoryStream(directory, "*.lock")) {
             for (Path lock : locks) {
                 if (isAlive(lock)) {
-                    hasLiveLock = true;
+                    live = lock;
                 } else {
                     Files.deleteIfExists(lock);
                 }
             }
         }
-        return hasLiveLock;
-    }
-
-    private static void deleteEmptyDirectory(@NotNull Path directory) {
-        try {
-            Files.deleteIfExists(directory);
-        } catch (IOException ignored) {
-            // Directory may have received a concurrent lock; leave it intact.
-        }
+        return live;
     }
 
     private static boolean isAlive(@NotNull Path lock) {
@@ -176,10 +157,14 @@ record ProjectLocks(@NotNull Path locksDirectory) {
     }
 
     private @NotNull Path directory(@NotNull String projectKey) {
+        return this.locksDirectory.resolve(digest(projectKey));
+    }
+
+    private static String digest(String projectKey) {
         try {
             final byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(projectKey.getBytes(StandardCharsets.UTF_8));
-            return this.locksDirectory.resolve(HexFormat.of().formatHex(digest, 0, 16));
+            return HexFormat.of().formatHex(digest, 0, 16);
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException(exception);
         }
