@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider;
 import de.php_perfect.intellij.ddev.remote.target.DdevTargetEnvironmentConfiguration;
 import de.php_perfect.intellij.ddev.remote.target.DdevTargetEnvironmentRequest;
 import de.php_perfect.intellij.ddev.remote.target.DdevTargetEnvironmentType;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNodeTargetRunSetupFactory implements NodeRemoteTargetRunSetupFactory<DdevCredentialsHolder> {
@@ -42,12 +43,8 @@ public final class DdevNodeTargetRunSetupFactory implements NodeRemoteTargetRunS
         );
         final DdevTargetEnvironmentRequest request = new DdevTargetEnvironmentRequest(project, config);
 
-        final PathMappingSettings pathMappings = new PathMappingSettings();
-        final String basePath = project.getBasePath();
-        if (basePath != null && !basePath.isBlank()) {
-            pathMappings.addMapping(basePath, DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
-        }
-        pathMappings.addAll(data.getPathMappings());
+        final PathMappingSettings pathMappings = DdevPathMappingsProvider.withProjectRoot(
+                DdevProjectRoot.of(project), data.getPathMappings());
 
         return new NodeRemoteTargetRunSetup(options, data, request, pathMappings);
     }

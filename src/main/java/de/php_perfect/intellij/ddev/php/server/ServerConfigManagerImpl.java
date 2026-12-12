@@ -67,8 +67,8 @@ public final class ServerConfigManagerImpl implements ServerConfigManager {
 
         final List<PathMappingSettings.PathMapping> mappings = phpServer.getMappings();
         final PathMappingSettings.PathMapping mapping = new PathMappingSettings.PathMapping(serverConfig.localPath(), serverConfig.remotePathPath());
-        mappings.clear();
-        mappings.add(mapping);
+        mappings.removeIf(existing -> Objects.equals(existing.getRemoteRoot(), mapping.getRemoteRoot()));
+        mappings.add(0, mapping);
 
         managedConfigurationIndex.set(phpServer.getId(), ServerConfig.class, hash);
     }

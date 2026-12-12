@@ -18,6 +18,7 @@ import de.php_perfect.intellij.ddev.remote.DdevContainerExecutor;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -48,11 +49,17 @@ public final class NodeInterpreterProviderImpl implements NodeInterpreterProvide
         final NodeJSRemoteSdkAdditionalData existingManaged = indexEntry != null
                 ? findInterpreterById(nodeRemoteInterpreters, indexEntry.id())
                 : null;
+        if (existingManaged != null && existingManaged.getRemoteConnectionType() instanceof DdevCredentialsType) {
+            newSdkData.setPathMappings(DdevPathMappingsProvider.withProjectRoot(DdevProjectRoot.of(this.project),
+                    existingManaged.getPathMappings(), newSdkData.getPathMappings()));
+        }
         if (indexEntry != null
                 && existingManaged != null
                 && indexEntry.hashEquals(hash)
                 && targetSdkId.equals(existingManaged.getSdkId())
                 && existingManaged.getRemoteConnectionType() instanceof DdevCredentialsType) {
+            // A project may have acquired a new enclosing config without changing SDK identity.
+            existingManaged.setPathMappings(newSdkData.getPathMappings());
             if (isUnsetOrBroken(interpreterManager)) {
                 interpreterManager.setInterpreterRef(NodeJsInterpreterRef.create(targetSdkId));
             }
@@ -149,18 +156,12 @@ public final class NodeInterpreterProviderImpl implements NodeInterpreterProvide
     }
 
     private @NotNull PathMappingSettings loadPathMappings(@NotNull NodeJSRemoteSdkAdditionalData sdkData) {
-        final PathMappingSettings mappings = new PathMappingSettings();
-        final String basePath = this.project.getBasePath();
-        if (basePath != null && !basePath.isBlank()) {
-            mappings.addMapping(basePath, DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
-        }
-
-        final NodeJSRemoteInterpreterManager nodeRemoteInterpreterManager = NodeJSRemoteInterpreterManager.getInstance();
+        final String root = DdevProjectRoot.of(this.project);
+        final NodeJSRemoteInterpreterManager manager = NodeJSRemoteInterpreterManager.getInstance();
         try {
-            mappings.addAll(nodeRemoteInterpreterManager.setupMappings(this.project, sdkData));
+            return DdevPathMappingsProvider.withProjectRoot(root, manager.setupMappings(this.project, sdkData));
         } catch (ExecutionException ignored) {
-            // Project root mapping above is already configured
+            return DdevPathMappingsProvider.withProjectRoot(root);
         }
-        return mappings;
     }
 }

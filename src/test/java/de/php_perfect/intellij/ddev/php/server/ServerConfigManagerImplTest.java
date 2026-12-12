@@ -58,6 +58,25 @@ final class ServerConfigManagerImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(initialCount, stateComponent.getServers().size());
     }
 
+    @Test
+    void changingTheEnclosingRootKeepsAdditionalServerMappings() {
+        final var manager = ServerConfigManager.getInstance(getProject());
+        final URI uri = URI.create("https://test.ddev.site");
+        manager.configure(new ServerConfig("/site/theme", "/var/www/html", uri));
+        final var mappings = PhpServersWorkspaceStateComponent.getInstance(getProject()).getServers()
+                .stream().filter(server -> uri.getHost().equals(server.getName())).findFirst().orElseThrow().getMappings();
+        final var extra = new com.intellij.util.PathMappingSettings.PathMapping("/plugins", "/mnt/plugins");
+        mappings.add(extra);
+        try {
+            manager.configure(new ServerConfig("/site", "/var/www/html", uri));
+            Assertions.assertEquals(2, mappings.size());
+            Assertions.assertEquals("/site", mappings.getFirst().getLocalRoot());
+            Assertions.assertEquals(extra, mappings.getLast());
+        } finally {
+            mappings.remove(extra);
+        }
+    }
+
     private void assertServerConfigMatches(ServerConfig serverConfig) {
         final List<PhpServer> servers = PhpServersWorkspaceStateComponent.getInstance(this.getProject()).getServers()
                 .stream().filter(server -> "test.ddev.site".equals(server.getName())).toList();

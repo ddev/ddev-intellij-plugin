@@ -7,6 +7,7 @@ import com.intellij.remote.ext.PathMappingProviderEx;
 import com.intellij.remote.ext.PathMappingType;
 import com.intellij.util.PathMappingSettings;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -35,10 +36,28 @@ public final class DdevPathMappingsProvider extends PathMappingProviderEx {
 
     @Override
     public @NotNull PathMappingSettings getPathMappingSettings(@NotNull Project project, @NotNull RemoteSdkAdditionalData data) {
+        return withProjectRoot(DdevProjectRoot.of(project));
+    }
+
+    /** Replace only DDEV's project mapping, retaining extra mounts in priority order. */
+    public static @NotNull PathMappingSettings withProjectRoot(@Nullable String root, PathMappingSettings... sources) {
         final PathMappingSettings settings = new PathMappingSettings();
-        final String basePath = project.getBasePath();
-        if (basePath != null && !basePath.isEmpty()) {
-            settings.addMapping(basePath, CONTAINER_PROJECT_ROOT);
+        final boolean hasRoot = root != null && !root.isBlank();
+        if (hasRoot) {
+            settings.addMapping(root, CONTAINER_PROJECT_ROOT);
+        }
+        for (PathMappingSettings source : sources) {
+            if (source == null) {
+                continue;
+            }
+            for (var mapping : source.getPathMappings()) {
+                if (hasRoot && CONTAINER_PROJECT_ROOT.equals(mapping.getRemoteRoot())) {
+                    continue;
+                }
+                if (!settings.getPathMappings().contains(mapping)) {
+                    settings.add(mapping);
+                }
+            }
         }
         return settings;
     }

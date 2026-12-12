@@ -24,6 +24,7 @@ import de.php_perfect.intellij.ddev.php.remote.DdevPhpSdkHelpersManager;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsHolder;
 import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import de.php_perfect.intellij.ddev.remote.DdevPathMappingsProvider;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -53,6 +54,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && indexEntry.hashEquals(hash)
                 && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
+            // The indexed name/version is unchanged when an enclosing DDEV root moves.
+            this.updateRemoteMapping(interpreter);
             this.updateComposerInterpreterIfNeeded(interpreter, null);
             return;
         }
@@ -89,12 +92,29 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     }
 
     private void updateRemoteMapping(@NotNull PhpInterpreter interpreter) {
-        final var pathMapping = new PathMappingSettings.PathMapping(project.getBasePath(), DdevPathMappingsProvider.CONTAINER_PROJECT_ROOT);
+        final String root = DdevProjectRoot.of(this.project);
+        if (root == null) {
+            return;
+        }
+        if (interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData sdk) {
+            final var updated = DdevPathMappingsProvider.withProjectRoot(root, sdk.getPathMappings());
+            if (!updated.equals(sdk.getPathMappings())) {
+                sdk.setPathMappings(updated);
+            }
+        }
+
+        // PhpStorm uses both stores. An up-to-date server entry does not imply a current SDK.
+        final var manager = RemoteMappingsManager.getInstance(this.project);
+        final var current = manager.getForServer("php", interpreter.getId());
+        final var settings = DdevPathMappingsProvider.withProjectRoot(root,
+                current == null ? null : new PathMappingSettings(current.getSettings()));
+        if (current != null && settings.getPathMappings().equals(current.getSettings())) {
+            return;
+        }
         final var mappings = new RemoteMappingsManager.Mappings();
         mappings.setServerId("php", interpreter.getId());
-        mappings.setSettings(List.of(pathMapping));
-
-        RemoteMappingsManager.getInstance(project).setForServer(mappings);
+        mappings.setSettings(settings.getPathMappings());
+        manager.setForServer(mappings);
     }
 
     private void updateComposerInterpreterIfNeeded(
@@ -156,7 +176,10 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         sdkData.setInterpreterId(interpreter.getId());
         sdkData.setHelpersPath(DdevPhpSdkHelpersManager.DEFAULT_HELPERS_DIR);
         sdkData.setCredentials(DdevCredentialsType.getInstance().getCredentialsKey(), credentials);
-        sdkData.setPathMappings(this.loadPathMappings(sdkData));
+        final PathMappingSettings existing = isDdevCredentials(interpreter)
+                ? ((PhpRemoteSdkAdditionalData) interpreter.getPhpSdkAdditionalData()).getPathMappings() : null;
+        sdkData.setPathMappings(DdevPathMappingsProvider.withProjectRoot(DdevProjectRoot.of(this.project),
+                existing, this.loadPathMappings(sdkData)));
 
         return sdkData;
     }

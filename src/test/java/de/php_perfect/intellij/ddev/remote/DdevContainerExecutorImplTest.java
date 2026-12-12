@@ -243,6 +243,9 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
         Assertions.assertEquals("/var/www/html", executor.translateToRemotePath(basePath + "/"));
         Assertions.assertEquals("/var/www/html/src/index.php", executor.translateToRemotePath(basePath + "/src/index.php"));
         Assertions.assertNull(executor.translateToRemotePath(basePath + "2/src/index.php"));
+        Assertions.assertNull(executor.translateToRemotePath(basePath + "/../sibling/index.php"));
+        Assertions.assertNull(executor.translateToLocalPath("/var/www/html/../sibling/index.php"));
+        Assertions.assertEquals(basePath + "/index.php", executor.translateToLocalPath("/var/www/html/sub/../index.php"));
         Assertions.assertNull(executor.translateToRemotePath("/opt/phpstorm/plugins/javascript"));
         Assertions.assertNull(executor.translateToRemotePath("/tmp/some-upload"));
         Assertions.assertNull(executor.translateToRemotePath("/completely/unrelated/path"));

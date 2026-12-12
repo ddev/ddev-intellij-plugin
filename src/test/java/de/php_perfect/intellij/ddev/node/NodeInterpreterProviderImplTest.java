@@ -182,4 +182,22 @@ final class NodeInterpreterProviderImplTest extends BasePlatformTestCase {
             remoteInterpreters.delete(sdkData.getSdkId());
         }
     }
+
+    @Test
+    void nodeRefreshRetainsExtraMount() {
+        final var provider = new NodeInterpreterProviderImpl(getProject());
+        final var config = new NodeInterpreterConfig("acol", "node");
+        provider.configureNodeInterpreter(config);
+        final var data = NodeRemoteInterpreters.getInstance().getInterpreters().getFirst();
+        data.getPathMappings().addMapping("/workspace/vendor", "/mnt/shared");
+        data.getPathMappings().addMapping("/previous/site", "/var/www/html");
+        Assertions.assertEquals("/mnt/shared", data.getPathMappings().convertToRemote("/workspace/vendor"));
+        provider.configureNodeInterpreter(config);
+        final var refreshed = NodeRemoteInterpreters.getInstance().getInterpreters().getFirst();
+        Assertions.assertEquals("/mnt/shared", refreshed.getPathMappings().convertToRemote("/workspace/vendor"));
+        Assertions.assertEquals("/previous/site", refreshed.getPathMappings().convertToRemote("/previous/site"));
+        provider.configureNodeInterpreter(new NodeInterpreterConfig("acol", "/usr/local/bin/node"));
+        final var changed = NodeRemoteInterpreters.getInstance().getInterpreters().getFirst();
+        Assertions.assertEquals("/mnt/shared", changed.getPathMappings().convertToRemote("/workspace/vendor"));
+    }
 }
