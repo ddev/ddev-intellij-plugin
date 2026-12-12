@@ -180,6 +180,34 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertTrue(notifications[0].getContent().contains("cc83481fd7b74744afdd7f36ba827f7b"));
     }
 
+    @Test
+    void notifyAddOnListFailed() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifyAddOnListFailed();
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+    }
+
+    @Test
+    void notifyDdevUpgraded() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifyDdevUpgraded("v1.24.0", "v1.25.0");
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getTitle().contains("v1.25.0"));
+        assertTrue(notifications[0].getContent().contains("v1.24.0"));
+    }
+
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }

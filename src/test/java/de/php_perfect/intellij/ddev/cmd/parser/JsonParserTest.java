@@ -72,4 +72,18 @@ final class JsonParserTest {
 
         Assertions.assertEquals(expected, new JsonParserImpl().parse("\n{\"raw\":{\"foo\":\"Bar\"}}", TestObject.class));
     }
+
+    @Test
+    void parseNullableReturnsNullWhenRawIsNullOrAbsent() throws JsonParserException {
+        Assertions.assertNull(new JsonParserImpl().parseNullable(
+                "{\"level\":\"info\",\"msg\":\"No registered add-ons were found.\",\"raw\":null}", TestObject.class));
+        Assertions.assertNull(new JsonParserImpl().parseNullable(
+                "{\"level\":\"info\",\"msg\":\"No registered add-ons were found.\"}", TestObject.class));
+    }
+
+    @Test
+    void parseNullableThrowsOnInvalidOrEmptyInput() {
+        Assertions.assertThrows(JsonParserException.class, () -> new JsonParserImpl().parseNullable("{]", TestObject.class));
+        Assertions.assertThrows(JsonParserException.class, () -> new JsonParserImpl().parseNullable("   ", TestObject.class));
+    }
 }
