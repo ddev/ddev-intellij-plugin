@@ -59,7 +59,7 @@ jobs:
 
   build:
     needs: tests
-    # Stable releases build their signed distributions in the publishing workflow.
+    # Stable releases build signed packages during publishing.
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     strategy:
