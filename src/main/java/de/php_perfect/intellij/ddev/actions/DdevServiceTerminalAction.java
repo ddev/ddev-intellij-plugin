@@ -29,9 +29,13 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
         }
 
         final var target = DdevTerminalTarget.current(project);
+        if (target == null) {
+            return;
+        }
+
         final List<String> services = getServiceNames(project);
 
-        if (target == null || services.isEmpty()) {
+        if (services.isEmpty()) {
             return;
         }
 

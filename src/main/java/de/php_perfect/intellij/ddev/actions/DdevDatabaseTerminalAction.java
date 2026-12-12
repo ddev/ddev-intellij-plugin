@@ -27,9 +27,13 @@ public final class DdevDatabaseTerminalAction extends DdevAwareAction {
         }
 
         final var target = DdevTerminalTarget.current(project);
+        if (target == null) {
+            return;
+        }
+
         final DatabaseInfo databaseInfo = getDatabaseInfo(project);
 
-        if (target == null || databaseInfo == null) {
+        if (databaseInfo == null) {
             return;
         }
 

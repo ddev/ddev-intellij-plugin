@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.actions;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
+import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -131,5 +133,64 @@ final class DdevServiceTerminalActionTest extends BasePlatformTestCase {
         Mockito.when(state.getDdevBinary()).thenReturn("replacement");
         DdevServiceTerminalAction.openServiceTerminal(getProject(), target, "solr");
         Mockito.verifyNoInteractions(this.terminalManager);
+    }
+
+    @Test
+    void filtersInvalidServiceEntriesBeforePresentingTheChoices() {
+        final var web = new Service("ddev-site-web", null, null);
+        final var services = new HashMap<String, Service>();
+        services.put(null, web);
+        services.put("  ", web);
+        services.put("--help", web);
+        services.put("db", null);
+        services.put("web", web);
+        stubServices(services);
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).containsExactly("web");
+    }
+
+    @Test
+    void staleServiceListIsUnavailableAfterProjectStateChanges() {
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(),
+                true, true, Description.Status.STOPPED).getState();
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).isEmpty();
+
+        Mockito.when(state.getDescription()).thenReturn(null);
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).isEmpty();
+        assertThat(DdevTerminalTarget.current(getProject())).isNull();
+
+        Mockito.when(state.isConfigured()).thenReturn(false);
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).isEmpty();
+        assertThat(DdevTerminalTarget.current(getProject())).isNull();
+
+        Mockito.when(state.isAvailable()).thenReturn(false);
+        assertThat(DdevServiceTerminalAction.getServiceNames(getProject())).isEmpty();
+    }
+
+    @Test
+    void terminalActionsRequireBothABinaryAndAProjectName() {
+        final var action = new DdevServiceTerminalAction();
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(),
+                true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().name(" ")
+                .status(Description.Status.RUNNING).build());
+        assertThat(DdevTerminalTarget.current(getProject())).isNull();
+
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().name("site")
+                .status(Description.Status.RUNNING).build());
+        Mockito.when(state.getDdevBinary()).thenReturn(null);
+        assertThat(DdevTerminalTarget.current(getProject())).isNull();
+        Mockito.when(state.getDdevBinary()).thenReturn(" ");
+        assertThat(DdevTerminalTarget.current(getProject())).isNull();
+        action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject())));
+        Mockito.verifyNoInteractions(terminalManager);
+    }
+
+    @Test
+    void closingProjectInvalidatesTheTargetBeforeReadingServices() {
+        final Project closed = Mockito.mock(Project.class);
+        Mockito.when(closed.isDisposed()).thenReturn(true);
+        assertThat(DdevTerminalTarget.current(closed)).isNull();
+        Mockito.verify(closed).isDisposed();
+        Mockito.verifyNoMoreInteractions(closed);
     }
 }

@@ -51,6 +51,8 @@ final class WslAwareTest extends BasePlatformTestCase {
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(Mockito.anyString())).thenReturn(distribution);
 
+            Assertions.assertSame(patched, WslAware.patchWithProgress(commandLine));
+            Assertions.assertFalse(options.getValue().isExecuteCommandInLoginShell());
             Assertions.assertSame(patched, WslAware.patchCommandLine(commandLine, true));
         }
 
@@ -70,6 +72,22 @@ final class WslAwareTest extends BasePlatformTestCase {
             Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchCommandLine(commandLine, false));
             Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchWithProgress(commandLine));
             Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
+        }
+    }
+
+    @Test
+    void skipsWslDetectionWithoutAWorkingDirectory() throws ExecutionException {
+        final var command = new GeneralCommandLine("ddev", "version");
+        Assertions.assertSame(command, WslAware.patchCommandLine(command, true));
+    }
+
+    @Test
+    void refusesToRunOnTheHostWhenTheWslDistributionIsMissing() {
+        final var command = new GeneralCommandLine("ddev", "start").withWorkDirectory(WSL_PATH);
+        final var parsed = Mockito.mock(WslPath.class);
+        try (MockedStatic<WslPath> paths = Mockito.mockStatic(WslPath.class)) {
+            paths.when(() -> WslPath.parseWindowsUncPath(Mockito.anyString())).thenReturn(parsed);
+            Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchWithProgress(command));
         }
     }
 }
