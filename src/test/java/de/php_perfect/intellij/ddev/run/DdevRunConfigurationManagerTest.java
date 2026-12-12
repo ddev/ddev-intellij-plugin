@@ -128,7 +128,7 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
         final RunManager runs = RunManager.getInstance(getProject());
         final Path dir = Files.createDirectories(this.commandsDir.resolve("host"));
         final VirtualFile commands = Objects.requireNonNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(dir));
-        ReadAction.run(() -> commands.getChildren());
+        ReadAction.run(commands::getChildren);
         final Path script = Files.writeString(dir.resolve("first"), "## Usage: pretty-name [args]\n");
         commands.refresh(false, false);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> runs.findConfigurationByName("DDEV: pretty-name") != null);
