@@ -15,7 +15,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -87,12 +86,9 @@ public final class DdevCustomCommands {
             return false;
         }
         final String name = entry.getFileName().toString();
-        final String lower = name.toLowerCase(Locale.ROOT);
-        return !name.startsWith(".")
-                && !lower.endsWith(".example")
-                && !lower.endsWith(".md")
-                && !lower.endsWith(".txt")
-                && !lower.startsWith("readme");
+        // A README-like prefix or documentation extension does not determine whether
+        // a script is runnable. The project-specific shell entry in help does.
+        return !name.startsWith(".") && !name.endsWith(".example");
     }
 
     private static @Nullable DdevCustomCommand parseCommand(@NotNull Path script, @NotNull String container)
@@ -107,17 +103,17 @@ public final class DdevCustomCommands {
         String usage = null;
         final var lines = content.lines().iterator();
         while (lines.hasNext()) {
-            final String trimmed = lines.next().trim();
-            if (trimmed.startsWith(DESCRIPTION_PREFIX)) {
-                description = trimmed.substring(DESCRIPTION_PREFIX.length()).trim();
-            } else if (trimmed.startsWith(USAGE_PREFIX)) {
-                usage = trimmed.substring(USAGE_PREFIX.length()).trim();
+            final String line = lines.next();
+            if (line.startsWith(DESCRIPTION_PREFIX)) {
+                description = line.substring(DESCRIPTION_PREFIX.length()).trim();
+            } else if (line.startsWith(USAGE_PREFIX)) {
+                usage = trimSpaces(line.substring(USAGE_PREFIX.length()));
             }
         }
 
         // Cobra registers the first word of Usage. The script filename is only the default.
-        final String name = usage == null || usage.isBlank()
-                ? script.getFileName().toString() : usage.split("\\s+", 2)[0];
+        final String registeredUsage = usage == null || usage.isBlank() ? script.getFileName().toString() : usage;
+        final String name = registeredUsage.split(" ", 2)[0];
         return new DdevCustomCommand(
                 name,
                 container,
@@ -125,6 +121,19 @@ public final class DdevCustomCommands {
                 emptyToNull(usage),
                 script
         );
+    }
+
+    // DDEV strips ordinary spaces only. Tabs can be part of the actual registered name.
+    static @NotNull String trimSpaces(@NotNull String input) {
+        int start = 0;
+        int end = input.length();
+        while (start < end && input.charAt(start) == ' ') {
+            start++;
+        }
+        while (end > start && input.charAt(end - 1) == ' ') {
+            end--;
+        }
+        return input.substring(start, end);
     }
 
     private static @Nullable String emptyToNull(@Nullable String value) {

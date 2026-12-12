@@ -155,8 +155,9 @@ public final class DdevRunConfigurationManagerImpl
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void sync(@NotNull de.php_perfect.intellij.ddev.state.State state) {
-        if (this.project.isDisposed() || !state.isConfigured()
+        if (this.project.isDisposed() || !com.intellij.ide.impl.TrustedProjects.isTrusted(this.project) || !state.isConfigured()
                 || !DdevSettingsState.getInstance(this.project).autoConfigureRunConfigurations) {
             this.watchedDirectory = null;
             return;
@@ -164,16 +165,18 @@ public final class DdevRunConfigurationManagerImpl
 
         final String projectRoot = DdevProjectRoot.of(this.project);
         if (projectRoot == null || projectRoot.isBlank()) {
+            this.watchedDirectory = null;
             return;
         }
 
         this.watchedDirectory = FileUtil.toSystemIndependentName(projectRoot) + "/.ddev";
         synchronized (this.syncLock) {
-            this.scanAndSync(Path.of(projectRoot), state.getDdevBinary());
+            this.scanAndSync(Path.of(projectRoot), state, state.getDdevBinary());
         }
     }
 
-    private void scanAndSync(@NotNull Path rootPath, @Nullable String binary) {
+    private void scanAndSync(@NotNull Path rootPath, @NotNull de.php_perfect.intellij.ddev.state.State state,
+                             @Nullable String binary) {
         final List<DdevCustomCommand> discovered;
         try {
             if (Files.notExists(rootPath.resolve(".ddev/commands"))) {
@@ -190,8 +193,9 @@ public final class DdevRunConfigurationManagerImpl
             return;
         }
 
-        if (!this.project.isDisposed() && FileUtil.pathsEqual(this.watchedDirectory,
-                FileUtil.toSystemIndependentName(rootPath.resolve(".ddev").toString()))) {
+        if (!this.project.isDisposed() && state.isConfigured() && java.util.Objects.equals(binary, state.getDdevBinary())
+                && DdevSettingsState.getInstance(this.project).autoConfigureRunConfigurations
+                && FileUtil.pathsEqual(this.watchedDirectory, FileUtil.toSystemIndependentName(rootPath.resolve(".ddev").toString()))) {
             this.syncRunManager(discovered);
         }
     }
@@ -256,7 +260,7 @@ public final class DdevRunConfigurationManagerImpl
         if (!(settings.getConfiguration() instanceof DdevCommandRunConfiguration config)) {
             return;
         }
-        final String currentCommand = config.getCommand().trim();
+        final String currentCommand = DdevCustomCommands.trimSpaces(config.getCommand());
         if (!config.isManaged() || this.detachIfRetargeted(config)) {
             userCommands.add(currentCommand);
             return;
@@ -290,8 +294,8 @@ public final class DdevRunConfigurationManagerImpl
     }
 
     private boolean detachIfRetargeted(@NotNull DdevCommandRunConfiguration config) {
-        final String origin = config.getManagedCommand().trim();
-        final String current = config.getCommand().trim();
+        final String origin = DdevCustomCommands.trimSpaces(config.getManagedCommand());
+        final String current = DdevCustomCommands.trimSpaces(config.getCommand());
         if (!origin.isEmpty() && !origin.equals(current)) {
             unmarkManaged(config);
             this.markDismissed(origin);
@@ -321,8 +325,8 @@ public final class DdevRunConfigurationManagerImpl
     }
 
     private static @NotNull String originCommand(@NotNull DdevCommandRunConfiguration config) {
-        final String origin = config.getManagedCommand().trim();
-        return origin.isEmpty() ? config.getCommand().trim() : origin;
+        final String origin = DdevCustomCommands.trimSpaces(config.getManagedCommand());
+        return origin.isEmpty() ? DdevCustomCommands.trimSpaces(config.getCommand()) : origin;
     }
 
     private static void unmarkManaged(@NotNull DdevCommandRunConfiguration config) {

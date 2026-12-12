@@ -299,4 +299,37 @@ final class DdevRunConfigurationManagerTest extends BasePlatformTestCase {
             }
         }
     }
+
+    @Test
+    void incompleteHelpNeverRemovesAnExistingRunConfiguration() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+        final var manager = DdevRunConfigurationManager.getInstance(getProject());
+        final var state = configuredState("php");
+        manager.sync(state);
+        final var runs = RunManager.getInstance(getProject());
+        final var original = runs.findConfigurationByName("DDEV: lint");
+        assertThat(original).isNotNull();
+        final var executor = ProcessExecutor.getInstance();
+        for (String entries : java.util.List.of("[]", "[null]", "[{\"Name\":\"lint\"}]")) {
+            Mockito.doReturn(new ProcessOutput("{\"raw\":{\"Commands\":" + entries + "}}", "", 0, false, false))
+                    .when(executor).executeCommandLine(Mockito.any(), Mockito.anyInt(), Mockito.eq(false));
+            manager.sync(state);
+            assertThat(runs.findConfigurationByName("DDEV: lint")).isSameAs(original);
+        }
+    }
+
+    @Test
+    void turningOffSyncWhileHelpRunsPreventsLateConfigurationChanges() throws Exception {
+        final Path webDir = Files.createDirectories(this.commandsDir.resolve("web"));
+        Files.writeString(webDir.resolve("lint"), "#!/bin/bash\n");
+        Mockito.doAnswer(invocation -> {
+            DdevSettingsState.getInstance(getProject()).autoConfigureRunConfigurations = false;
+            return new ProcessOutput("""
+                    {"raw":{"Commands":[{"Name":"lint","Description":"lint (shell web container command)"}]}}
+                    """, "", 0, false, false);
+        }).when(ProcessExecutor.getInstance()).executeCommandLine(Mockito.any(), Mockito.anyInt(), Mockito.eq(false));
+        DdevRunConfigurationManager.getInstance(getProject()).sync(configuredState("php"));
+        assertThat(RunManager.getInstance(getProject()).findConfigurationByName("DDEV: lint")).isNull();
+    }
 }

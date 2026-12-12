@@ -180,4 +180,39 @@ final class DdevCustomCommandsTest {
         Files.writeString(host.resolve("hello"), "#!/bin/bash\n## Usage: hello\n" + "#\n".repeat(50) + "echo hello\r\n");
         assertThat(DdevCustomCommands.discover(this.projectRoot, HELP)).isEmpty();
     }
+
+    @Test
+    void discoversAdvertisedCommandsWithDocumentationLikeNames() throws Exception {
+        final List<String> names = List.of("readme-check", "report.txt", "tools.md");
+        final Path host = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/host"));
+        for (String name : names) {
+            Files.writeString(host.resolve(name), "#!/bin/bash\n## Description: Run host/" + name + "\n## Usage: " + name + "\ntrue\n");
+        }
+        final CommandHelp help = new CommandHelp(names.stream().map(
+                n -> new CommandHelp.Entry(n, "Run host/" + n + " (shell host container command)")).toList());
+        assertThat(DdevCustomCommands.discover(this.projectRoot, help)).extracting(DdevCustomCommand::name)
+                .containsExactlyElementsOf(names);
+    }
+
+    @Test
+    void usageCanRenameADocumentationLikeFile() throws Exception {
+        final Path host = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/host"));
+        Files.writeString(host.resolve("README.md"), "# Project documentation\n");
+        Files.writeString(host.resolve("helper.txt"), "#!/bin/bash\n## Usage: pretty-name [args]\ntrue\n");
+        assertThat(DdevCustomCommands.discover(this.projectRoot, HELP)).extracting(DdevCustomCommand::name)
+                .containsExactly("pretty-name");
+    }
+
+    @Test
+    void matchesDdevCaseAndSpacingWhenReadingHeadersAndSuffixes() throws Exception {
+        final Path host = Files.createDirectories(this.projectRoot.resolve(".ddev/commands/host"));
+        Files.writeString(host.resolve("usage-indent"), "#!/bin/bash\n  ## Usage: ignored\n");
+        Files.writeString(host.resolve("ends.EXAMPLE"), "#!/bin/bash\n");
+        Files.writeString(host.resolve("helper"), "#!/bin/bash\n## Usage:\ttab-test [args]\n");
+        final var names = List.of("\ttab-test", "ends.EXAMPLE", "usage-indent");
+        final var help = new CommandHelp(names.stream().map(
+                n -> new CommandHelp.Entry(n, n + " (shell host container command)")).toList());
+        assertThat(DdevCustomCommands.discover(this.projectRoot, help)).extracting(DdevCustomCommand::name)
+                .containsExactlyElementsOf(names);
+    }
 }

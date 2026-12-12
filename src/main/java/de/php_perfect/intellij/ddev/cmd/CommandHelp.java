@@ -27,8 +27,12 @@ public record CommandHelp(@SerializedName("Commands") @Nullable List<Entry> comm
                 throw new CommandFailedException("Could not retrieve the DDEV command list");
             }
             final CommandHelp result = JsonParser.getInstance().parse(output.getStdout(), CommandHelp.class);
-            if (result.commands() == null) {
-                throw new CommandFailedException("DDEV help did not return a command list");
+            // Even projects with no scripts have built-in commands. An empty or damaged
+            // registry cannot establish that previously managed commands disappeared.
+            if (result.commands() == null || result.commands().isEmpty()
+                    || result.commands().stream().anyMatch(entry -> entry == null || entry.name() == null
+                    || entry.name().isBlank() || entry.description() == null)) {
+                throw new CommandFailedException("DDEV help returned an incomplete command list");
             }
             return result;
         } catch (ExecutionException | JsonParserException exception) {

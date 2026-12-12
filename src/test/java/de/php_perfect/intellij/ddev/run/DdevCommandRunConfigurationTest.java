@@ -6,6 +6,7 @@ import com.intellij.execution.configurations.RuntimeConfigurationError;
 import com.intellij.execution.configurations.RuntimeConfigurationWarning;
 import com.intellij.execution.executors.DefaultRunExecutor;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.ApplicationManager;
@@ -164,5 +165,27 @@ final class DdevCommandRunConfigurationTest extends BasePlatformTestCase {
     private DdevCommandRunConfiguration createConfig() {
         final DdevCommandConfigurationType type = DdevCommandConfigurationType.getInstance();
         return (DdevCommandRunConfiguration) type.getConfigurationFactories()[0].createTemplateConfiguration(this.getProject());
+    }
+
+    @Test
+    void neverLaunchesANativeCommandWhenTheDistributionIsUnavailable() {
+        final var config = createConfig();
+        config.setWorkingDirectory("\\\\wsl$\\Ubuntu\\home\\site");
+        config.setCommand("lint");
+        try (var path = org.mockito.Mockito.mockStatic(WslPath.class)) {
+            path.when(() -> WslPath.parseWindowsUncPath(org.mockito.Mockito.anyString()))
+                    .thenReturn(new WslPath("\\\\wsl$\\", "Ubuntu", "/home/site"));
+            assertThatThrownBy(config::buildCommandLine).isInstanceOf(ExecutionException.class).hasMessageContaining("WSL");
+        }
+    }
+
+    @Test
+    void preservesRegisteredTabsWhenLaunchingManagedCommands() throws Exception {
+        final var config = createConfig();
+        config.setManaged(true);
+        config.setContainer("host");
+        config.setCommand("\ttab-test");
+        helpFor("\\ttab-test", "helper (shell host container command)");
+        assertThat(config.buildCommandLine().getParametersList().getList()).containsExactly("\ttab-test");
     }
 }

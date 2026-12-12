@@ -16,8 +16,6 @@ import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.process.ProcessTerminatedListener;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.openapi.options.SettingsEditor;
-import com.intellij.openapi.progress.EmptyProgressIndicator;
-import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.execution.ParametersListUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
@@ -129,7 +127,7 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
                     DdevIntegrationBundle.message("runConfiguration.ddevCommand.warning.noBinary"));
         }
 
-        final String command = this.getCommand().trim();
+        final String command = DdevCustomCommands.trimSpaces(this.getCommand());
         if (command.isBlank()) {
             throw new ExecutionException(
                     DdevIntegrationBundle.message("runConfiguration.ddevCommand.error.emptyCommand"));
@@ -166,11 +164,6 @@ public final class DdevCommandRunConfiguration extends RunConfigurationBase<Ddev
             }
         }
 
-        final GeneralCommandLine[] patched = new GeneralCommandLine[1];
-        ProgressManager.getInstance().runProcess(
-                () -> patched[0] = WslAware.patchCommandLine(commandLine),
-                new EmptyProgressIndicator()
-        );
-        return patched[0];
+        return WslAware.patchWithProgress(commandLine);
     }
 }
