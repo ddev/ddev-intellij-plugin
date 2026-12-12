@@ -2,6 +2,8 @@ package de.php_perfect.intellij.ddev.cmd;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.Objects;
 
 public class Service {
@@ -11,10 +13,16 @@ public class Service {
 
     private final @Nullable String httpUrl;
 
+    // Routerless DDEV installations expose mapped host ports instead of router URLs.
+    private final @Nullable String hostHttpsUrl;
+    private final @Nullable String hostHttpUrl;
+
     public Service(@Nullable String fullName, @Nullable String httpsUrl, @Nullable String httpUrl) {
         this.fullName = fullName;
         this.httpsUrl = httpsUrl;
         this.httpUrl = httpUrl;
+        this.hostHttpsUrl = null;
+        this.hostHttpUrl = null;
     }
 
     public @Nullable String getFullName() {
@@ -30,23 +38,41 @@ public class Service {
     }
 
     public @Nullable String getPreferredUrl() {
-        if (this.httpsUrl != null && !this.httpsUrl.isBlank()) {
-            return this.httpsUrl;
+        for (String candidate : new String[]{this.httpsUrl, this.httpUrl, this.hostHttpsUrl, this.hostHttpUrl}) {
+            if (candidate == null || candidate.isBlank()) {
+                continue;
+            }
+            final String address = candidate.strip();
+            if (isWebAddress(address)) {
+                return address;
+            }
         }
+        return null;
+    }
 
-        return this.httpUrl != null && !this.httpUrl.isBlank() ? this.httpUrl : null;
+    private static boolean isWebAddress(String address) {
+        try {
+            final URI uri = new URI(address);
+            return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null && uri.getRawUserInfo() == null
+                    && uri.getPort() != 0 && uri.getPort() <= 65535 && !uri.getRawAuthority().endsWith(":");
+        } catch (URISyntaxException ignored) {
+            return false;
+        }
     }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof Service service)) return false;
-        return Objects.equals(getFullName(), service.getFullName()) && Objects.equals(getHttpUrl(), service.getHttpUrl()) && Objects.equals(getHttpsUrl(), service.getHttpsUrl());
+        return Objects.equals(getFullName(), service.getFullName())
+                && Objects.equals(getHttpUrl(), service.getHttpUrl()) && Objects.equals(getHttpsUrl(), service.getHttpsUrl())
+                && Objects.equals(this.hostHttpUrl, service.hostHttpUrl) && Objects.equals(this.hostHttpsUrl, service.hostHttpsUrl);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getFullName(), getHttpUrl(), getHttpsUrl());
+        return Objects.hash(getFullName(), getHttpUrl(), getHttpsUrl(), this.hostHttpUrl, this.hostHttpsUrl);
     }
 
     @Override

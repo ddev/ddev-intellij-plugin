@@ -142,4 +142,24 @@ final class ServiceActionManagerImplTest {
                 .databaseInfo(dataBaseInfo)
                 .build();
     }
+
+    @Test
+    void incompleteNamesCannotHideOtherServices() {
+        final var manager = new ServiceActionManagerImpl();
+        final Map<String, Service> services = new HashMap<>();
+        services.put("one", new Service(null, "https://one.ddev.site", null));
+        services.put("two", new Service(null, "https://two.ddev.site", null));
+        services.put("other", null);
+        manager.updateActionsByDescription(aDescriptionWithServices(services));
+        assertThat(manager.getServiceActions()).hasSize(2);
+    }
+
+    @Test
+    void duplicateFullNamesKeepTheirDistinctServiceActions() {
+        final var manager = new ServiceActionManagerImpl();
+        manager.updateActionsByDescription(aDescriptionWithServices(Map.of(
+                "one", new Service("shared", "https://one.ddev.site", null),
+                "two", new Service("shared", "https://two.ddev.site", null))));
+        assertThat(manager.getServiceActions()).hasSize(2);
+    }
 }
