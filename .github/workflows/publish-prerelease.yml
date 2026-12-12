@@ -1,13 +1,7 @@
 name: Publish Prerelease
 
 on:
-  push:
-    branches: [ alpha, beta ]
-
-# Queued per branch so version numbers never collide.
-concurrency:
-  group: prerelease-${{ github.ref_name }}
-  cancel-in-progress: false
+  workflow_call:
 
 jobs:
   version:

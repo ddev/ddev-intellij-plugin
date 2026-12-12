@@ -14,13 +14,7 @@ on:
         default: ''
 
 jobs:
-  checks:
-    uses: ./.github/workflows/build.yml
-    with:
-      version: ${{ inputs.version }}
-
   publish:
-    needs: checks
     runs-on: ubuntu-latest
     env:
       GIT_TAG_NAME: ${{ inputs.version }}
@@ -69,7 +63,6 @@ jobs:
           if-no-files-found: error
 
   sentry_release:
-    needs: checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

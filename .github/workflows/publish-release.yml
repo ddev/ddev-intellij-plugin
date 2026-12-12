@@ -18,8 +18,14 @@ jobs:
             exit 1
           fi
 
-  publish:
+  checks:
     needs: validate
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ github.event.release.tag_name }}
+
+  publish:
+    needs: checks
     uses: ./.github/workflows/publish-marketplace.yml
     with:
       version: ${{ github.event.release.tag_name }}
