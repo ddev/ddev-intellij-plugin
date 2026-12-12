@@ -424,7 +424,9 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameAbortsBeforeUnlistingForOlderDdevAndRegisteredDestinations() throws Exception {
+    void renameAbortsBeforeUnlistingForOlderDdevAndRegisteredDestinations(
+            @org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        registerSource(site, "old-site");
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
                 .thenReturn(Description.builder().name("old-site").status(Description.Status.STOPPED).build());
         Mockito.when(this.ddev.listProjects("ddev", getProject()))
@@ -438,7 +440,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
                 dialogShown.countDown();
                 return 0;
             });
-            new DdevRunnerImpl().renameProject(getProject(), "/site", "old-site", "new-site", null);
+            new DdevRunnerImpl().renameProject(getProject(), site.toString(), "old-site", "new-site", null);
             Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
                 ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
                 return dialogShown.getCount() == 0;
@@ -514,7 +516,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             errorShown.countDown();
             return 0;
         });
-        new DdevRunnerImpl().renameProject(getProject(), null, "broken", "renamed", null);
+        new DdevRunnerImpl().renameProject(getProject(), site.toString(), "broken", "renamed", null);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
             return errorShown.getCount() == 0;
@@ -756,5 +758,40 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertFalse(DdevRunnerImpl.hasDatabase(stopped, site.toString()));
         Files.writeString(config.resolveSibling("config.local.yaml"), "omit_containers: []\n");
         Assertions.assertTrue(DdevRunnerImpl.hasDatabase(stopped, site.toString()));
+    }
+
+    @Test
+    void ambiguousYamlCannotDisableTheRenameBackup(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        final Description stopped = Description.builder().status(Description.Status.STOPPED).build();
+        final Path config = Files.createDirectories(site.resolve(".ddev")).resolve("config.yaml");
+        for (String yaml : List.of("omit_containers: [\"router, db, web\"]",
+                "omit_containers:\n  -db\n", "omit_containers: [db]\nomit_containers: []",
+                "omit_containers:\n  - 'db\"\n", "omit_containers: [db] # note\nomit_containers: [router]",
+                "omit_containers: db", "omit_containers:\n  - router\nother:\n  - db")) {
+            Files.writeString(config, yaml);
+            Assertions.assertTrue(DdevRunnerImpl.hasDatabase(stopped, site.toString()), yaml);
+        }
+        Files.writeString(config, "omit_containers:\n  - db # example" + " ".repeat(100_000));
+        Assertions.assertFalse(DdevRunnerImpl.hasDatabase(stopped, site.toString()));
+    }
+
+    @Test
+    void renameRechecksConfigurationAfterInspectingTheSource(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        registerSource(site, "old-site");
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site")).thenAnswer(invocation -> {
+            Files.writeString(site.resolve(".ddev/config.local.yaml"), "name: replacement\n");
+            return Description.builder().name("old-site").status(Description.Status.RUNNING).build();
+        });
+        final CountDownLatch dialogShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            dialogShown.countDown();
+            return 0;
+        });
+        new DdevRunnerImpl().renameProject(getProject(), site.toString(), "old-site", "new-site", null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return dialogShown.getCount() == 0;
+        });
+        Mockito.verifyNoInteractions(this.runner);
     }
 }
