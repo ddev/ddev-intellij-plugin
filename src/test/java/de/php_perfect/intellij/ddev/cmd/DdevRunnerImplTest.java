@@ -287,9 +287,16 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         }
     }
 
+    private void registerSource(Path root, String name) throws Exception {
+        Files.writeString(Files.createDirectories(root.resolve(".ddev")).resolve("config.yaml"), "name: " + name + "\n");
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(DdevProject.builder()
+                .name(name).appRoot(root.toString()).status(Description.Status.RUNNING).build()));
+    }
+
     @Test
-    void renameAbortsBeforeUnlistingIfSnapshotIsMissingOrCannotBeVerified() throws Exception {
-        final String root = getProject().getBasePath();
+    void renameAbortsBeforeUnlistingIfSnapshotIsMissingOrCannotBeVerified(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        registerSource(site, "old-site");
+        final String root = site.toString();
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
                 .thenReturn(Description.builder().name("old-site").status(Description.Status.STOPPED).build());
         Mockito.when(this.ddev.listSnapshots("ddev", getProject(), root))
@@ -325,6 +332,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         final Path tempRoot = Files.createTempDirectory("ddev-rename-test");
         Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
         try {
+            registerSource(tempRoot, "old-site");
             final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", "db", 3306);
             Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
                     .thenReturn(Description.builder().name("old-site").databaseInfo(dbInfo).build());
@@ -367,6 +375,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         final Path tempRoot = Files.createTempDirectory("ddev-rename-fail-restore");
         final Path snapshotDir = Files.createDirectories(tempRoot.resolve(".ddev/db_snapshots"));
         try {
+            registerSource(tempRoot, "old-site");
             final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", "db", 3306);
             Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
                     .thenReturn(Description.builder().name("old-site").databaseInfo(dbInfo).build());
@@ -460,7 +469,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameProjectSnapshotsStoppedProjectAndSkipsRunningWithoutDbAndValidatesName() throws Exception {
+    void renameProjectSnapshotsStoppedProjectAndSkipsRunningWithoutDbAndValidatesName(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        registerSource(site, "no-db");
         // Running project with no dbinfo skips snapshots
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "no-db"))
                 .thenReturn(Description.builder().name("no-db").status(Description.Status.RUNNING).build());
@@ -472,7 +482,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return null;
         }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
 
-        new DdevRunnerImpl().renameProject(getProject(), null, "no-db", "renamed", done::countDown);
+        new DdevRunnerImpl().renameProject(getProject(), site.toString(), "no-db", "renamed", done::countDown);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
             return done.getCount() == 0;
@@ -490,7 +500,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return 0;
         });
         Mockito.reset(this.runner);
-        new DdevRunnerImpl().renameProject(getProject(), null, "no-db", "bad name!", null);
+        new DdevRunnerImpl().renameProject(getProject(), site.toString(), "no-db", "bad name!", null);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
             return invalidShown.getCount() == 0;
@@ -583,7 +593,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void renameProjectNotifiesUserWhenStepFails() throws Exception {
+    void renameProjectNotifiesUserWhenStepFails(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        registerSource(site, "old-site");
         Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
                 .thenReturn(Description.builder().name("old-site").status(Description.Status.RUNNING).build());
         Mockito.doAnswer(inv -> {
@@ -596,7 +607,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
             return 0;
         });
 
-        new DdevRunnerImpl().renameProject(getProject(), null, "old-site", "new-site", null);
+        new DdevRunnerImpl().renameProject(getProject(), site.toString(), "old-site", "new-site", null);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
             return errorShown.getCount() == 0;
@@ -662,5 +673,88 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Files.writeString(config, "name: example\nomit_containers:\n- ddev-ssh-agent\n- db\n");
         Assertions.assertFalse(DdevRunnerImpl.hasDatabase(
                 Description.builder().status(Description.Status.STOPPED).build(), root.toString()));
+    }
+
+    @Test
+    void diskCleanupWaitsForStartingProject() throws Exception {
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(
+                DdevProject.builder().name("one").appRoot("/one").status(Description.Status.RUNNING).build(),
+                DdevProject.builder().name("two").appRoot("/two").status(Description.Status.STARTING).build()));
+        Assertions.assertNull(DdevRunnerImpl.listRunningProjects("ddev", getProject()));
+    }
+
+    @Test
+    void renameChecksTheSourceRootBeforeUnlisting(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        final Path original = Files.createDirectories(site.resolve("original"));
+        final Path other = Files.createDirectories(site.resolve("other"));
+        Files.writeString(Files.createDirectories(original.resolve(".ddev")).resolve("config.yaml"), "name: old-site\n");
+        Files.writeString(Files.createDirectories(other.resolve(".ddev")).resolve("config.yaml"), "name: old-site\nomit_containers: [db]\n");
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                .thenReturn(Description.builder().name("old-site").status(Description.Status.RUNNING).build());
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(DdevProject.builder()
+                .name("old-site").status(Description.Status.RUNNING).appRoot(other.toString()).build()));
+        final List<String> commands = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final CountDownLatch decision = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            decision.countDown();
+            return 0;
+        });
+        Mockito.doAnswer(inv -> {
+            commands.add(inv.getArgument(0, GeneralCommandLine.class).getCommandLineString());
+            decision.countDown();
+            return null;
+        }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+        new DdevRunnerImpl().renameProject(getProject(), original.toString(), "old-site", "new-site", null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return decision.getCount() == 0;
+        });
+        Assertions.assertEquals(List.of(), commands);
+    }
+
+    @Test
+    void renameAbortsIfConfigChangesDuringSnapshot(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        registerSource(site, "old-site");
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "old-site"))
+                .thenReturn(Description.builder().name("old-site").status(Description.Status.STOPPED).build());
+        final CountDownLatch dialogShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            dialogShown.countDown();
+            return 0;
+        });
+        final List<String> commands = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Files.createDirectories(site.resolve(".ddev/db_snapshots"));
+        Mockito.doAnswer(inv -> {
+            final String cmd = inv.getArgument(0, GeneralCommandLine.class).getCommandLineString();
+            commands.add(cmd);
+            if (cmd.startsWith("ddev snapshot")) {
+                registerCreatedSnapshot(site, cmd);
+                Files.writeString(site.resolve(".ddev/db_snapshots/" + cmd.substring("ddev snapshot --name ".length()) + "-mariadb_11.8.zst"), "backup");
+                Files.writeString(site.resolve(".ddev/config.local.yaml"), "name: changed\n");
+                inv.getArgument(2, Runnable.class).run();
+            }
+            return null;
+        }).when(this.runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any());
+        new DdevRunnerImpl().renameProject(getProject(), site.toString(), "old-site", "new-site", null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return dialogShown.getCount() == 0;
+        });
+        Assertions.assertEquals(1, commands.size());
+        try (var files = Files.list(site.resolve(".ddev/db_snapshots"))) {
+            Assertions.assertEquals(1, files.count());
+        }
+    }
+
+    @Test
+    void ambiguousOmitContainersStillRequiresBackup(@org.junit.jupiter.api.io.TempDir Path site) throws Exception {
+        final Description stopped = Description.builder().status(Description.Status.STOPPED).build();
+        final Path config = Files.createDirectories(site.resolve(".ddev")).resolve("config.yaml");
+        Files.writeString(config, "omit_containers: [external-db]\n");
+        Assertions.assertTrue(DdevRunnerImpl.hasDatabase(stopped, site.toString()));
+        Files.writeString(config, "omit_containers: [router, 'db']\n");
+        Assertions.assertFalse(DdevRunnerImpl.hasDatabase(stopped, site.toString()));
+        Files.writeString(config.resolveSibling("config.local.yaml"), "omit_containers: []\n");
+        Assertions.assertTrue(DdevRunnerImpl.hasDatabase(stopped, site.toString()));
     }
 }
