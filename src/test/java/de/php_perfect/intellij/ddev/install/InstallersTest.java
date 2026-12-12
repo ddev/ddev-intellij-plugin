@@ -39,7 +39,8 @@ final class InstallersTest extends BasePlatformTestCase {
         super.setUp();
         this.runner = Mockito.mock(Runner.class);
         this.stateManager = Mockito.mock(DdevStateManager.class);
-        Mockito.when(this.stateManager.getState()).thenReturn(Mockito.mock(State.class));
+        final State state = Mockito.mock(State.class);
+        Mockito.when(this.stateManager.getState()).thenReturn(state);
         this.binaryLocator = Mockito.mock(BinaryLocator.class);
         DdevSettingsState.setConfiguredBinary(getProject(), "");
         ServiceContainerUtil.replaceService(getProject(), Runner.class, this.runner, getTestRootDisposable());

@@ -68,21 +68,21 @@ public final class UpdateDdevAction extends DumbAwareAction {
             }
             final var state = DdevStateManager.getInstance(project).getState();
             if (state.isAvailable() && this.ddevBinary.equals(state.getDdevBinary())) {
-                runUpgrade(project, this.brewBinary);
+                this.runUpgrade(project);
             }
         }
-    }
 
-    private static void runUpgrade(@NotNull Project project, @NotNull String brewBinary) {
-        final GeneralCommandLine commandLine = new GeneralCommandLine(brewBinary, "upgrade", "ddev/ddev/ddev");
-        final String title = DdevIntegrationBundle.message("ddev.run.updateDdev");
+        private void runUpgrade(@NotNull Project project) {
+            final GeneralCommandLine commandLine = new GeneralCommandLine(this.brewBinary, "upgrade", "ddev/ddev/ddev");
+            final String title = DdevIntegrationBundle.message("ddev.run.updateDdev");
 
-        Runner.getInstance(project).runOnSuccess(commandLine, title, () ->
-                ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                    if (!project.isDisposed()) {
-                        DdevStateManager.getInstance(project).reinitialize();
-                    }
-                }));
+            Runner.getInstance(project).runOnSuccess(commandLine, title, () ->
+                    ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                        if (!project.isDisposed()) {
+                            DdevStateManager.getInstance(project).reinitialize();
+                        }
+                    }));
+        }
     }
 
     public static boolean isAvailable(@NotNull Project project) {
