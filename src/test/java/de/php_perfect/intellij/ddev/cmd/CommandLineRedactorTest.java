@@ -269,4 +269,10 @@ final class CommandLineRedactorTest {
         assertThat(CommandLineRedactor.summary(new GeneralCommandLine("ddev", "custom-PRIVATE", "PRIVATE")))
                 .isEqualTo("external command (argCount=2)");
     }
+
+    @Test
+    void keepsTrackingWrappedCommandsAfterAnEmptyAssignmentKey() {
+        final var command = new GeneralCommandLine("ddev", "exec", "--", "=value", "mysql", "-pSAMPLE_PW");
+        assertThat(CommandLineRedactor.describe(command)).contains("-p<redacted>").doesNotContain("SAMPLE_PW");
+    }
 }

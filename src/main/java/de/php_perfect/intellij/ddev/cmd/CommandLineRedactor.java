@@ -80,20 +80,15 @@ public final class CommandLineRedactor {
             } else if (nextIsShellCommand) {
                 nextIsShellCommand = false;
                 result.add(redactShellCommand(token, depth));
-            } else if (COMMAND_SEPARATORS.contains(token)) {
+            } else if ("--".equals(token) || COMMAND_SEPARATORS.contains(token)) {
                 currentCommand = null;
-                afterDoubleDash = false;
-                skipNextCommandArg = false;
-                result.add(token);
-            } else if ("--".equals(token)) {
-                afterDoubleDash = true;
-                currentCommand = null;
+                afterDoubleDash = "--".equals(token);
                 skipNextCommandArg = false;
                 result.add(token);
             } else if (!afterDoubleDash && SHELL_COMMAND_FLAGS.contains(token)) {
                 nextIsShellCommand = true;
                 result.add(token);
-            } else if (isTrailingShellCommand(afterDoubleDash || ("exec".equals(currentCommand) && containsWhitespace(token)),
+            } else if (isTrailingShellCommand(afterDoubleDash, currentCommand,
                     i, tokens.size(), token)) {
                 result.add(redactShellCommand(token, depth));
             } else {
@@ -130,13 +125,15 @@ public final class CommandLineRedactor {
                 && WRAPPER_VALUE_OPTIONS.contains(token);
     }
 
-    private static boolean isTrailingShellCommand(boolean afterDoubleDash, int index, int size, @NotNull String token) {
-        return afterDoubleDash && index == size - 1 && !token.startsWith("-") && looksLikeShellCommand(token)
+    private static boolean isTrailingShellCommand(boolean afterDoubleDash, String command,
+                                                   int index, int size, @NotNull String token) {
+        final boolean acceptsShell = afterDoubleDash || ("exec".equals(command) && containsWhitespace(token));
+        return acceptsShell && index == size - 1 && !token.startsWith("-") && looksLikeShellCommand(token)
                 && redactSensitiveHeader(token) == null && redactSensitiveAssignment(token) == null;
     }
 
     private static String updateCurrentCommand(String currentCommand, @NotNull String token) {
-        if (token.startsWith("-") || token.indexOf('=') > 0) {
+        if (token.startsWith("-") || token.contains("=")) {
             return currentCommand;
         }
         if (currentCommand == null || COMMAND_WRAPPERS.contains(currentCommand) || "ddev".equals(currentCommand)) {
@@ -179,7 +176,12 @@ public final class CommandLineRedactor {
             return null;
         }
         final String lower = token.toLowerCase(Locale.ROOT);
-        final int offset = token.startsWith("-H") ? 2 : lower.startsWith("--header=") ? "--header=".length() : 0;
+        int offset = 0;
+        if (token.startsWith("-H")) {
+            offset = 2;
+        } else if (lower.startsWith("--header=")) {
+            offset = "--header=".length();
+        }
         if (offset >= colon) {
             return null;
         }
@@ -279,12 +281,13 @@ public final class CommandLineRedactor {
         int depth = 1;
         boolean inSingle = false;
         boolean inDouble = false;
-        for (int i = start; i < text.length(); i++) {
-            final char ch = text.charAt(i);
+        int i = start;
+        while (i < text.length()) {
+            final char ch = text.charAt(i++);
             if (inSingle) {
                 inSingle = ch != '\'';
             } else if (inDouble) {
-                if (ch == '\\' && i + 1 < text.length()) {
+                if (ch == '\\' && i < text.length()) {
                     i++;
                 } else if (ch == '"') {
                     inDouble = false;
@@ -296,7 +299,7 @@ public final class CommandLineRedactor {
             } else if (ch == '(') {
                 depth++;
             } else if (ch == ')' && --depth == 0) {
-                return i;
+                return i - 1;
             }
         }
         return -1;
@@ -324,7 +327,8 @@ public final class CommandLineRedactor {
         boolean inSingle = false;
         boolean inDouble = false;
 
-        for (int i = 0; i < command.length(); i++) {
+        int i = 0;
+        while (i < command.length()) {
             final char ch = command.charAt(i);
             if (inSingle) {
                 inSingle = consumeSingleQuoted(ch, current);
@@ -349,6 +353,7 @@ public final class CommandLineRedactor {
                 i = consumeUnquotedChar(command, i, current);
                 inToken = true;
             }
+            i++;
         }
         flushToken(tokens, current, inToken);
         return tokens;
@@ -560,12 +565,13 @@ public final class CommandLineRedactor {
         }
         final StringBuilder result = new StringBuilder(text.length());
         int cursor = 0;
-        for (int i = 0; i < text.length(); i++) {
-            final char ch = text.charAt(i);
+        int i = 0;
+        while (i < text.length()) {
+            final char ch = text.charAt(i++);
             if (ch != '?' && ch != '&') {
                 continue;
             }
-            final int start = i + 1;
+            final int start = i;
             int end = start;
             while (end < text.length() && text.charAt(end) != '&' && !Character.isWhitespace(text.charAt(end))) {
                 end++;
@@ -575,7 +581,7 @@ public final class CommandLineRedactor {
                 result.append(text, cursor, start).append(redacted);
                 cursor = end;
             }
-            i = end - 1;
+            i = end;
         }
         return result.append(text, cursor, text.length()).toString();
     }
