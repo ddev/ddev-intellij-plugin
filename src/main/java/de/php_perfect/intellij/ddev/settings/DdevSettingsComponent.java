@@ -27,6 +27,7 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
+    private final @NotNull JBCheckBox autoConfigureRunConfigurations = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.runConfigurations"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
@@ -76,6 +77,10 @@ public final class DdevSettingsComponent {
         panel.add(autoConfigurePhpInterpreterPanel);
         panel.add(Box.createVerticalStrut(5));
         panel.add(autoConfigureNodeJsInterpreterPanel);
+        panel.add(Box.createVerticalStrut(5));
+        JPanel autoConfigureRunConfigurationsPanel = new JPanel(new BorderLayout());
+        autoConfigureRunConfigurationsPanel.add(this.autoConfigureRunConfigurations, BorderLayout.WEST);
+        panel.add(autoConfigureRunConfigurationsPanel);
 
         this.ddevBinary.addBrowseFolderListener(
                 project,
@@ -180,6 +185,14 @@ public final class DdevSettingsComponent {
 
     public boolean getAutoConfigureNodeJsInterpreter() {
         return this.autoConfigureNodeJsInterpreter.isSelected();
+    }
+
+    public void setAutoConfigureRunConfigurations(boolean newStatus) {
+        this.autoConfigureRunConfigurations.setSelected(newStatus);
+    }
+
+    public boolean getAutoConfigureRunConfigurations() {
+        return this.autoConfigureRunConfigurations.isSelected();
     }
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {

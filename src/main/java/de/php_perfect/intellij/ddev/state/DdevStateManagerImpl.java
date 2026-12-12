@@ -11,6 +11,7 @@ import de.php_perfect.intellij.ddev.StateInitializedListener;
 import de.php_perfect.intellij.ddev.cmd.*;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Files;
@@ -206,6 +207,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
     }
 
     private void checkConfiguration() {
+        DdevProjectRoot.refresh(this.project);
         this.state.setConfigured(DdevConfigLoader.getInstance(this.project).exists());
     }
 
