@@ -7,6 +7,7 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.ui.IdeBorderFactory;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -192,5 +193,11 @@ public final class DdevSettingsComponent {
 
     public void setDdevBinary(@NotNull String ddevBinary) {
         this.ddevBinary.setText(ddevBinary);
+    }
+
+    public void setDdevBinaryPlaceholder(@NotNull String placeholder) {
+        if (this.ddevBinary.getTextField() instanceof JBTextField textField) {
+            textField.getEmptyText().setText(placeholder);
+        }
     }
 }

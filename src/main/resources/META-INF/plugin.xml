@@ -62,7 +62,8 @@
                             serviceInterface="de.php_perfect.intellij.ddev.cmd.ProcessExecutor"
                             testServiceImplementation="de.php_perfect.intellij.ddev.cmd.MockProcessExecutor"/>
         <applicationService serviceImplementation="de.php_perfect.intellij.ddev.cmd.BinaryLocatorImpl"
-                            serviceInterface="de.php_perfect.intellij.ddev.cmd.BinaryLocator"/>
+                            serviceInterface="de.php_perfect.intellij.ddev.cmd.BinaryLocator"
+                            testServiceImplementation="de.php_perfect.intellij.ddev.cmd.MockBinaryLocator"/>
         <applicationService serviceImplementation="de.php_perfect.intellij.ddev.cmd.DdevImpl"
                             serviceInterface="de.php_perfect.intellij.ddev.cmd.Ddev"/>
         <applicationService serviceImplementation="de.php_perfect.intellij.ddev.cmd.DdevRunnerImpl"

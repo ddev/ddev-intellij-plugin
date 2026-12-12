@@ -5,7 +5,6 @@ import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.SystemInfo;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
@@ -35,12 +34,9 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testInitialize() {
-        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
-
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
-        final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+        this.stubPathBinary("/foo/bar/bin/ddev");
 
         ddevConfigLoader.setExists(true);
         this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
@@ -68,6 +64,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     @Test
     void testReinitialize() {
         final Project project = this.getProject();
+        this.stubPathBinary(null);
 
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
         ddevConfigLoader.setExists(true);
@@ -86,12 +83,9 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testUpdateDescription() {
-        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
-
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
-        MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
+        this.stubPathBinary("/foo/bar/bin/ddev");
 
         ddevConfigLoader.setExists(true);
         this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
@@ -249,6 +243,12 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         } finally {
             settings.ddevBinary = "";
         }
+    }
+
+    private void stubPathBinary(String binary) {
+        final BinaryLocator binaryLocator = Mockito.mock(BinaryLocator.class);
+        Mockito.when(binaryLocator.findInPath(Mockito.any(Project.class))).thenReturn(binary);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BinaryLocator.class, binaryLocator, this.getTestRootDisposable());
     }
 
     private void prepareCommand(String command, String output) {

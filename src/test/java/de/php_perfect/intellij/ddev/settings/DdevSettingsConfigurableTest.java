@@ -7,10 +7,12 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBCheckBox;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.state.StateWatcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -30,6 +32,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     private DdevSettingsConfigurable configurable;
     private JComponent panel;
     private StateWatcher stateWatcher;
+    private DdevStateManager stateManager;
     private CountDownLatch reinitialized;
 
     @Override
@@ -48,12 +51,12 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         ServiceContainerUtil.replaceService(this.getProject(), StateWatcher.class, this.stateWatcher, this.getTestRootDisposable());
 
         this.reinitialized = new CountDownLatch(1);
-        final DdevStateManager stateManager = Mockito.mock(DdevStateManager.class);
+        this.stateManager = Mockito.mock(DdevStateManager.class);
         Mockito.doAnswer(invocation -> {
             this.reinitialized.countDown();
             return null;
-        }).when(stateManager).reinitialize();
-        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, stateManager, this.getTestRootDisposable());
+        }).when(this.stateManager).reinitialize();
+        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, this.stateManager, this.getTestRootDisposable());
 
         this.configurable = new DdevSettingsConfigurable(this.getProject());
         this.panel = this.configurable.createComponent();
@@ -175,6 +178,21 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertEquals("/stale/ddev", this.workspaceSettings.ddevBinary);
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void resetShowsAutoDetectedBinaryInPlaceholderWhenUnset() {
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.getDdevBinary()).thenReturn("/opt/homebrew/bin/ddev");
+        Mockito.when(this.stateManager.getState()).thenReturn(state);
+
+        this.workspaceSettings.ddevBinary = "";
+        this.configurable.reset();
+        Assertions.assertEquals("Auto-detected: /opt/homebrew/bin/ddev", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+
+        this.workspaceSettings.ddevBinary = "/custom/ddev";
+        this.configurable.reset();
+        Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
     }
 
     @Test

@@ -3,7 +3,6 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
-import com.intellij.openapi.util.SystemInfo;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.HashMap;
@@ -12,14 +11,6 @@ import java.util.Map;
 public final class MockProcessExecutor implements ProcessExecutor {
     private final Map<String, ProcessOutput> processList = new HashMap<>();
     private final Map<String, ExecutionException> failureList = new HashMap<>();
-
-    public MockProcessExecutor() {
-        if (SystemInfo.isWindows) {
-            this.addProcessOutput("where ddev", new ProcessOutput(1));
-        } else {
-            this.addProcessOutput("which ddev", new ProcessOutput(1));
-        }
-    }
 
     public void addProcessOutput(@NotNull String command, @NotNull ProcessOutput processOutput) {
         this.processList.put(command, processOutput);

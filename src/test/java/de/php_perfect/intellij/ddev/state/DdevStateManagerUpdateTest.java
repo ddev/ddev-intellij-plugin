@@ -4,11 +4,13 @@ import com.intellij.execution.ExecutionException;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.messages.MessageBusConnection;
 import de.php_perfect.intellij.ddev.DescriptionChangedListener;
 import de.php_perfect.intellij.ddev.StateChangedListener;
 import de.php_perfect.intellij.ddev.StateInitializedListener;
+import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
 import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
@@ -57,6 +59,9 @@ final class DdevStateManagerUpdateTest extends BasePlatformTestCase {
 
     @Test
     void initializationDoesNotDependOnDockerCommand() {
+        final BinaryLocator binaryLocator = Mockito.mock(BinaryLocator.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BinaryLocator.class, binaryLocator, this.getTestRootDisposable());
+
         final AtomicInteger initialized = new AtomicInteger();
         this.connection.subscribe(StateInitializedListener.STATE_INITIALIZED, state -> initialized.incrementAndGet());
         this.processExecutor.addProcessFailure("docker info", new ExecutionException("docker: command not found"));
