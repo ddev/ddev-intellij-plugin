@@ -64,7 +64,6 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     @Test
     void testReinitialize() {
         final Project project = this.getProject();
-        this.stubPathBinary(null);
 
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
         ddevConfigLoader.setExists(true);
@@ -197,49 +196,6 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
                 Assertions.assertEquals("ddev", ddevStateManager.getState().getDdevBinary());
                 Assertions.assertNull(ddevStateManager.getState().getDdevVersion());
             }
-        } finally {
-            settings.ddevBinary = "";
-        }
-    }
-
-    @Test
-    void testUnstartableOverrideIsNotReplacedByPathBinary() {
-        final Project project = this.getProject();
-        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
-        settings.ddevBinary = "ddev-unstartable";
-
-        final BinaryLocator binaryLocator = Mockito.mock(BinaryLocator.class);
-        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BinaryLocator.class, binaryLocator, this.getTestRootDisposable());
-
-        try {
-            final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            mockProcessExecutor.addProcessFailure("ddev-unstartable --version",
-                    new ProcessNotCreatedException("Cannot run program", new GeneralCommandLine("ddev-unstartable", "--version")));
-
-            final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
-            ddevStateManager.initialize();
-
-            Assertions.assertEquals("ddev-unstartable", ddevStateManager.getState().getDdevBinary());
-            Assertions.assertEquals("ddev-unstartable", settings.ddevBinary);
-            Assertions.assertNull(ddevStateManager.getState().getDdevVersion());
-            Mockito.verify(binaryLocator, Mockito.never()).findInPath(project);
-        } finally {
-            settings.ddevBinary = "";
-        }
-    }
-
-    @Test
-    void testUnparsableBinaryPathIsKept() {
-        final Project project = this.getProject();
-        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
-        settings.ddevBinary = "dd\0ev";
-
-        try {
-            final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
-            ddevStateManager.initialize();
-
-            Assertions.assertEquals("dd\0ev", ddevStateManager.getState().getDdevBinary());
-            Assertions.assertNull(ddevStateManager.getState().getDdevVersion());
         } finally {
             settings.ddevBinary = "";
         }

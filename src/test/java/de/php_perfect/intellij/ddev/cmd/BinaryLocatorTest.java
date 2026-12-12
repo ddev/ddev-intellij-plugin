@@ -40,7 +40,7 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
         final Path executableDir = Files.createTempDirectory("ddev-path-exec-");
         final Path subdirNamedDdev = Files.createDirectory(dirWithSubdir.resolve("ddev"));
         final Path executable = Files.createFile(executableDir.resolve("ddev"));
-        executable.toFile().setExecutable(true);
+        Assertions.assertTrue(executable.toFile().setExecutable(true));
 
         try {
             final String path = "relative/dir" + File.pathSeparator + dirWithSubdir + File.pathSeparator + executableDir;
@@ -82,9 +82,10 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
         final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
         mockProcessExecutor.addProcessOutput("which ddev", new ProcessOutput("Welcome to Ubuntu\n/home/linuxbrew/.linuxbrew/bin/ddev\n", "", 0, false, false));
 
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
             wslPath.when(() -> WslPath.parseWindowsUncPath(WSL_PROJECT)).thenReturn(new WslPath("Ubuntu", "/home/user/project"));
-            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PROJECT)).thenReturn(Mockito.mock(WSLDistribution.class));
+            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PROJECT)).thenReturn(distribution);
 
             Assertions.assertEquals("/home/linuxbrew/.linuxbrew/bin/ddev", BinaryLocatorImpl.findInPath(WSL_PROJECT, true));
         }
@@ -94,9 +95,10 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
     void returnsNullWhenWslBinaryMissingOrTimedOutOrFails() {
         final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
 
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
             wslPath.when(() -> WslPath.parseWindowsUncPath(WSL_PROJECT)).thenReturn(new WslPath("Ubuntu", "/home/user/project"));
-            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PROJECT)).thenReturn(Mockito.mock(WSLDistribution.class));
+            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PROJECT)).thenReturn(distribution);
 
             mockProcessExecutor.addProcessOutput("which ddev", new ProcessOutput("", "", 1, false, false));
             Assertions.assertNull(BinaryLocatorImpl.findInPath(WSL_PROJECT, true));

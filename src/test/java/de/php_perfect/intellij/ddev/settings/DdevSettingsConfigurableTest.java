@@ -52,6 +52,8 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
         this.reinitialized = new CountDownLatch(1);
         this.stateManager = Mockito.mock(DdevStateManager.class);
+        final State defaultState = Mockito.mock(State.class);
+        Mockito.when(this.stateManager.getState()).thenReturn(defaultState);
         Mockito.doAnswer(invocation -> {
             this.reinitialized.countDown();
             return null;

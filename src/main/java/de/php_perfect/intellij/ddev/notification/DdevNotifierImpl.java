@@ -1,17 +1,14 @@
 package de.php_perfect.intellij.ddev.notification;
 
-import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNotifierImpl implements DdevNotifier {
@@ -33,7 +30,7 @@ public final class DdevNotifierImpl implements DdevNotifier {
                         NotificationType.INFORMATION
                 )
                 .addAction(new InstallationInstructionsAction())
-                .addAction(this.openSettingsAction())
+                .addAction(new ChangeSettingsAction())
                 .notify(this.project), ModalityState.nonModal());
     }
 
@@ -141,15 +138,8 @@ public final class DdevNotifierImpl implements DdevNotifier {
                             NotificationType.WARNING
                     )
                     .addAction(new ReloadPluginAction())
-                    .addAction(this.openSettingsAction())
+                    .addAction(new ChangeSettingsAction())
                     .notify(this.project);
         }, ModalityState.nonModal());
-    }
-
-    private @NotNull NotificationAction openSettingsAction() {
-        return NotificationAction.createSimpleExpiring(
-                DdevIntegrationBundle.message("notification.action.ddevSettings"),
-                () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)
-        );
     }
 }

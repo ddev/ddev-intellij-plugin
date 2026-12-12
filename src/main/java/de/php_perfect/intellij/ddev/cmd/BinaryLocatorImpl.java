@@ -41,7 +41,7 @@ public class BinaryLocatorImpl implements BinaryLocator {
 
         return findInNativePath(
                 EnvironmentUtil.getValue("PATH"),
-                windows ? System.getenv("PATHEXT") : null,
+                windows ? EnvironmentUtil.getValue("PATHEXT") : null,
                 File.pathSeparator,
                 windows
         );

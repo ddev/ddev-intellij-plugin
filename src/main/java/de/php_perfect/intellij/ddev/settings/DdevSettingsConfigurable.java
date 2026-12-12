@@ -77,8 +77,6 @@ public final class DdevSettingsConfigurable implements Configurable {
         if (binaryChanged) {
             this.ddevSettingsComponent.setDdevBinaryPlaceholder(
                     DdevIntegrationBundle.message("settings.ddevBinary.placeholder.default"));
-        } else {
-            this.updateBinaryPlaceholder(workspaceSettings);
         }
         settings.checkForUpdates = this.ddevSettingsComponent.getCheckForUpdatedStatus();
         settings.watchDdev = this.ddevSettingsComponent.getWatchDdevCheckboxStatus();
@@ -127,7 +125,7 @@ public final class DdevSettingsConfigurable implements Configurable {
 
     private void updateBinaryPlaceholder(@NotNull DdevWorkspaceSettings workspaceSettings) {
         final State state = DdevStateManager.getInstance(this.project).getState();
-        final String detected = workspaceSettings.ddevBinary.isEmpty() && state != null ? state.getDdevBinary() : null;
+        final String detected = workspaceSettings.ddevBinary.isEmpty() ? state.getDdevBinary() : null;
         if (detected != null && !detected.isEmpty()) {
             this.ddevSettingsComponent.setDdevBinaryPlaceholder(
                     DdevIntegrationBundle.message("settings.ddevBinary.placeholder.autoDetected", detected));
