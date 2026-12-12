@@ -55,6 +55,39 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         }
     }
 
+    private String configuredSite() throws java.io.IOException {
+        Files.writeString(Files.createDirectories(this.projectRoot.resolve(".ddev")).resolve("config.yaml"), "name: my-cms\n");
+        return this.projectRoot.toString();
+    }
+
+    @Test
+    void doesNotContinueFromADeletedProjectConfig() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Runner runner = Mockito.mock(Runner.class);
+        final Ddev ddev = Mockito.mock(Ddev.class);
+        ServiceContainerUtil.replaceService(getProject(), Runner.class, runner, getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), Ddev.class, ddev, getTestRootDisposable());
+        final CountDownLatch blocked = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            blocked.countDown();
+            return 0;
+        });
+        Mockito.doAnswer(invocation -> {
+            Files.delete(this.projectRoot.resolve(".ddev/config.yaml"));
+            invocation.getArgument(3, Runnable.class).run();
+            return null;
+        }).when(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+
+        CmsProjectInstaller.install(getProject(), configuredSite(), "my-cms",
+                CmsInstallationRecipe.byId("wordpress"), CmsProjectInstaller.Credentials.NONE, null);
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            return blocked.getCount() == 0;
+        });
+        Mockito.verifyNoInteractions(ddev);
+        Mockito.verify(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
     private void mockProjectWithTableCount(Ddev ddev, String count) throws Exception {
         final DatabaseInfo db = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "10.11", 3306, "db", "db", "db", null, 0);
         Mockito.when(ddev.describeProject("ddev", getProject(), "my-cms"))
@@ -86,7 +119,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
             return null;
         }).when(runner).runWithOutcome(Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any());
 
-        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms",
+        CmsProjectInstaller.install(getProject(), configuredSite(), "my-cms",
                 CmsInstallationRecipe.byId("magento2"), CmsProjectInstaller.Credentials.NONE, null);
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
@@ -189,7 +222,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         );
 
         final CountDownLatch completed = new CountDownLatch(1);
-        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
+        CmsProjectInstaller.install(getProject(), configuredSite(), "my-cms", recipe,
                 CmsProjectInstaller.Credentials.NONE, completed::countDown);
 
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
@@ -216,6 +249,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         final CmsProjectInstaller.Credentials second = CmsProjectInstaller.Credentials.create(
                 "admin", "password", "admin@example.com");
 
+        assertThat(first.toString()).doesNotContain(first.password(), first.loginToken());
         assertThat(first.loginToken()).hasSize(64).matches("[0-9a-f]{64}");
         assertThat(second.loginToken()).hasSize(64).isNotEqualTo(first.loginToken());
     }
@@ -265,7 +299,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
                 "admin", "s3cr3t'pw", "admin@example.com");
 
         final CountDownLatch completed = new CountDownLatch(1);
-        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe, credentials,
+        CmsProjectInstaller.install(getProject(), configuredSite(), "my-cms", recipe, credentials,
                 completed::countDown);
 
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
@@ -311,7 +345,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
                 false, false, CmsInstallationRecipe.Launch.DEFAULT
         );
 
-        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
+        CmsProjectInstaller.install(getProject(), configuredSite(), "my-cms", recipe,
                 CmsProjectInstaller.Credentials.NONE, null);
 
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
@@ -374,7 +408,7 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
         final java.util.concurrent.atomic.AtomicReference<CmsProjectInstaller.Credentials> finalCredentials =
                 new java.util.concurrent.atomic.AtomicReference<>();
 
-        CmsProjectInstaller.install(getProject(), this.projectRoot.toString(), "my-cms", recipe,
+        CmsProjectInstaller.install(getProject(), configuredSite(), "my-cms", recipe,
                 weak, () -> strong, finalCredentials::set);
 
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> {
@@ -392,5 +426,57 @@ final class CmsProjectInstallerTest extends BasePlatformTestCase {
                 finalCredentials.get().username(), finalCredentials.get().loginToken()))
                 .contains("ddev_intellij_login=admin2")
                 .contains("ddev_intellij_token=" + strong.loginToken());
+    }
+
+    @Test
+    void rejectsLinkedGitignoreBeforeMovingAnyGeneratedFiles() throws Exception {
+        final Path site = Files.createDirectory(this.projectRoot.resolve("site"));
+        final Path shared = Files.writeString(this.projectRoot.resolve("shared-ignore"), "/local/\n");
+        symlink(site.resolve(".gitignore"), shared);
+        Files.createDirectories(site.resolve("ddev-astro"));
+        Files.writeString(site.resolve("ddev-astro/.gitignore"), "/node_modules/\n");
+        Files.writeString(site.resolve("ddev-astro/index.html"), "new");
+        assertThatThrownBy(() -> CmsProjectInstaller.moveProjectContents(site, "ddev-astro"))
+                .isInstanceOf(java.io.IOException.class);
+        assertThat(site.resolve("ddev-astro/.gitignore")).exists();
+        assertThat(site.resolve("ddev-astro/index.html")).exists();
+        assertThat(site.resolve("index.html")).doesNotExist();
+        assertThat(Files.readString(shared)).isEqualTo("/local/\n");
+    }
+
+    @Test
+    void refusesLinkedSourcesAndTemplateParents() throws Exception {
+        final Path site = Files.createDirectory(this.projectRoot.resolve("site"));
+        final Path shared = Files.createDirectory(this.projectRoot.resolve("shared"));
+        final Path original = Files.writeString(shared.resolve("config.php"), "original");
+        symlink(site.resolve("generated"), shared);
+        assertThatThrownBy(() -> CmsProjectInstaller.moveProjectContents(site, "generated"))
+                .isInstanceOf(java.io.IOException.class);
+        final var write = new CmsInstallationRecipe.WriteFile("generated/config.php", "new");
+        assertThatThrownBy(() -> CmsProjectInstaller.writeProjectFile(site, write))
+                .isInstanceOf(java.io.IOException.class);
+        assertThat(original).hasContent("original");
+        assertThatThrownBy(() -> CmsProjectInstaller.moveProjectContents(site, "."))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void templateReplacementLeavesOtherHardLinksIntact() throws Exception {
+        final Path original = Files.writeString(this.projectRoot.resolve("original"), "keep");
+        Files.createLink(this.projectRoot.resolve("astro.config.mjs"), original);
+        CmsProjectInstaller.writeProjectFile(this.projectRoot,
+                new CmsInstallationRecipe.WriteFile("astro.config.mjs", "updated"));
+        assertThat(original).hasContent("keep");
+        assertThat(this.projectRoot.resolve("astro.config.mjs")).hasContent("updated");
+    }
+
+    private static void symlink(Path path, Path target) throws Exception {
+        try {
+            Files.createSymbolicLink(path, target);
+        } catch (java.nio.file.FileSystemException exception) {
+            org.junit.jupiter.api.Assumptions.assumeFalse(com.intellij.openapi.util.SystemInfo.isWindows,
+                    "Windows symlink permission unavailable");
+            throw exception;
+        }
     }
 }

@@ -130,6 +130,10 @@ public record CmsInstallationRecipe(
     public record Context(@NotNull String projectName, @NotNull String primaryUrl,
                           @NotNull String username, @NotNull String password, @NotNull String email,
                           @NotNull String loginToken) {
+        @Override
+        public String toString() {
+            return "Context[redacted]";
+        }
     }
 
     public record Launch(@Nullable String path, @Nullable Integer port, @Nullable String query) {

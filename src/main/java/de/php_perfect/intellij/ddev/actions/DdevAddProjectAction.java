@@ -167,7 +167,8 @@ public final class DdevAddProjectAction extends DdevRunAction {
         final Path selected;
         try {
             selected = Path.of(directory).toRealPath();
-            if (insideAnotherProject(selected) || Files.isSymbolicLink(selected.resolve(".ddev"))) {
+            if (insideAnotherProject(selected) || Files.isSymbolicLink(selected.resolve(".ddev"))
+                    || Files.isSymbolicLink(selected.resolve(".ddev/config.yaml"))) {
                 showUnsafeDirectory(project);
                 return;
             }
@@ -381,7 +382,8 @@ public final class DdevAddProjectAction extends DdevRunAction {
                 return entries.allMatch(entry -> COMPOSER_METADATA_DIRS.contains(entry.getFileName().toString())
                         && Files.isDirectory(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS));
             }
-            return entries.allMatch(entry -> CmsProjectInstaller.IGNORED_EMPTY_ENTRIES.contains(entry.getFileName().toString()));
+            return entries.allMatch(entry -> !Files.isSymbolicLink(entry)
+                    && CmsProjectInstaller.IGNORED_EMPTY_ENTRIES.contains(entry.getFileName().toString()));
         } catch (IOException exception) {
             return false;
         }

@@ -21,14 +21,16 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -56,13 +58,27 @@ public final class CmsProjectInstaller {
                                @NotNull Credentials credentials,
                                @Nullable Supplier<Credentials> credentialsPrompter,
                                @Nullable Consumer<Credentials> afterCompletion) {
-        final InstallPlan plan = new InstallPlan(project, workingDirectory, projectName, recipe, credentials,
+        final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
+        if (binary == null || binary.isBlank()) {
+            Messages.showErrorDialog(project, DdevIntegrationBundle.message("addProject.config.failed.message"),
+                    DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE));
+            return;
+        }
+        final Path root;
+        try {
+            root = Path.of(workingDirectory).toRealPath();
+        } catch (IOException exception) {
+            Messages.showErrorDialog(project, DdevIntegrationBundle.message("addProject.directory.unsafe"),
+                    DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE));
+            return;
+        }
+        final InstallPlan plan = new InstallPlan(project, binary, root.toString(), projectName, recipe, credentials,
                 credentialsPrompter, afterCompletion);
         runStep(plan, 0, null);
     }
 
     private static void runStep(@NotNull InstallPlan plan, int index, @Nullable String primaryUrl) {
-        if (plan.project().isDisposed()) {
+        if (!plan.canContinue()) {
             return;
         }
         if (index >= plan.recipe().steps().size()) {
@@ -84,10 +100,8 @@ public final class CmsProjectInstaller {
             return;
         }
 
-        final String binary = Objects.requireNonNull(
-                DdevStateManager.getInstance(plan.project()).getState().getDdevBinary());
         final GeneralCommandLine commandLine = step.sensitive() ? new GeneralCommandLine() : new PtyCommandLine();
-        commandLine.setExePath(binary);
+        commandLine.setExePath(plan.binary());
         final byte[] standardInput;
         if (step.sensitive()) {
             commandLine.addParameters("exec", "bash", "-s");
@@ -120,7 +134,10 @@ public final class CmsProjectInstaller {
                                          @NotNull List<CmsInstallationRecipe.FileAction> fileActions) {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
-                final Path projectRoot = Path.of(plan.workingDirectory()).toAbsolutePath().normalize();
+                if (!plan.canContinue()) {
+                    return;
+                }
+                final Path projectRoot = Path.of(plan.workingDirectory());
                 for (CmsInstallationRecipe.FileAction fileAction : fileActions) {
                     switch (fileAction) {
                         case CmsInstallationRecipe.WriteFile writeFile ->
@@ -185,7 +202,7 @@ public final class CmsProjectInstaller {
             throws IOException {
         final Path target = resolveWithinProject(projectRoot, writeFile.relativePath());
         Files.createDirectories(target.getParent());
-        Files.writeString(target, writeFile.content(), StandardCharsets.UTF_8);
+        replaceContents(target, writeFile.content());
     }
 
     static void moveProjectContents(@NotNull Path projectRoot, @NotNull String relativeDirectory)
@@ -202,15 +219,19 @@ public final class CmsProjectInstaller {
         // Check all conflicts up front so failures never leave a half-populated root.
         for (Path entry : entryList) {
             final String fileName = entry.getFileName().toString();
-            final Path target = projectRoot.resolve(fileName).normalize();
-            if (Files.exists(target) && !IGNORED_EMPTY_ENTRIES.contains(fileName)) {
+            final Path target = resolveWithinProject(projectRoot, fileName);
+            if (Files.isSymbolicLink(entry)) {
+                throw new IOException("Cannot move a linked project entry: " + fileName);
+            }
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && (!IGNORED_EMPTY_ENTRIES.contains(fileName)
+                    || (".gitignore".equals(fileName) && (!Files.isRegularFile(entry) || !Files.isRegularFile(target))))) {
                 throw new IOException("Generated project conflicts with existing file: " + fileName);
             }
         }
         for (Path entry : entryList) {
             final String fileName = entry.getFileName().toString();
-            final Path target = projectRoot.resolve(fileName).normalize();
-            if (Files.exists(target)) {
+            final Path target = resolveWithinProject(projectRoot, fileName);
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 mergeOrDiscardIgnoredEntry(entry, target, fileName);
             } else {
                 Files.move(entry, target);
@@ -230,7 +251,11 @@ public final class CmsProjectInstaller {
                     mergedLines.add(line);
                 }
             }
-            Files.write(targetEntry, mergedLines, StandardCharsets.UTF_8);
+            if (mergedLines.size() != existingLines.size()) {
+                final String original = Files.readString(targetEntry, StandardCharsets.UTF_8);
+                final String newline = original.contains("\r\n") ? "\r\n" : "\n";
+                replaceContents(targetEntry, String.join(newline, mergedLines) + newline);
+            }
         }
         deleteRecursively(sourceEntry);
     }
@@ -246,19 +271,44 @@ public final class CmsProjectInstaller {
         }
     }
 
-    static @NotNull Path resolveWithinProject(@NotNull Path projectRoot, @NotNull String relativePath) {
-        final Path resolved = projectRoot.resolve(relativePath).normalize();
-        if (!resolved.startsWith(projectRoot)) {
+    // Replace the directory entry instead of truncating an inode shared with another checkout.
+    private static void replaceContents(Path target, String contents) throws IOException {
+        final Path temp = Files.createTempFile(target.getParent(), ".ddev-install-", ".tmp");
+        try {
+            if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                Files.copy(target, temp, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES,
+                        LinkOption.NOFOLLOW_LINKS);
+            }
+            Files.writeString(temp, contents, StandardCharsets.UTF_8, StandardOpenOption.TRUNCATE_EXISTING,
+                    LinkOption.NOFOLLOW_LINKS);
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    static @NotNull Path resolveWithinProject(@NotNull Path projectRoot, @NotNull String relativePath) throws IOException {
+        final Path relative = Path.of(relativePath);
+        final Path resolved = projectRoot.resolve(relative).normalize();
+        if (relative.isAbsolute() || resolved.equals(projectRoot) || !resolved.startsWith(projectRoot)) {
             throw new IllegalArgumentException("CMS installation path escapes the project root");
+        }
+        Path current = projectRoot;
+        if (Files.isSymbolicLink(current)) {
+            throw new IOException("CMS installation root is a symbolic link");
+        }
+        for (Path component : projectRoot.relativize(resolved)) {
+            current = current.resolve(component);
+            if (Files.isSymbolicLink(current)) {
+                throw new IOException("CMS installation path includes a symbolic link: " + relativePath);
+            }
         }
         return resolved;
     }
 
     private static void continueAfterStep(@NotNull InstallPlan plan, int index, @Nullable String primaryUrl) {
         if (index == 0) {
-            final String binary = Objects.requireNonNull(
-                    DdevStateManager.getInstance(plan.project()).getState().getDdevBinary());
-            prepareInstallation(plan, binary,
+            prepareInstallation(plan, plan.binary(),
                     resolvedUrl -> runStep(plan, index + 1, resolvedUrl));
         } else {
             runStep(plan, index + 1, primaryUrl);
@@ -267,6 +317,7 @@ public final class CmsProjectInstaller {
 
     private record InstallPlan(
             @NotNull Project project,
+            @NotNull String binary,
             @NotNull String workingDirectory,
             @NotNull String projectName,
             @NotNull CmsInstallationRecipe recipe,
@@ -274,8 +325,28 @@ public final class CmsProjectInstaller {
             @Nullable Supplier<Credentials> credentialsPrompter,
             @Nullable Consumer<Credentials> afterCompletion
     ) {
+        // DDEV would walk up to the nearest enclosing project if this config disappeared.
+        private boolean canContinue() {
+            if (this.project.isDisposed()) {
+                return false;
+            }
+            final Path root = Path.of(this.workingDirectory);
+            try {
+                final Path config = root.resolve(".ddev/config.yaml");
+                if (Files.isRegularFile(config) && config.equals(config.toRealPath())) {
+                    return true;
+                }
+            } catch (IOException ignored) {
+                // Refuse to run a command in an unverified directory.
+            }
+            ApplicationManager.getApplication().invokeLater(() -> Messages.showErrorDialog(this.project,
+                    DdevIntegrationBundle.message("addProject.directory.unsafe"),
+                    DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE)), this.project.getDisposed());
+            return false;
+        }
+
         private InstallPlan withCredentials(@NotNull Credentials updated) {
-            return new InstallPlan(this.project, this.workingDirectory, this.projectName, this.recipe, updated,
+            return new InstallPlan(this.project, this.binary, this.workingDirectory, this.projectName, this.recipe, updated,
                     this.credentialsPrompter, this.afterCompletion);
         }
     }
@@ -309,6 +380,9 @@ public final class CmsProjectInstaller {
         final Project project = plan.project();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
+                if (!plan.canContinue()) {
+                    return;
+                }
                 final Description description = Ddev.getInstance().describeProject(binary, project, plan.projectName());
                 final String primaryUrl = description.getPrimaryUrl();
 
@@ -336,6 +410,11 @@ public final class CmsProjectInstaller {
                               @NotNull String loginToken) {
         private static final SecureRandom SECURE_RANDOM = new SecureRandom();
         public static final Credentials NONE = new Credentials("", "", "", "");
+
+        @Override
+        public String toString() {
+            return "Credentials[redacted]";
+        }
 
         public static @NotNull Credentials create(@NotNull String username, @NotNull String password,
                                                    @NotNull String email) {
