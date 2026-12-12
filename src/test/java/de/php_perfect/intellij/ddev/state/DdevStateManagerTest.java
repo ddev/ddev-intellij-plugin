@@ -54,6 +54,9 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         expectedState.setDdevVersion(new Version("v1.19.0"));
         expectedState.setDescription(Description.builder()
                 .name("acol")
+                .docroot("public")
+                .type("php")
+                .webserverType("apache-fpm")
                 .phpVersion("8.1")
                 .status(Description.Status.STOPPED)
                 .services(new HashMap<>())
@@ -107,6 +110,9 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         expectedState.setDdevVersion(new Version("v1.19.0"));
         expectedState.setDescription(Description.builder()
                 .name("acol")
+                .docroot("public")
+                .type("php")
+                .webserverType("apache-fpm")
                 .phpVersion("8.1")
                 .status(Description.Status.STOPPED)
                 .services(new HashMap<>())
@@ -121,6 +127,9 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
         expectedState.setDescription(Description.builder()
                 .name("acol")
+                .docroot("public")
+                .type("php")
+                .webserverType("apache-fpm")
                 .phpVersion("7.4")
                 .status(Description.Status.STOPPED)
                 .services(new HashMap<>())

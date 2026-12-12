@@ -3,8 +3,8 @@ package de.php_perfect.intellij.ddev.cmd.parser;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
-import com.google.gson.reflect.TypeToken;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -13,29 +13,55 @@ import java.util.Scanner;
 
 public final class JsonParserImpl implements JsonParser {
 
-    public <T> @NotNull T parse(final String json, final Type typeOfT) throws JsonParserException {
-        try (Scanner scanner = new Scanner(json)) {
-            while (scanner.hasNextLine()) {
-                final String line = scanner.nextLine();
-                final LogLine<T> logLine = parseJson(line, typeOfT);
+    private static final Gson GSON = new GsonBuilder()
+            .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
 
-                if (logLine != null && logLine.raw() != null) {
-                    return logLine.raw();
-                }
-            }
+    @Override
+    public <T> @NotNull T parse(final String json, final Type typeOfT) throws JsonParserException {
+        final T result = parsePayload(json, typeOfT);
+        if (result != null) {
+            return result;
         }
 
         throw new JsonParserException("Could not parse the ddev describe output");
     }
 
-    private <T> @Nullable LogLine<T> parseJson(final String json, final Type typeOfT) throws JsonParserException {
-        final Gson gson = new GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
-        final Type typeToken = TypeToken.getParameterized(LogLine.class, typeOfT).getType();
+    @Override
+    public <T> @Nullable T parseNullable(final String json, final Type typeOfT) throws JsonParserException {
+        return readPayload(json, typeOfT, false);
+    }
 
-        try {
-            return gson.fromJson(json, typeToken);
+    @Override
+    public <T> @Nullable T parsePayload(String json, Type typeOfT) throws JsonParserException {
+        return readPayload(json, typeOfT, true);
+    }
+
+    private static <T> @Nullable T readPayload(String json, Type type, boolean requireRaw) throws JsonParserException {
+        boolean emptyResult = false;
+        try (Scanner scanner = new Scanner(json)) {
+            while (scanner.hasNextLine()) {
+                final JsonObject line = GSON.fromJson(scanner.nextLine(), JsonObject.class);
+                if (line == null || (requireRaw && !isResultLine(line))) {
+                    continue;
+                }
+                final var raw = line.get("raw");
+                if (raw != null && !raw.isJsonNull()) {
+                    return GSON.fromJson(raw, type);
+                }
+                // Add-on listings can omit raw. A warning alone must never authorize project operations.
+                emptyResult |= !requireRaw || raw != null;
+            }
         } catch (JsonSyntaxException exception) {
-            throw new JsonParserException(String.format("Encountered invalid JSON '%s'", json), exception);
+            throw new JsonParserException("Encountered invalid JSON output", exception);
         }
+        if (!emptyResult) {
+            throw new JsonParserException("DDEV returned no result payload");
+        }
+        return null;
+    }
+
+    private static boolean isResultLine(JsonObject line) {
+        final var level = line.get("level");
+        return level == null || (level.isJsonPrimitive() && "info".equalsIgnoreCase(level.getAsString()));
     }
 }
