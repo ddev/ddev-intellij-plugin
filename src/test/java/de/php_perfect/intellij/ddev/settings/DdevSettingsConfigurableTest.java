@@ -7,10 +7,12 @@ import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBCheckBox;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.state.StateWatcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -25,9 +27,12 @@ import java.util.concurrent.TimeUnit;
 final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     private DdevSettingsState settings;
     private DdevSettingsState originalSettings;
+    private DdevWorkspaceSettings workspaceSettings;
+    private DdevWorkspaceSettings originalWorkspaceSettings;
     private DdevSettingsConfigurable configurable;
     private JComponent panel;
     private StateWatcher stateWatcher;
+    private DdevStateManager stateManager;
     private CountDownLatch reinitialized;
 
     @Override
@@ -38,17 +43,22 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings = DdevSettingsState.getInstance(this.getProject());
         this.originalSettings = new DdevSettingsState();
         this.originalSettings.loadState(this.settings);
+        this.workspaceSettings = DdevWorkspaceSettings.getInstance(this.getProject());
+        this.originalWorkspaceSettings = new DdevWorkspaceSettings();
+        this.originalWorkspaceSettings.loadState(this.workspaceSettings);
 
         this.stateWatcher = Mockito.mock(StateWatcher.class);
         ServiceContainerUtil.replaceService(this.getProject(), StateWatcher.class, this.stateWatcher, this.getTestRootDisposable());
 
         this.reinitialized = new CountDownLatch(1);
-        final DdevStateManager stateManager = Mockito.mock(DdevStateManager.class);
+        this.stateManager = Mockito.mock(DdevStateManager.class);
+        final State defaultState = Mockito.mock(State.class);
+        Mockito.when(this.stateManager.getState()).thenReturn(defaultState);
         Mockito.doAnswer(invocation -> {
             this.reinitialized.countDown();
             return null;
-        }).when(stateManager).reinitialize();
-        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, stateManager, this.getTestRootDisposable());
+        }).when(this.stateManager).reinitialize();
+        ServiceContainerUtil.replaceService(this.getProject(), DdevStateManager.class, this.stateManager, this.getTestRootDisposable());
 
         this.configurable = new DdevSettingsConfigurable(this.getProject());
         this.panel = this.configurable.createComponent();
@@ -67,7 +77,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
     @Test
     void resetShowsStoredSettings() {
-        this.settings.ddevBinary = "/usr/local/bin/ddev";
+        this.workspaceSettings.ddevBinary = "/usr/local/bin/ddev";
         this.settings.checkForUpdates = false;
         this.settings.watchDdev = true;
         this.settings.autoConfigureDataSource = false;
@@ -116,7 +126,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
         this.configurable.apply();
 
-        Assertions.assertEquals("", this.settings.ddevBinary);
+        Assertions.assertEquals("", this.workspaceSettings.ddevBinary);
         Assertions.assertFalse(this.settings.checkForUpdates);
         Assertions.assertFalse(this.settings.watchDdev);
         Assertions.assertFalse(this.settings.autoConfigureDataSource);
@@ -132,11 +142,11 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.processExecutor().addProcessOutput("/opt/ddev/bin/ddev --version",
                 new ProcessOutput("ddev version v1.23.0", "", 0, false, false));
         this.configurable.reset();
-        this.binaryField().setText("/opt/ddev/bin/ddev");
+        this.binaryField().setText("  /opt/ddev/bin/ddev  ");
 
         this.configurable.apply();
 
-        Assertions.assertEquals("/opt/ddev/bin/ddev", this.settings.ddevBinary);
+        Assertions.assertEquals("/opt/ddev/bin/ddev", this.workspaceSettings.ddevBinary);
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
     }
@@ -152,9 +162,61 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
         Assertions.assertEquals("Invalid DDEV Binary", exception.getTitle());
         Assertions.assertEquals("No version information could be retrieved from /opt/broken/ddev.", exception.getMessage());
-        Assertions.assertEquals("", this.settings.ddevBinary);
+        Assertions.assertEquals("", this.workspaceSettings.ddevBinary);
         Assertions.assertTrue(this.configurable.isModified());
         Mockito.verify(this.stateWatcher, Mockito.never()).stopWatching();
+    }
+
+    @Test
+    void applyAllowsUnrelatedChangesWhenStoredBinaryIsStale() throws Exception {
+        this.workspaceSettings.ddevBinary = "/stale/ddev";
+        this.processExecutor().addProcessOutput("/stale/ddev --version",
+                new ProcessOutput("", "command not found", 127, false, false));
+        this.configurable.reset();
+        this.checkbox("Watch DDEV state").setSelected(!this.settings.watchDdev);
+
+        this.configurable.apply();
+
+        Assertions.assertEquals("/stale/ddev", this.workspaceSettings.ddevBinary);
+        Mockito.verify(this.stateWatcher).stopWatching();
+        Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void resetShowsAutoDetectedBinaryInPlaceholderWhenUnset() {
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.getDdevBinary()).thenReturn("/opt/homebrew/bin/ddev");
+        Mockito.when(this.stateManager.getState()).thenReturn(state);
+
+        this.workspaceSettings.ddevBinary = "";
+        this.configurable.reset();
+        Assertions.assertEquals("Auto-detected: /opt/homebrew/bin/ddev", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+
+        this.workspaceSettings.ddevBinary = "/custom/ddev";
+        this.configurable.reset();
+        Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+
+        Mockito.when(state.getDdevBinary()).thenReturn("");
+        this.workspaceSettings.ddevBinary = "";
+        this.configurable.reset();
+        Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+    }
+
+    @Test
+    void clearingOverrideUsesDefaultPlaceholderUntilReinitialized() throws Exception {
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.getDdevBinary()).thenReturn("/custom/ddev");
+        Mockito.when(this.stateManager.getState()).thenReturn(state);
+
+        this.workspaceSettings.ddevBinary = "/custom/ddev";
+        this.configurable.reset();
+        this.binaryField().setText("");
+
+        this.configurable.apply();
+
+        Assertions.assertEquals("", this.workspaceSettings.ddevBinary);
+        Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+        Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
     }
 
     @Test
@@ -165,7 +227,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.panel = this.configurable.createComponent();
         this.configurable.reset();
 
-        Assertions.assertEquals(this.settings.ddevBinary, this.binaryField().getText());
+        Assertions.assertEquals(this.workspaceSettings.ddevBinary, this.binaryField().getText());
         Assertions.assertFalse(this.configurable.isModified());
     }
 
@@ -190,6 +252,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         try {
             this.configurable.disposeUIResources();
             this.settings.loadState(this.originalSettings);
+            this.workspaceSettings.loadState(this.originalWorkspaceSettings);
         } finally {
             super.tearDown();
         }

@@ -36,7 +36,7 @@ public final class VersionCheckerImpl implements VersionChecker {
         final Version currentVersion = this.getCurrentVersion(state);
 
         if (currentVersion == null) {
-            if (state.isConfigured()) {
+            if (state.isConfigured() && !state.isBinaryConfigured()) {
                 DdevNotifier.getInstance(project).notifyInstallDdev();
             }
             return;

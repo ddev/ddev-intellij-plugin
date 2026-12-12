@@ -13,7 +13,7 @@ import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +48,7 @@ final class DdevStateManagerUpdateTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             this.configLoader.setExists(false);
-            DdevSettingsState.getInstance(this.getProject()).ddevBinary = "";
+            DdevWorkspaceSettings.getInstance(this.getProject()).ddevBinary = "";
             DdevStateManager.getInstance(this.getProject()).resetState();
         } finally {
             super.tearDown();
@@ -121,7 +121,7 @@ final class DdevStateManagerUpdateTest extends BasePlatformTestCase {
     }
 
     private DdevStateManager initializeAvailableProject() {
-        DdevSettingsState.getInstance(this.getProject()).ddevBinary = "ddev";
+        DdevWorkspaceSettings.getInstance(this.getProject()).ddevBinary = "ddev";
         this.configLoader.setExists(true);
         this.processExecutor.addProcessOutput("ddev --version", new ProcessOutput("ddev version v1.19.0", "", 0, false, false));
         this.processExecutor.addProcessOutput("ddev describe --json-output", new ProcessOutput(STOPPED_DESCRIPTION, "", 0, false, false));

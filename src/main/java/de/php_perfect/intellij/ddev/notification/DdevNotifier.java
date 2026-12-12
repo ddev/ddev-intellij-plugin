@@ -20,8 +20,6 @@ public interface DdevNotifier {
 
     void notifyErrorReportSent(@NotNull String id);
 
-    void notifyDdevDetected(@NotNull String binary);
-
     void notifyDdevCommandFailed(@NotNull String command, @NotNull String reason);
 
     static DdevNotifier getInstance(@NotNull Project project) {

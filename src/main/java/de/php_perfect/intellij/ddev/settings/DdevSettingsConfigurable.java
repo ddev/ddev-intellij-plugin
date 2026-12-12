@@ -9,6 +9,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
+import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.state.StateWatcher;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -49,7 +50,8 @@ public final class DdevSettingsConfigurable implements Configurable {
     @Override
     public boolean isModified() {
         DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
-        boolean modified = !this.ddevSettingsComponent.getDdevBinary().equals(settings.ddevBinary);
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        boolean modified = !this.ddevSettingsComponent.getDdevBinary().trim().equals(workspaceSettings.ddevBinary);
         modified |= this.ddevSettingsComponent.getCheckForUpdatedStatus() != settings.checkForUpdates;
         modified |= this.ddevSettingsComponent.getWatchDdevCheckboxStatus() != settings.watchDdev;
         modified |= this.ddevSettingsComponent.getAutoConfigureDataSource() != settings.autoConfigureDataSource;
@@ -61,14 +63,21 @@ public final class DdevSettingsConfigurable implements Configurable {
 
     @Override
     public void apply() throws ConfigurationException {
-        String newBinary = this.ddevSettingsComponent.getDdevBinary();
+        DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        String newBinary = this.ddevSettingsComponent.getDdevBinary().trim();
+        boolean binaryChanged = !newBinary.equals(workspaceSettings.ddevBinary);
 
-        if (!newBinary.isEmpty()) {
+        if (!newBinary.isEmpty() && binaryChanged) {
             verifyBinary(newBinary);
         }
 
-        DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
-        settings.ddevBinary = newBinary;
+        workspaceSettings.ddevBinary = newBinary;
+        this.ddevSettingsComponent.setDdevBinary(newBinary);
+        if (binaryChanged) {
+            this.ddevSettingsComponent.setDdevBinaryPlaceholder(
+                    DdevIntegrationBundle.message("settings.ddevBinary.placeholder.default"));
+        }
         settings.checkForUpdates = this.ddevSettingsComponent.getCheckForUpdatedStatus();
         settings.watchDdev = this.ddevSettingsComponent.getWatchDdevCheckboxStatus();
         settings.autoConfigureDataSource = this.ddevSettingsComponent.getAutoConfigureDataSource();
@@ -99,7 +108,9 @@ public final class DdevSettingsConfigurable implements Configurable {
     @Override
     public void reset() {
         DdevSettingsState settings = DdevSettingsState.getInstance(this.project);
-        this.ddevSettingsComponent.setDdevBinary(settings.ddevBinary);
+        DdevWorkspaceSettings workspaceSettings = DdevWorkspaceSettings.getInstance(this.project);
+        this.ddevSettingsComponent.setDdevBinary(workspaceSettings.ddevBinary);
+        this.updateBinaryPlaceholder(workspaceSettings);
         this.ddevSettingsComponent.setCheckForUpdatesStatus(settings.checkForUpdates);
         this.ddevSettingsComponent.setWatchDdevCheckboxStatus(settings.watchDdev);
         this.ddevSettingsComponent.setAutoConfigureDataSource(settings.autoConfigureDataSource);
@@ -110,5 +121,17 @@ public final class DdevSettingsConfigurable implements Configurable {
     @Override
     public void disposeUIResources() {
         this.ddevSettingsComponent = null;
+    }
+
+    private void updateBinaryPlaceholder(@NotNull DdevWorkspaceSettings workspaceSettings) {
+        final State state = DdevStateManager.getInstance(this.project).getState();
+        final String detected = workspaceSettings.ddevBinary.isEmpty() ? state.getDdevBinary() : null;
+        if (detected != null && !detected.isEmpty()) {
+            this.ddevSettingsComponent.setDdevBinaryPlaceholder(
+                    DdevIntegrationBundle.message("settings.ddevBinary.placeholder.autoDetected", detected));
+        } else {
+            this.ddevSettingsComponent.setDdevBinaryPlaceholder(
+                    DdevIntegrationBundle.message("settings.ddevBinary.placeholder.default"));
+        }
     }
 }

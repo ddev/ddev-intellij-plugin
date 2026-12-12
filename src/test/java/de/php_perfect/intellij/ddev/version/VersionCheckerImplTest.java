@@ -55,11 +55,23 @@ final class VersionCheckerImplTest extends BasePlatformTestCase {
     void unavailableConfiguredDdevAsksForInstallation() {
         Mockito.when(this.state.isAvailable()).thenReturn(false);
         Mockito.when(this.state.isConfigured()).thenReturn(true);
+        Mockito.when(this.state.isBinaryConfigured()).thenReturn(false);
 
         new VersionCheckerImpl(getProject()).checkDdevVersion();
 
         Mockito.verify(this.notifier).notifyInstallDdev();
         Mockito.verifyNoInteractions(this.releaseClient);
+    }
+
+    @Test
+    void failingConfiguredBinaryDoesNotAskForInstallation() {
+        Mockito.when(this.state.isAvailable()).thenReturn(false);
+        Mockito.when(this.state.isConfigured()).thenReturn(true);
+        Mockito.when(this.state.isBinaryConfigured()).thenReturn(true);
+
+        new VersionCheckerImpl(getProject()).checkDdevVersion();
+
+        Mockito.verifyNoInteractions(this.notifier, this.releaseClient);
     }
 
     @Test

@@ -30,6 +30,7 @@ public final class DdevNotifierImpl implements DdevNotifier {
                         NotificationType.INFORMATION
                 )
                 .addAction(new InstallationInstructionsAction())
+                .addAction(new ChangeSettingsAction())
                 .notify(this.project), ModalityState.nonModal());
     }
 
@@ -124,29 +125,21 @@ public final class DdevNotifierImpl implements DdevNotifier {
     }
 
     @Override
-    public void notifyDdevDetected(final @NotNull String binary) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ddevDetected.title"),
-                        DdevIntegrationBundle.message("notification.ddevDetected.text", binary),
-                        NotificationType.INFORMATION
-                )
-                .addAction(new ChangeSettingsAction())
-                .notify(this.project), ModalityState.nonModal());
-    }
-
-    @Override
     public void notifyDdevCommandFailed(final @NotNull String command, final @NotNull String reason) {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.title"),
-                        DdevIntegrationBundle.message("notification.ddevCommandFailed.text", command, StringUtil.escapeXmlEntities(reason)),
-                        NotificationType.WARNING
-                )
-                .addAction(new ReloadPluginAction())
-                .addAction(new ChangeSettingsAction())
-                .notify(this.project), ModalityState.nonModal());
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
+            NotificationGroupManager.getInstance()
+                    .getNotificationGroup(NON_STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.title"),
+                            DdevIntegrationBundle.message("notification.ddevCommandFailed.text", command, StringUtil.escapeXmlEntities(reason)),
+                            NotificationType.WARNING
+                    )
+                    .addAction(new ReloadPluginAction())
+                    .addAction(new ChangeSettingsAction())
+                    .notify(this.project);
+        }, ModalityState.nonModal());
     }
 }
