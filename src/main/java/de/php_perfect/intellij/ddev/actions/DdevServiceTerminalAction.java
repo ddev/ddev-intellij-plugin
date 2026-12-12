@@ -28,9 +28,10 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
             return;
         }
 
+        final var target = DdevTerminalTarget.current(project);
         final List<String> services = getServiceNames(project);
 
-        if (services.isEmpty()) {
+        if (target == null || services.isEmpty()) {
             return;
         }
 
@@ -39,15 +40,20 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
                 .setTitle(DdevIntegrationBundle.message("serviceTerminal.popupTitle"))
                 .setNamerForFiltering(serviceName -> serviceName)
                 .setFilterAlwaysVisible(true)
-                .setItemChosenCallback(serviceName -> openServiceTerminal(project, serviceName))
+                .setItemChosenCallback(serviceName -> openServiceTerminal(project, target, serviceName))
                 .createPopup()
                 .showCenteredInCurrentWindow(project);
     }
 
-    static void openServiceTerminal(@NotNull Project project, @NotNull String serviceName) {
+    static void openServiceTerminal(@NotNull Project project, @NotNull DdevTerminalTarget target, @NotNull String serviceName) {
+        final java.util.function.BooleanSupplier available = () -> target.equals(DdevTerminalTarget.current(project))
+                && getServiceNames(project).contains(serviceName);
+        if (!available.getAsBoolean()) {
+            return;
+        }
         final String tabTitle = "DDEV " + serviceName;
 
-        DdevTerminalRunner runner = new DdevTerminalRunner(project, List.of("ssh", "-s", serviceName), tabTitle);
+        DdevTerminalRunner runner = DdevTerminalRunner.forSession(project, List.of("ssh", "-s", serviceName), tabTitle, available);
         TerminalTabState tabState = new TerminalTabState();
         tabState.myTabName = tabTitle;
 
@@ -56,7 +62,7 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
 
     @Override
     protected boolean isActive(@NotNull Project project) {
-        return !getServiceNames(project).isEmpty();
+        return DdevTerminalTarget.current(project) != null && !getServiceNames(project).isEmpty();
     }
 
     static @NotNull List<String> getServiceNames(@NotNull Project project) {
@@ -75,7 +81,7 @@ public final class DdevServiceTerminalAction extends DdevAwareAction {
         return description.getServices().entrySet().stream()
                 .filter(entry -> entry.getValue() != null && entry.getValue().isTerminalAvailable())
                 .map(Map.Entry::getKey)
-                .filter(name -> !NON_CONTAINER_SERVICES.contains(name))
+                .filter(name -> name != null && !name.isBlank() && !name.startsWith("-") && !NON_CONTAINER_SERVICES.contains(name))
                 .sorted()
                 .toList();
     }

@@ -93,7 +93,8 @@ final class DdevServiceTerminalActionTest extends BasePlatformTestCase {
         action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject())));
         Mockito.verifyNoInteractions(this.terminalManager);
 
-        DdevServiceTerminalAction.openServiceTerminal(getProject(), "solr");
+        stubServices(Map.of("solr", new Service("ddev-site-solr", null, null)));
+        DdevServiceTerminalAction.openServiceTerminal(getProject(), DdevTerminalTarget.current(getProject()), "solr");
 
         final ArgumentCaptor<DdevTerminalRunner> runnerCaptor = ArgumentCaptor.forClass(DdevTerminalRunner.class);
         final ArgumentCaptor<TerminalTabState> tabCaptor = ArgumentCaptor.forClass(TerminalTabState.class);
@@ -110,5 +111,25 @@ final class DdevServiceTerminalActionTest extends BasePlatformTestCase {
                 .build();
         final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(state.getDescription()).thenReturn(description);
+    }
+
+    @Test
+    void rechecksServiceStatusWhenTheChooserCloses() throws Exception {
+        final Description description = new JsonParserImpl().parse("""
+                {"raw":{"status":"running","services":{"web":{"status":"running"},"solr":{"status":"stopped"}}}}
+                """, Description.class);
+        stubServices(description.getServices());
+        DdevServiceTerminalAction.openServiceTerminal(getProject(), DdevTerminalTarget.current(getProject()), "solr");
+        Mockito.verifyNoInteractions(this.terminalManager);
+    }
+
+    @Test
+    void refusesToOpenTheSameServiceAfterSwitchingExecutables() {
+        stubServices(Map.of("solr", new Service("ddev-site-solr", null, null)));
+        final var target = DdevTerminalTarget.current(getProject());
+        final var state = de.php_perfect.intellij.ddev.state.DdevStateManager.getInstance(getProject()).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn("replacement");
+        DdevServiceTerminalAction.openServiceTerminal(getProject(), target, "solr");
+        Mockito.verifyNoInteractions(this.terminalManager);
     }
 }

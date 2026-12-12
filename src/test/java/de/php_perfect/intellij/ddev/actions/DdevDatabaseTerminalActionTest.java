@@ -94,4 +94,38 @@ final class DdevDatabaseTerminalActionTest extends BasePlatformTestCase {
     private AnActionEvent eventWithProject(DdevDatabaseTerminalAction action) {
         return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
     }
+
+    @Test
+    void runningWithDatabaseOmitted() {
+        final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().name("site")
+                .status(Description.Status.RUNNING).databaseInfo(null).build());
+        Mockito.when(state.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
+        final DdevDatabaseTerminalAction action = new DdevDatabaseTerminalAction();
+        assertThat(action.isActive(getProject())).isFalse();
+        action.actionPerformed(eventWithProject(action));
+        Mockito.verifyNoInteractions(this.terminalManager);
+    }
+
+    @Test
+    void doesNotAssumeMysqlForAnUnknownDatabaseType() {
+        stubDatabase(null);
+        final var action = new DdevDatabaseTerminalAction();
+        action.actionPerformed(eventWithProject(action));
+        Mockito.verifyNoInteractions(this.terminalManager);
+        assertThat(action.isActive(getProject())).isFalse();
+    }
+
+    @Test
+    void stoppedDatabaseDoesNotOfferATerminalEvenIfConnectionInfoRemains() throws Exception {
+        final Description description = new de.php_perfect.intellij.ddev.cmd.parser.JsonParserImpl().parse("""
+                {"raw":{"name":"site","status":"running","dbinfo":{"database_type":"mysql"},"services":{"db":{"status":"stopped"}}}}
+                """, Description.class);
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDescription()).thenReturn(description);
+        final var action = new DdevDatabaseTerminalAction();
+        action.actionPerformed(eventWithProject(action));
+        Mockito.verifyNoInteractions(this.terminalManager);
+        assertThat(action.isActive(getProject())).isFalse();
+    }
 }

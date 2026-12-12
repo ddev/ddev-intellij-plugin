@@ -26,15 +26,17 @@ public final class DdevDatabaseTerminalAction extends DdevAwareAction {
             return;
         }
 
+        final var target = DdevTerminalTarget.current(project);
         final DatabaseInfo databaseInfo = getDatabaseInfo(project);
 
-        if (databaseInfo == null) {
+        if (target == null || databaseInfo == null) {
             return;
         }
 
         final String databaseClient = databaseInfo.type() == DatabaseInfo.Type.POSTGRESQL ? "psql" : "mysql";
 
-        DdevTerminalRunner runner = new DdevTerminalRunner(project, List.of(databaseClient), TAB_TITLE);
+        DdevTerminalRunner runner = DdevTerminalRunner.forSession(project, List.of(databaseClient), TAB_TITLE, () ->
+                target.equals(DdevTerminalTarget.current(project)) && databaseInfo.equals(getDatabaseInfo(project)));
         TerminalTabState tabState = new TerminalTabState();
         tabState.myTabName = TAB_TITLE;
 
@@ -43,7 +45,7 @@ public final class DdevDatabaseTerminalAction extends DdevAwareAction {
 
     @Override
     protected boolean isActive(@NotNull Project project) {
-        return getDatabaseInfo(project) != null;
+        return DdevTerminalTarget.current(project) != null && getDatabaseInfo(project) != null;
     }
 
     private static @Nullable DatabaseInfo getDatabaseInfo(@NotNull Project project) {
@@ -59,7 +61,13 @@ public final class DdevDatabaseTerminalAction extends DdevAwareAction {
             return null;
         }
 
-        return description.getDatabaseInfo();
+        final var services = description.getServices();
+        final var db = services.get("db");
+        if (services.containsKey("db") && (db == null || !db.isTerminalAvailable())) {
+            return null;
+        }
+        final var info = description.getDatabaseInfo();
+        return info != null && info.type() != null ? info : null;
     }
 
     @Override

@@ -89,4 +89,20 @@ final class PlatformTerminalRunnerTest extends BasePlatformTestCase {
         }
         return output.toString();
     }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void plainCommandRunsInTheRequestedDirectory(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+        final Path working = Files.createDirectory(temp.resolve("other checkout")).toRealPath();
+        final var runner = DdevTerminalRunner.forCommand(getProject(), java.util.List.of("/bin/pwd"), "Working directory", working.toString());
+        final ShellStartupOptions.Builder options = new ShellStartupOptions.Builder();
+        options.setInitialTermSize(new TermSize(120, 24));
+        final TtyConnector process = runner.createTtyConnector(options.build());
+        try {
+            final CompletableFuture<String> output = CompletableFuture.supplyAsync(() -> readOutput(process));
+            Assertions.assertEquals(working.toString(), output.get(10, TimeUnit.SECONDS).trim());
+        } finally {
+            process.close();
+        }
+    }
 }

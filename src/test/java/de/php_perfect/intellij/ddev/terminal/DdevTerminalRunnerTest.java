@@ -94,4 +94,22 @@ final class DdevTerminalRunnerTest extends BasePlatformTestCase {
 
         super.tearDown();
     }
+
+    @Test
+    void rechecksTheTargetWhenTheProcessIsActuallyCreated() throws ExecutionException {
+        stubDdevBinary("ddev");
+        final var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
+        final var runner = DdevTerminalRunner.forSession(getProject(), List.of("psql"), "Database", valid::get);
+        Assertions.assertEquals(List.of("ddev", "psql"), runner.createSessionCommand());
+        valid.set(false);
+        Assertions.assertThrows(ExecutionException.class, runner::createSessionCommand);
+    }
+
+    @Test
+    void emptyExecutablesCannotFallBackToTheDefaultShell() {
+        stubDdevBinary(" ");
+        Assertions.assertThrows(ExecutionException.class, new DdevTerminalRunner(getProject())::createSessionCommand);
+        final var plain = DdevTerminalRunner.forCommand(getProject(), List.of(), "Empty", null);
+        Assertions.assertThrows(ExecutionException.class, plain::createSessionCommand);
+    }
 }
