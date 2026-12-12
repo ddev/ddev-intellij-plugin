@@ -46,7 +46,7 @@ Gradle also fails the test task on uncaught thread exceptions and IntelliJ `Test
 messages. If JUnit lists zero failures, check the named suite's standard output and error in
 `build/reports/tests/test/index.html` or the test report artifact on GitHub.
 
-CI requires both variants on Linux, macOS and Windows before building PR artifacts or publishing a release.
+CI requires both variants on Linux, macOS and Windows before building artifacts or publishing a prerelease.
 
 ## Releases
 

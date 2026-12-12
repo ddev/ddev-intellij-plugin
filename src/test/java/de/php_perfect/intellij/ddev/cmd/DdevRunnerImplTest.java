@@ -7,7 +7,6 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
-import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
@@ -106,8 +105,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void configOpensExistingConfigFile() throws InterruptedException {
         ExtensionTestUtil.maskExtensions(CONFIG_ARGUMENT_PROVIDER_EP, List.of(), getTestRootDisposable());
-        // The YAML collector can read this file after teardown.
-        final VirtualFile config = new LightVirtualFile("config.yaml", "name: test\n");
+        final VirtualFile config = myFixture.addFileToProject(".ddev/config.yaml", "name: test\n").getVirtualFile();
         Mockito.when(this.configLoader.load()).thenReturn(config);
 
         final Runnable afterCompletion = this.runConfig("ddev config --auto");
