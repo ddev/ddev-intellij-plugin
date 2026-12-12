@@ -1,3 +1,4 @@
+import java.util.concurrent.ConcurrentSkipListSet
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
@@ -224,7 +225,27 @@ tasks {
 
     /* Tests */
     test {
-        ignoreFailures = System.getProperty("test.ignoreFailures")?.toBoolean() ?: false
+        // PhpStorm 2026.1 puts Laravel's private Sentry SDK alongside ours in the test JVM.
+        classpath = classpath.filter {
+            it.parentFile?.parentFile?.name != "laravel-idea" || !it.name.startsWith("sentry-")
+        }
+
+        // IntelliJ can throw on a background thread after logging an error, leaving JUnit green.
+        val backgroundFailures = ConcurrentSkipListSet<String>()
+        addTestOutputListener { descriptor, event ->
+            if (event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
+                event.message.startsWith("Exception in thread \"")
+            ) {
+                backgroundFailures.add(descriptor.className ?: descriptor.displayName)
+            }
+        }
+        doLast {
+            if (backgroundFailures.isNotEmpty()) {
+                throw GradleException(
+                    "Background exceptions in ${backgroundFailures.joinToString()}. See the test report for details."
+                )
+            }
+        }
 
         useJUnitPlatform()
 
