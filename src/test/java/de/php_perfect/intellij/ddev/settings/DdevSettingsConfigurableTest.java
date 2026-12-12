@@ -195,6 +195,11 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.workspaceSettings.ddevBinary = "/custom/ddev";
         this.configurable.reset();
         Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
+
+        Mockito.when(state.getDdevBinary()).thenReturn("");
+        this.workspaceSettings.ddevBinary = "";
+        this.configurable.reset();
+        Assertions.assertEquals("Auto-detected from PATH", ((JBTextField) this.binaryField().getTextField()).getEmptyText().getText());
     }
 
     @Test

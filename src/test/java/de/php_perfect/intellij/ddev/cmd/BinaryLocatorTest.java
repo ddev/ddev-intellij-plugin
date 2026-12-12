@@ -43,11 +43,12 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
         Assertions.assertTrue(executable.toFile().setExecutable(true));
 
         try {
-            final String path = "relative/dir" + File.pathSeparator + dirWithSubdir + File.pathSeparator + executableDir;
+            final String path = File.pathSeparator + "/bad\0path" + File.pathSeparator + "relative/dir" + File.pathSeparator + dirWithSubdir + File.pathSeparator + executableDir;
             Assertions.assertEquals(executable.toAbsolutePath().toString(),
                     BinaryLocatorImpl.findInNativePath(path, null, File.pathSeparator, false));
             Assertions.assertNull(BinaryLocatorImpl.findInNativePath(dirWithSubdir.toString(), null, File.pathSeparator, false));
             Assertions.assertNull(BinaryLocatorImpl.findInNativePath("", null, File.pathSeparator, false));
+            Assertions.assertNull(BinaryLocatorImpl.findInNativePath(null, null, File.pathSeparator, false));
 
             if (executable.toFile().setExecutable(false) && !Files.isExecutable(executable)) {
                 Assertions.assertNull(BinaryLocatorImpl.findInNativePath(executableDir.toString(), null, File.pathSeparator, false));
@@ -66,11 +67,15 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
         final Path exe = Files.createFile(binDir.resolve("ddev.exe"));
 
         try {
-            final String quotedPath = "\"" + binDir + "\"";
+            final String quotedPath = "\"\";\";\"unclosed;\"" + binDir + "\"";
             Assertions.assertEquals(exe.toAbsolutePath().toString(),
-                    BinaryLocatorImpl.findInNativePath(quotedPath, ".COM;.EXE;.BAT", ";", true));
+                    BinaryLocatorImpl.findInNativePath(quotedPath, ".;exe;.EXE;.BAT", ";", true));
             Assertions.assertEquals(exe.toAbsolutePath().toString(),
-                    BinaryLocatorImpl.findInNativePath(quotedPath, null, ";", true));
+                    BinaryLocatorImpl.findInNativePath(binDir.toString(), null, ";", true));
+            Assertions.assertEquals(exe.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInNativePath(binDir.toString(), "   ", ";", true));
+            Assertions.assertEquals(exe.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInNativePath(binDir.toString(), ".;exe", ";", true));
         } finally {
             Files.deleteIfExists(exe);
             Files.deleteIfExists(binDir);
@@ -106,8 +111,38 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
             mockProcessExecutor.addProcessOutput("which ddev", new ProcessOutput("/usr/bin/ddev", "", 0, true, false));
             Assertions.assertNull(BinaryLocatorImpl.findInPath(WSL_PROJECT, true));
 
+            mockProcessExecutor.addProcessOutput("which ddev", new ProcessOutput("/usr/bin/ddev", "", 0, false, true));
+            Assertions.assertNull(BinaryLocatorImpl.findInPath(WSL_PROJECT, true));
+
             mockProcessExecutor.addProcessFailure("which ddev", new ExecutionException("not startable"));
             Assertions.assertNull(BinaryLocatorImpl.findInPath(WSL_PROJECT, true));
+        }
+    }
+
+    @Test
+    void resolvesNativePathFromEnvironment() throws IOException {
+        final Path binDir = Files.createTempDirectory("ddev-env-path-");
+        final Path unixBinary = Files.createFile(binDir.resolve("ddev"));
+        final Path windowsBinary = Files.createFile(binDir.resolve("ddev.exe"));
+        Assertions.assertTrue(unixBinary.toFile().setExecutable(true));
+
+        try (MockedStatic<EnvironmentUtil> envUtil = Mockito.mockStatic(EnvironmentUtil.class);
+             MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
+            envUtil.when(() -> EnvironmentUtil.getValue("PATH")).thenReturn(binDir.toString());
+            envUtil.when(() -> EnvironmentUtil.getValue("PATHEXT")).thenReturn(".EXE");
+            wslPath.when(() -> WslPath.parseWindowsUncPath("C:\\project")).thenReturn(null);
+
+            Assertions.assertNotNull(new BinaryLocatorImpl().findInPath(this.getProject()));
+            Assertions.assertEquals(unixBinary.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInPath("/home/user/project", false));
+            Assertions.assertEquals(windowsBinary.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInPath(null, true));
+            Assertions.assertEquals(windowsBinary.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInPath("C:\\project", true));
+        } finally {
+            Files.deleteIfExists(unixBinary);
+            Files.deleteIfExists(windowsBinary);
+            Files.deleteIfExists(binDir);
         }
     }
 

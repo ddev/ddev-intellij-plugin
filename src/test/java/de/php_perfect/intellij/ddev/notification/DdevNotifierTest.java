@@ -9,6 +9,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 final class DdevNotifierTest extends BasePlatformTestCase {
     @Override
@@ -115,6 +116,19 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertSize(1, notifications);
         assertTrue(notifications[0].getContent().contains("&lt;failed&gt;"));
         assertSize(2, notifications[0].getActions());
+    }
+
+    @Test
+    void notifyDdevCommandFailedSkipsDisposedProject() {
+        Project disposedProject = Mockito.mock(Project.class);
+        Mockito.when(disposedProject.isDisposed()).thenReturn(true);
+
+        new DdevNotifierImpl(disposedProject).notifyDdevCommandFailed("ddev start", "failed");
+
+        this.waitForEventQueue();
+
+        Mockito.verify(disposedProject).isDisposed();
+        Mockito.verifyNoMoreInteractions(disposedProject);
     }
 
     @Test
