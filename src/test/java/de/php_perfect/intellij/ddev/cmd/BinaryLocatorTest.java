@@ -1,12 +1,12 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.ExecutionException;
-import com.intellij.execution.configurations.PathEnvironmentVariableUtil;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.util.EnvironmentUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +15,9 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 final class BinaryLocatorTest extends BasePlatformTestCase {
     private static final String WSL_PROJECT = "\\\\wsl$\\Ubuntu\\home\\user\\project";
@@ -32,21 +35,45 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
     }
 
     @Test
-    void findsNativeBinaryInPath() {
-        final File expected = new File("/foo/bar/bin/ddev");
-        try (MockedStatic<PathEnvironmentVariableUtil> pathUtil = Mockito.mockStatic(PathEnvironmentVariableUtil.class)) {
-            pathUtil.when(() -> PathEnvironmentVariableUtil.findExecutableInPathOnAnyOS("ddev")).thenReturn(expected);
+    void findsExecutableNativeBinaryInPath() throws IOException {
+        final Path dirWithSubdir = Files.createTempDirectory("ddev-path-dir-");
+        final Path executableDir = Files.createTempDirectory("ddev-path-exec-");
+        final Path subdirNamedDdev = Files.createDirectory(dirWithSubdir.resolve("ddev"));
+        final Path executable = Files.createFile(executableDir.resolve("ddev"));
+        executable.toFile().setExecutable(true);
 
-            Assertions.assertEquals(expected.getAbsolutePath(), BinaryLocatorImpl.findInPath("/home/user/project", false));
+        try {
+            final String path = "relative/dir" + File.pathSeparator + dirWithSubdir + File.pathSeparator + executableDir;
+            Assertions.assertEquals(executable.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInNativePath(path, null, File.pathSeparator, false));
+            Assertions.assertNull(BinaryLocatorImpl.findInNativePath(dirWithSubdir.toString(), null, File.pathSeparator, false));
+            Assertions.assertNull(BinaryLocatorImpl.findInNativePath("", null, File.pathSeparator, false));
+
+            if (executable.toFile().setExecutable(false) && !Files.isExecutable(executable)) {
+                Assertions.assertNull(BinaryLocatorImpl.findInNativePath(executableDir.toString(), null, File.pathSeparator, false));
+            }
+        } finally {
+            Files.deleteIfExists(subdirNamedDdev);
+            Files.deleteIfExists(executable);
+            Files.deleteIfExists(dirWithSubdir);
+            Files.deleteIfExists(executableDir);
         }
     }
 
     @Test
-    void returnsNullWhenNativeBinaryNotInPath() {
-        try (MockedStatic<PathEnvironmentVariableUtil> pathUtil = Mockito.mockStatic(PathEnvironmentVariableUtil.class)) {
-            pathUtil.when(() -> PathEnvironmentVariableUtil.findExecutableInPathOnAnyOS("ddev")).thenReturn(null);
+    void findsWindowsBinaryUsingPathExtAndQuotedDirs() throws IOException {
+        final Path binDir = Files.createTempDirectory("ddev-win-path-");
+        final Path exe = Files.createFile(binDir.resolve("ddev.exe"));
 
-            Assertions.assertNull(BinaryLocatorImpl.findInPath("/home/user/project", false));
+        try {
+            final String quotedPath = "\"" + binDir + "\"";
+            Assertions.assertEquals(exe.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInNativePath(quotedPath, ".COM;.EXE;.BAT", ";", true));
+            Assertions.assertEquals(exe.toAbsolutePath().toString(),
+                    BinaryLocatorImpl.findInNativePath(quotedPath, null, ";", true));
+        } finally {
+            Files.deleteIfExists(exe);
+            Files.deleteIfExists(binDir);
         }
     }
 
@@ -85,12 +112,12 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
     @Test
     void doesNotFallBackToNativePathForMissingWslDistribution() {
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class);
-             MockedStatic<PathEnvironmentVariableUtil> pathUtil = Mockito.mockStatic(PathEnvironmentVariableUtil.class)) {
+             MockedStatic<EnvironmentUtil> envUtil = Mockito.mockStatic(EnvironmentUtil.class)) {
             wslPath.when(() -> WslPath.parseWindowsUncPath(WSL_PROJECT)).thenReturn(new WslPath("Ubuntu", "/home/user/project"));
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PROJECT)).thenReturn(null);
 
             Assertions.assertNull(BinaryLocatorImpl.findInPath(WSL_PROJECT, true));
-            pathUtil.verifyNoInteractions();
+            envUtil.verifyNoInteractions();
         }
     }
 }
