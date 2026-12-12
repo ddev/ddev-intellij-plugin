@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.notification;
 
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public interface DdevNotifier {
     void notifyInstallDdev();
@@ -23,6 +24,18 @@ public interface DdevNotifier {
     void notifyDdevDetected(@NotNull String binary);
 
     void notifyDdevCommandFailed(@NotNull String command, @NotNull String reason);
+
+    void notifyShareUrl(@NotNull String url);
+
+    void expireShareUrl();
+
+    void notifyShareFailed(@NotNull String errorCode);
+
+    void notifyShareToolMissing(@NotNull String tool);
+
+    default void notifyShareToolMissing(@NotNull String tool, @Nullable String workingDirectory) {
+        notifyShareToolMissing(tool);
+    }
 
     static DdevNotifier getInstance(@NotNull Project project) {
         return project.getService(DdevNotifier.class);
