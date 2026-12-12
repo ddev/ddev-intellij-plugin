@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 /** Makes WordPress output use a temporary DDEV share URL without changing database content. */
 public final class WordPressShareSupport {
     private static final Gson GSON = new Gson();
+    private static final String GROUP_STATEMENT = "statement";
     private static final String STATE_FILE = ".ddev-intellij-share-state.json";
     private static final Pattern PHP_OPEN_TAG = Pattern.compile("(?i)<\\?php\\b");
     private static final List<String> SHARE_CONSTANTS = List.of("WP_SHARED_URL", "WP_HOME", "WP_SITEURL");
@@ -96,9 +97,9 @@ public final class WordPressShareSupport {
             int offset = 0;
             while (code.find(matcher)) {
                 final String placeholder = "/* " + marker + ":" + replacements.size() + " */;";
-                replacements.put(placeholder, matcher.group("statement"));
-                result.append(updatedConfig, offset, matcher.start("statement")).append(placeholder);
-                offset = matcher.end("statement");
+                replacements.put(placeholder, matcher.group(GROUP_STATEMENT));
+                result.append(updatedConfig, offset, matcher.start(GROUP_STATEMENT)).append(placeholder);
+                offset = matcher.end(GROUP_STATEMENT);
             }
             updatedConfig = result.append(updatedConfig, offset, updatedConfig.length()).toString();
         }
@@ -307,22 +308,26 @@ public final class WordPressShareSupport {
             restored = restored.replace(entry.getKey(), entry.getValue());
         }
 
-        // A user may have replaced the temporary plugin while sharing.
-        final byte[] pluginContents = Files.isRegularFile(plugin) ? Files.readAllBytes(plugin) : null;
-        final boolean temporary = Arrays.equals(pluginContents, SHARE_PLUGIN.getBytes(StandardCharsets.UTF_8));
-        if (temporary) {
-            if (originalPlugin != null) {
-                Files.write(plugin, originalPlugin);
-            } else {
-                Files.delete(plugin);
-            }
-        }
-        final boolean conflict = !temporary && originalPlugin != null && !Arrays.equals(originalPlugin, pluginContents);
+        final boolean conflict = !restorePlugin(plugin, originalPlugin);
         if (conflict) {
             rememberPartialRestore(stateFile, config, replacements, plugin, originalPlugin, restored);
         }
         Files.writeString(config, restored, StandardCharsets.UTF_8);
         return !conflict;
+    }
+
+    private static boolean restorePlugin(Path plugin, byte @Nullable [] originalPlugin) throws IOException {
+        // A user may have replaced the temporary plugin while sharing.
+        final byte[] current = Files.isRegularFile(plugin) ? Files.readAllBytes(plugin) : null;
+        if (!Arrays.equals(current, SHARE_PLUGIN.getBytes(StandardCharsets.UTF_8))) {
+            return originalPlugin == null || Arrays.equals(originalPlugin, current);
+        }
+        if (originalPlugin == null) {
+            Files.delete(plugin);
+        } else {
+            Files.write(plugin, originalPlugin);
+        }
+        return true;
     }
 
     private record PersistedState(

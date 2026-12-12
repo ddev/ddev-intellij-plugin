@@ -243,30 +243,38 @@ public final class WordPressImportReconciler {
         statements.add("START TRANSACTION");
         final List<String> subSitePrefixes = findMultisiteSubPrefixes(tables, from);
         // Only {prefix}user_roles is prefix-scoped in options tables (root and multisite sub-sites).
-        statements.add("UPDATE `" + to + TABLE_OPTIONS + "` SET option_name='" + to
-                + "user_roles' WHERE option_name='" + from + "user_roles'");
+        statements.add(updateRoleOptions(from, to));
         for (String subPrefix : subSitePrefixes) {
-            statements.add("UPDATE `" + to + subPrefix + TABLE_OPTIONS + "` SET option_name='" + to + subPrefix
-                    + "user_roles' WHERE option_name='" + from + subPrefix + "user_roles'");
+            statements.add(updateRoleOptions(from + subPrefix, to + subPrefix));
         }
 
         final Set<String> normalizedTables = tables.stream().map(String::trim).collect(Collectors.toSet());
         if (normalizedTables.contains(from + "usermeta")) {
-            final List<String> metaKeys = new ArrayList<>();
-            for (String suffix : PREFIXED_USERMETA_KEYS) {
-                metaKeys.add("'" + from + suffix + "'");
-            }
-            for (String subPrefix : subSitePrefixes) {
-                for (String suffix : PREFIXED_USERMETA_KEYS) {
-                    metaKeys.add("'" + from + subPrefix + suffix + "'");
-                }
-            }
+            final List<String> metaKeys = prefixedUserKeys(from, subSitePrefixes);
             statements.add("UPDATE `" + to + "usermeta` SET meta_key=CONCAT('" + to
                     + "', SUBSTRING(meta_key," + (from.length() + 1) + ")) WHERE meta_key IN ("
                     + String.join(", ", metaKeys) + ")");
         }
         statements.add("COMMIT");
         return String.join(";", statements) + ";";
+    }
+
+    private static String updateRoleOptions(String from, String to) {
+        return "UPDATE `" + to + TABLE_OPTIONS + "` SET option_name='" + to
+                + "user_roles' WHERE option_name='" + from + "user_roles'";
+    }
+
+    private static List<String> prefixedUserKeys(String from, List<String> subSitePrefixes) {
+        final List<String> keys = new ArrayList<>();
+        for (String suffix : PREFIXED_USERMETA_KEYS) {
+            keys.add("'" + from + suffix + "'");
+        }
+        for (String subPrefix : subSitePrefixes) {
+            for (String suffix : PREFIXED_USERMETA_KEYS) {
+                keys.add("'" + from + subPrefix + suffix + "'");
+            }
+        }
+        return keys;
     }
 
     private static @NotNull List<String> findMultisiteSubPrefixes(@NotNull List<String> tables, @NotNull String from) {

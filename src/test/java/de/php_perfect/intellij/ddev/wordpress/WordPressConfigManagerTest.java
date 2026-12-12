@@ -15,8 +15,11 @@ final class WordPressConfigManagerTest {
     @Test
     void updatesDebugConstantWithTrailingPhpHashComment() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config.php");
-        Files.writeString(config, "<?php\ndefine( 'WP_DEBUG', false ); # local setting\n"
-                + "require_once ABSPATH . 'wp-settings.php';\n");
+        Files.writeString(config, """
+                <?php
+                define( 'WP_DEBUG', false ); # local setting
+                require_once ABSPATH . 'wp-settings.php';
+                """);
         WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
         assertThat(Files.readString(config))
                 .containsOnlyOnce("WP_DEBUG")
@@ -269,8 +272,15 @@ final class WordPressConfigManagerTest {
     @Test
     void ignoresDefinitionsInsideMultilineStringsAndNowdocs() throws Exception {
         final Path config = this.projectRoot.resolve("wp-config.php");
-        final String examples = "<?php\n$message = \"example:\ndefine('WP_DEBUG', true);\n\";\n"
-                + "$example = <<<'TEXT'\ndefine('WP_DEBUG', false);\nTEXT;\n";
+        final String examples = """
+                <?php
+                $message = "example:
+                define('WP_DEBUG', true);
+                ";
+                $example = <<<'TEXT'
+                define('WP_DEBUG', false);
+                TEXT;
+                """;
         Files.writeString(config, examples + "define('WP_DEBUG', false);\n");
         assertThat(WordPressConfigManager.readDebugState(this.projectRoot))
                 .isEqualTo(new WordPressConfigManager.DebugState(false, false));
@@ -311,5 +321,18 @@ final class WordPressConfigManagerTest {
         Files.writeString(config, "<?php require_once 'wp-settings.php';\n");
         WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
         assertThat(Files.readString(config)).startsWith("<?php\n").containsSubsequence("WP_DEBUG", "require_once");
+    }
+
+    @Test
+    void leavesPhpCloseTagsInsideStringsAndBlockCommentsAlone() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        final String example = """
+                <?php
+                $text = "a ?> b";
+                /* example ?> tag */
+                """;
+        Files.writeString(config, example);
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config)).startsWith(example).contains("WP_DEBUG");
     }
 }

@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -231,12 +232,11 @@ public final class WordPressConfigManager {
         if (project != null && ApplicationManager.getApplication() != null) {
             final VirtualFile virtualFile = LocalFileSystem.getInstance().findFileByNioFile(file);
             if (virtualFile != null) {
-                final String cached = ReadAction.compute(() -> {
-                    final Document doc = FileDocumentManager.getInstance().getCachedDocument(virtualFile);
-                    return doc != null ? doc.getText() : null;
-                });
-                if (cached != null) {
-                    return cached;
+                final Optional<String> cached = ReadAction.compute(() ->
+                        Optional.ofNullable(FileDocumentManager.getInstance().getCachedDocument(virtualFile))
+                                .map(Document::getText));
+                if (cached.isPresent()) {
+                    return cached.get();
                 }
             }
         }
@@ -374,14 +374,15 @@ public final class WordPressConfigManager {
         final Matcher anchor = Pattern.compile("(?im)(?:^|(?<=;)|(?<=<\\?php))[\\t ]*(?:/\\*\\s+That's all"
                 + "|\\$\\w+\\s*=.*wp-config-ddev\\.php"
                 + "|(?:require|include)(?:_once)?\\b.*wp-(?:config-ddev|settings)\\.php)").matcher(content);
-        if (new PhpCode(content).find(anchor)) {
+        final PhpCode code = new PhpCode(content);
+        if (code.find(anchor)) {
             final String before = content.substring(0, anchor.start());
             return before + (before.isEmpty() || before.endsWith("\n") ? "" : newline)
                     + definition + newline + content.substring(anchor.start());
         }
 
-        final int phpClose = content.lastIndexOf("?>");
-        final int insertionPoint = phpClose >= 0 ? phpClose : content.length();
+        final Matcher close = Pattern.compile("?>", Pattern.LITERAL).matcher(content);
+        final int insertionPoint = code.find(close) ? close.start() : content.length();
         final String separator = insertionPoint > 0 && !content.substring(0, insertionPoint).endsWith(newline) ? newline : "";
         return content.substring(0, insertionPoint) + separator + definition + newline + content.substring(insertionPoint);
     }
