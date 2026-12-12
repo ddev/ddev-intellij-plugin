@@ -139,13 +139,7 @@ public final class AutoStartStop {
             }
 
             final String key = lockKey(description, projectRoot);
-            final String acquiredKey = this.project.getUserData(ACQUIRED_LOCK_KEY);
-            if (acquiredKey != null && !acquiredKey.equals(key)) {
-                // A reload can point the same window at a different DDEV project.
-                this.project.putUserData(ACQUIRED_LOCK_KEY, null);
-                this.project.putUserData(AUTO_START_LAUNCHED, null);
-                this.locks.releaseAndCheckInUse(acquiredKey, ProjectLocks.windowId(this.project));
-            }
+            releasePreviousProject(key);
             final String binary = state.getDdevBinary();
             final String name = description.getName();
             if (!this.trustCheck.test(this.project) || binary == null || binary.isBlank()
@@ -158,8 +152,21 @@ public final class AutoStartStop {
                 }
                 return;
             }
+            claimProject(key, binary, description.getStatus());
+        }
+
+        private void releasePreviousProject(@NotNull String key) {
+            final String acquiredKey = this.project.getUserData(ACQUIRED_LOCK_KEY);
+            if (acquiredKey != null && !acquiredKey.equals(key)) {
+                // A reload can point the same window at a different DDEV project.
+                this.project.putUserData(ACQUIRED_LOCK_KEY, null);
+                this.project.putUserData(AUTO_START_LAUNCHED, null);
+                this.locks.releaseAndCheckInUse(acquiredKey, ProjectLocks.windowId(this.project));
+            }
+        }
+
+        private void claimProject(@NotNull String key, @NotNull String binary, @NotNull Description.Status status) {
             final boolean enabled = DdevWorkspaceSettings.getInstance(this.project).automaticallyStartProject;
-            final Description.Status status = description.getStatus();
             final boolean mayStart = enabled && this.project.getUserData(START_CHECKED) == null
                     && (status == Description.Status.STOPPED || status == Description.Status.PAUSED);
             final String window = ProjectLocks.windowId(this.project);

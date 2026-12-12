@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.state;
 
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -263,6 +264,40 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     }
 
     @Test
+    void missingDistributionPreventsDetachedStopOnTheHost() {
+        final var command = new GeneralCommandLine("unavailable-test-binary", "stop", "site")
+                .withWorkDirectory("//wsl.localhost/Ubuntu/work/app");
+        final WslPath parsed = Mockito.mock(WslPath.class);
+        try (var paths = Mockito.mockStatic(WslPath.class)) {
+            paths.when(() -> WslPath.parseWindowsUncPath(Mockito.anyString())).thenReturn(parsed);
+            assertThatThrownBy(() -> AutoStartStop.launchDetached(command))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasMessageContaining("WSL distribution is unavailable");
+        }
+    }
+
+    @Test
+    void rejectedShutdownTaskReleasesTheLockAndStopsOnce() {
+        final var locks = new ProjectLocks(locksDir);
+        DdevWorkspaceSettings.getInstance(getProject()).automaticallyStartProject = true;
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(),
+                true, true, Description.Status.PAUSED).getState();
+        Mockito.when(state.getDescription()).thenReturn(
+                Description.builder().name("site").status(Description.Status.PAUSED).build());
+        new AutoStartStop.StartListener(getProject(), locks, p -> true).onStateInitialized(state);
+        final List<GeneralCommandLine> launched = new ArrayList<>();
+        final var stop = new AutoStartStop.StopListener(locks, launched::add, task -> {
+            throw new java.util.concurrent.RejectedExecutionException();
+        });
+        stop.projectClosing(getProject());
+        stop.projectClosing(getProject());
+        assertThat(launched).singleElement().satisfies(command ->
+                assertThat(command.getParametersList().getList()).containsExactly("stop", "site"));
+        assertThat(locks.claim("ddev:site", "new", ProcessHandle.current().pid(), "ddev", false))
+                .isEqualTo(ProjectLocks.Claim.NONE);
+    }
+
+    @Test
     void defaultConstructorsInstantiateListeners() {
         assertThat(new AutoStartStop.StartListener(getProject())).isNotNull();
         assertThat(new AutoStartStop.StopListener()).isNotNull();
@@ -350,9 +385,10 @@ final class AutoStartStopTest extends BasePlatformTestCase {
     void distinguishesDdevRegistriesWhileSharingLocksBetweenSubfolders() {
         final Description site = Description.builder().name("site").build();
         final String ubuntu = AutoStartStop.lockKey(site, "//wsl.localhost/Ubuntu/work/app");
-        assertThat(ubuntu).isEqualTo(AutoStartStop.lockKey(site, "//wsl$/ubuntu/work/app/web"));
-        assertThat(ubuntu).isNotEqualTo(AutoStartStop.lockKey(site, "//wsl.localhost/Debian/work/app"));
-        assertThat(ubuntu).isNotEqualTo(AutoStartStop.lockKey(site, "C:/work/app"));
+        assertThat(ubuntu)
+                .isEqualTo(AutoStartStop.lockKey(site, "//wsl$/ubuntu/work/app/web"))
+                .isNotEqualTo(AutoStartStop.lockKey(site, "//wsl.localhost/Debian/work/app"))
+                .isNotEqualTo(AutoStartStop.lockKey(site, "C:/work/app"));
     }
 
     @Test
