@@ -128,18 +128,19 @@ final class WordPressImportReconcilerTest {
         when(executor.executeCommandLine(any(), anyInt(), eq(false)))
                 .thenReturn(new ProcessOutput("client_\n", "", 0, false, false))
                 .thenReturn(new ProcessOutput("unexpected output\nclient_", "", 0, false, false))
+                .thenReturn(new ProcessOutput("partial_", "", 0, false, true))
                 .thenReturn(new ProcessOutput("", "config error", 1, false, false));
         try (var service = mockStatic(ProcessExecutor.class)) {
             service.when(ProcessExecutor::getInstance).thenReturn(executor);
             final Project project = mock(Project.class);
             assertThat(WordPressImportReconciler.configuredPrefix(project, "/custom/ddev", "/project"))
                     .isEqualTo("client_");
-            for (int attempt = 0; attempt < 2; attempt++) {
+            for (int attempt = 0; attempt < 3; attempt++) {
                 assertThatThrownBy(() -> WordPressImportReconciler.configuredPrefix(project, "/custom/ddev", "/project"))
                         .isInstanceOf(CommandFailedException.class);
             }
             final var command = ArgumentCaptor.forClass(GeneralCommandLine.class);
-            verify(executor, times(3)).executeCommandLine(command.capture(), anyInt(), eq(false));
+            verify(executor, times(4)).executeCommandLine(command.capture(), anyInt(), eq(false));
             assertThat(command.getValue().getExePath()).isEqualTo("/custom/ddev");
             assertThat(command.getValue().getParametersList().getList().get(1))
                     .contains("after_wp_config_load", "$GLOBALS['table_prefix']");
@@ -238,5 +239,26 @@ final class WordPressImportReconcilerTest {
                 "https://source.example.test", "https://target.example.test");
         assertThat(commands).hasSize(2).allSatisfy(command ->
                 assertThat(command).contains("--all-tables-with-prefix").doesNotContain("--all-tables"));
+    }
+
+    @Test
+    void skipsBroadRewriteForTwoOverlappingWordPressInstallations() {
+        final Project project = mock(Project.class);
+        final DdevSettingsState settings = new DdevSettingsState();
+        settings.wordpressUrlImportPolicy = "Always";
+        final Runner runner = mock(Runner.class);
+        when(project.getService(DdevSettingsState.class)).thenReturn(settings);
+        when(project.getService(Runner.class)).thenReturn(runner);
+        final List<String> tables = List.of("wp_options", "wp_posts", "wp_stage_options", "wp_stage_posts");
+        assertThat(WordPressImportReconciler.detectPrefix(tables)).isNull();
+        final var target = new WordPressImportReconciler.Target(project, "ddev", "/project");
+        WordPressImportReconciler.reconcileOnEdt(target, tables, "wp_", "wp_",
+                "https://prod.example.com", "https://local.ddev.site");
+        verifyNoInteractions(runner);
+        assertThat(WordPressImportReconciler.selectPrefix(tables, "wp_stage_")).isEqualTo("wp_stage_");
+        assertThat(WordPressImportReconciler.selectPrefix(List.of(
+                "wp_options", "wp_posts", "wp_2_options", "wp_2_posts"), "wp_")).isEqualTo("wp_");
+        assertThat(WordPressImportReconciler.selectPrefix(List.of(
+                "client_options", "client_posts", "wp_other"), "wp_")).isNull();
     }
 }

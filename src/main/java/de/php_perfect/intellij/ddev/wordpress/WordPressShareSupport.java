@@ -9,7 +9,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -116,7 +119,7 @@ public final class WordPressShareSupport {
 
         persistState(stateFile, new PersistedState(
                 config.toString(), replacements, plugin.toString(), pluginExisted,
-                originalPlugin == null ? null : Base64.getEncoder().encodeToString(originalPlugin)));
+                originalPlugin == null ? null : Base64.getEncoder().encodeToString(originalPlugin), fingerprint(originalConfig)));
 
         try {
             Files.writeString(config, updatedConfig, StandardCharsets.UTF_8);
@@ -162,7 +165,8 @@ public final class WordPressShareSupport {
             }
             final byte[] backup = state.originalPluginBase64() == null ? null
                     : Base64.getDecoder().decode(state.originalPluginBase64());
-            if (restoreFiles(config, state.replacements(), plugin, backup)) {
+            if (alreadyRestored(state, config, plugin, backup)
+                    || restoreFiles(stateFile, config, state.replacements(), plugin, backup)) {
                 Files.deleteIfExists(stateFile);
             }
         } catch (JsonSyntaxException | IllegalArgumentException ignored) {
@@ -242,7 +246,39 @@ public final class WordPressShareSupport {
         return index >= 0 && index == text.lastIndexOf(token);
     }
 
-    private static boolean restoreFiles(@NotNull Path config, @NotNull Map<String, String> replacements,
+    private static String fingerprint(String contents) {
+        try {
+            return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256")
+                    .digest(contents.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    // A previous close may already have restored wp-config.php while retaining the only backup
+    // of a locally edited plugin. Once both files match, only the recovery file needs removing.
+    private static boolean alreadyRestored(PersistedState state, Path config, Path plugin, byte @Nullable [] backup)
+            throws IOException {
+        return state.restoredConfigHash() != null && Files.isRegularFile(config)
+                && state.restoredConfigHash().equals(fingerprint(Files.readString(config)))
+                && (backup == null ? Files.notExists(plugin)
+                : Files.isRegularFile(plugin) && Arrays.equals(backup, Files.readAllBytes(plugin)));
+    }
+
+    private static void rememberPartialRestore(Path stateFile, Path config, Map<String, String> replacements,
+                                               Path plugin, byte[] backup, String restored) throws IOException {
+        final PersistedState recovery = new PersistedState(config.toString(), replacements, plugin.toString(),
+                true, Base64.getEncoder().encodeToString(backup), fingerprint(restored));
+        final Path temporary = Files.createTempFile(stateFile.getParent(), STATE_FILE, ".tmp");
+        try {
+            Files.writeString(temporary, GSON.toJson(recovery), StandardCharsets.UTF_8);
+            Files.move(temporary, stateFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static boolean restoreFiles(@NotNull Path stateFile, @NotNull Path config, @NotNull Map<String, String> replacements,
                                         @NotNull Path plugin, byte @Nullable [] originalPlugin) throws IOException {
         if (!Files.isRegularFile(config)) {
             return false;
@@ -281,9 +317,12 @@ public final class WordPressShareSupport {
                 Files.delete(plugin);
             }
         }
+        final boolean conflict = !temporary && originalPlugin != null && !Arrays.equals(originalPlugin, pluginContents);
+        if (conflict) {
+            rememberPartialRestore(stateFile, config, replacements, plugin, originalPlugin, restored);
+        }
         Files.writeString(config, restored, StandardCharsets.UTF_8);
-        // Retain the recovery file if it is now the only copy of a pre-existing plugin.
-        return temporary || originalPlugin == null || Arrays.equals(originalPlugin, pluginContents);
+        return !conflict;
     }
 
     private record PersistedState(
@@ -291,7 +330,8 @@ public final class WordPressShareSupport {
             @Nullable Map<String, String> replacements,
             @Nullable String pluginPath,
             boolean pluginExisted,
-            @Nullable String originalPluginBase64
+            @Nullable String originalPluginBase64,
+            @Nullable String restoredConfigHash
     ) {
     }
 
@@ -402,7 +442,7 @@ public final class WordPressShareSupport {
             checkedPath(this.root, this.stateFile);
             checkedPath(this.root, this.config);
             checkedPath(this.root, this.plugin);
-            if (restoreFiles(this.config, this.replacements, this.plugin, this.originalPlugin)) {
+            if (restoreFiles(this.stateFile, this.config, this.replacements, this.plugin, this.originalPlugin)) {
                 Files.deleteIfExists(this.stateFile);
             }
             this.closed = true;

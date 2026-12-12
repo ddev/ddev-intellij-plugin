@@ -295,4 +295,21 @@ final class WordPressConfigManagerTest {
                 .isInstanceOf(java.io.IOException.class);
         assertThat(config).hasContent("<?php\n");
     }
+
+    @Test
+    void updatesMultipleStatementsPerLine() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        Files.writeString(config, "<?php define('WP_DEBUG', false); define('WP_DEBUG_LOG', true);\n");
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config)).doesNotContain("define('WP_DEBUG', false)")
+                .containsOnlyOnce("WP_DEBUG_LOG");
+    }
+
+    @Test
+    void insertsBeforeInlineBootstrapWithAValidPhpOpeningTag() throws Exception {
+        final Path config = this.projectRoot.resolve("wp-config.php");
+        Files.writeString(config, "<?php require_once 'wp-settings.php';\n");
+        WordPressConfigManager.setDebugMode(this.projectRoot, WordPressConfigManager.DebugMode.ENABLED);
+        assertThat(Files.readString(config)).startsWith("<?php\n").containsSubsequence("WP_DEBUG", "require_once");
+    }
 }

@@ -361,21 +361,23 @@ public final class WordPressConfigManager {
      */
     static @NotNull Pattern constantPattern(@NotNull String name) {
         final String quotedName = Pattern.quote(name);
-        return Pattern.compile("(?m)^[\\t ]*"
+        return Pattern.compile("(?m)(?:^|(?<=;)|(?<=<\\?php)|(?<=\\{))[\\t ]*"
                 + "(?:if\\s*\\(\\s*!\\s*defined\\s*\\(\\s*(['\"])" + quotedName + "\\1\\s*\\)\\s*\\)\\s*(?:\\{\\s*)?)?"
                 + "(?<statement>(?:defined\\s*\\(\\s*(['\"])" + quotedName + "\\3\\s*\\)\\s*\\|\\|\\s*)?"
                 + "define\\s*\\(\\s*(['\"])" + quotedName + "\\4\\s*,\\s*(?<value>[^;\\r\\n]+?)\\s*\\)\\s*;)"
-                + "(?=[\\t ]*(?://|#|/\\*|\\}|\\R|$))");
+                + "(?=[\\t ]*(?://|#|/\\*|\\}|\\R|$|\\w|\\$|\\?>))");
     }
 
     private static @NotNull String insertDefinition(@NotNull String content, @NotNull String definition) {
         final String newline = content.contains("\r\n") ? "\r\n" : "\n";
         // Whichever comes first: the DDEV include, the bootstrap or the "stop editing" marker.
-        final Matcher anchor = Pattern.compile("(?im)^[\\t ]*(?:/\\*\\s+That's all"
+        final Matcher anchor = Pattern.compile("(?im)(?:^|(?<=;)|(?<=<\\?php))[\\t ]*(?:/\\*\\s+That's all"
                 + "|\\$\\w+\\s*=.*wp-config-ddev\\.php"
                 + "|(?:require|include)(?:_once)?\\b.*wp-(?:config-ddev|settings)\\.php)").matcher(content);
         if (new PhpCode(content).find(anchor)) {
-            return content.substring(0, anchor.start()) + definition + newline + content.substring(anchor.start());
+            final String before = content.substring(0, anchor.start());
+            return before + (before.isEmpty() || before.endsWith("\n") ? "" : newline)
+                    + definition + newline + content.substring(anchor.start());
         }
 
         final int phpClose = content.lastIndexOf("?>");

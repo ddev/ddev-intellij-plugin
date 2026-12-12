@@ -280,4 +280,27 @@ final class WordPressShareSupportTest {
         assertThat(state).doesNotExist();
         assertThat(config).hasContent(original);
     }
+
+    @Test
+    void canShareAfterResolvingPluginConflict() throws Exception {
+        final Path config = Files.writeString(this.projectRoot.resolve("wp-config.php"), "<?php\n");
+        final Path plugin = this.projectRoot.resolve("wp-content/mu-plugins/ddev-intellij-share.php");
+        Files.createDirectories(plugin.getParent());
+        Files.writeString(plugin, "original");
+        try (var first = WordPressShareSupport.start(this.projectRoot, "https://first.example.test")) {
+            assertThat(first).isNotNull();
+            Files.writeString(plugin, "user edits");
+            Files.writeString(config, Files.readString(config) + "// independent change\n");
+        }
+        assertThat(plugin).hasContent("user edits");
+        assertThat(config).hasContent("<?php\n// independent change\n");
+        assertThatThrownBy(() -> WordPressShareSupport.start(this.projectRoot, "https://second.example.test"))
+                .isInstanceOf(IOException.class);
+        assertThat(plugin).hasContent("user edits");
+        Files.writeString(plugin, "original");
+        try (var second = WordPressShareSupport.start(this.projectRoot, "https://second.example.test")) {
+            assertThat(second).isNotNull();
+        }
+        assertThat(plugin).hasContent("original");
+    }
 }

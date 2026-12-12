@@ -62,8 +62,7 @@ public final class WordPressImportReconciler {
                 final List<String> tables = executeLines(binary, workingDirectory,
                         List.of(CMD_MYSQL, "-Nse", "SHOW TABLES;"));
                 final String targetPrefix = configuredPrefix(project, binary, workingDirectory);
-                final String prefix = tables.contains(targetPrefix + TABLE_OPTIONS) && tables.contains(targetPrefix + "posts")
-                        ? targetPrefix : detectPrefix(tables);
+                final String prefix = selectPrefix(tables, targetPrefix);
                 if (prefix == null) {
                     return;
                 }
@@ -95,6 +94,9 @@ public final class WordPressImportReconciler {
     static void reconcileOnEdt(@NotNull Target target, @NotNull List<String> tables,
                                @NotNull String prefix, @NotNull String targetPrefix,
                                @NotNull String siteUrl, @NotNull String targetUrl) {
+        if (!prefix.equals(selectPrefix(tables, targetPrefix))) {
+            return;
+        }
         final Project project = target.project();
         final DdevSettingsState settings = DdevSettingsState.getInstance(project);
         final Runnable reconcileUrl = () -> reconcileUrl(project, target.binary(), target.workingDirectory(),
@@ -187,6 +189,18 @@ public final class WordPressImportReconciler {
         } else {
             settings.wordpressUrlImportPolicy = newValue;
         }
+    }
+
+    // WP-CLI searches every table starting with the configured prefix, including other installations
+    // such as wp_stage_ inside wp_. Disjoint installations are safe when the configured site exists.
+    static @Nullable String selectPrefix(@NotNull List<String> tables, @NotNull String configured) {
+        final List<String> matching = tables.stream().filter(name -> name.startsWith(configured)).toList();
+        if (matching.contains(configured + TABLE_OPTIONS) && matching.contains(configured + "posts")) {
+            return configured.equals(detectPrefix(matching)) ? configured : null;
+        }
+        final String source = detectPrefix(tables);
+        // Reject unrelated tables in the destination scope before a rename broadens the URL update.
+        return source != null && matching.stream().allMatch(name -> name.startsWith(source)) ? source : null;
     }
 
     static @Nullable String detectPrefix(@NotNull List<String> tables) {
@@ -406,7 +420,7 @@ public final class WordPressImportReconciler {
                 .withEnvironment("DDEV_NONINTERACTIVE", "true");
         final ProcessOutput output = ProcessExecutor.getInstance().executeCommandLine(
                 commandLine, COMMAND_TIMEOUT, false);
-        if (output.isTimeout() || output.getExitCode() != 0) {
+        if (output.isCancelled() || output.isTimeout() || output.getExitCode() != 0) {
             throw new CommandFailedException("Command failed: " + commandLine.getCommandLineString());
         }
         return output.getStdout();
