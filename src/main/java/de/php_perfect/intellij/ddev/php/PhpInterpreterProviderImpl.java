@@ -49,34 +49,16 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         final ManagedConfigurationIndex managedConfigurationIndex = ManagedConfigurationIndex.getInstance(this.project);
         final IndexEntry indexEntry = managedConfigurationIndex.get(DdevInterpreterConfig.class);
 
-        PhpInterpreter interpreter = null;
-        if (indexEntry != null
-                && (interpreter = interpretersManager.findInterpreterById(indexEntry.id())) != null
-                && indexEntry.hashEquals(hash)
-                && isDdevCredentials(interpreter)) {
+        PhpInterpreter interpreter = indexEntry == null ? null : interpretersManager.findInterpreterById(indexEntry.id());
+        if (indexEntry != null && interpreter != null && indexEntry.hashEquals(hash) && isDdevCredentials(interpreter)) {
             LOG.debug(String.format("PHP interpreter configuration %s is up to date", name));
-            final String current = interpreter.getName();
-            final String preferred = current == null || current.isBlank() ? name : current;
-            final String unique = displayName(interpretersManager, interpreter, preferred);
-            final boolean renamed = !unique.equals(current);
-            if (renamed) {
-                interpreter.setName(unique);
-                this.loadPhpInfo(interpreter);
-            }
-            this.setDefaultIfNeeded(interpreter, renamed ? current : null, false);
-            this.updateComposerInterpreterIfNeeded(interpreter, renamed ? current : null, false);
+            this.refreshSelection(interpretersManager, interpreter, name);
             return;
         }
 
         LOG.debug(String.format("Updating PHP interpreter configuration %s", name));
-
-        if (interpreter == null) {
-            final PhpInterpreter legacy = interpretersManager.findInterpreter(LEGACY_INTERPRETER_NAME);
-            // A configured local PHP executable can also have the display name DDEV.
-            if (legacy != null && legacy.isProjectLevel() && (isDdevCredentials(legacy)
-                    || legacy.getHomePath() == null || legacy.getHomePath().isBlank())) {
-                interpreter = legacy;
-            }
+        if (interpreter == null || !canManage(interpreter)) {
+            interpreter = findLegacyInterpreter(interpretersManager);
         }
 
         final String previousName = interpreter != null ? interpreter.getName() : null;
@@ -98,6 +80,31 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
         managedConfigurationIndex.set(interpreter.getId(), DdevInterpreterConfig.class, hash);
         DdevNotifier.getInstance(project).notifyPhpInterpreterUpdated(interpreterConfig.phpVersion());
+    }
+
+    private void refreshSelection(PhpInterpretersManagerImpl manager, PhpInterpreter interpreter, String projectName) {
+        final String current = interpreter.getName();
+        final String unique = displayName(manager, interpreter, current.isBlank() ? projectName : current);
+        final boolean renamed = !unique.equals(current);
+        if (renamed) {
+            interpreter.setName(unique);
+            this.loadPhpInfo(interpreter);
+        }
+        final String previousName = renamed ? current : null;
+        this.setDefaultIfNeeded(interpreter, previousName, false);
+        this.updateComposerInterpreterIfNeeded(interpreter, previousName, false);
+    }
+
+    private static @Nullable PhpInterpreter findLegacyInterpreter(PhpInterpretersManagerImpl manager) {
+        final PhpInterpreter legacy = manager.findInterpreter(LEGACY_INTERPRETER_NAME);
+        return legacy != null && legacy.isProjectLevel() && canManage(legacy) ? legacy : null;
+    }
+
+    // Only repair an empty placeholder. A local executable can reuse either the name or the ID.
+    private static boolean canManage(PhpInterpreter interpreter) {
+        final String home = interpreter.getHomePath();
+        return isDdevCredentials(interpreter)
+                || (!(interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData) && (home == null || home.isBlank()));
     }
 
     // Both the project interpreter and Composer resolve by display name. Credentials must
