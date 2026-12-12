@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
     private static final @NotNull Logger LOG = Logger.getInstance(DdevContainerExecutorImpl.class);
     private static final @NotNull String DDEV_NONINTERACTIVE_ENV = "DDEV_NONINTERACTIVE";
+    private static final String CUSTOM_VALUE = "<custom>";
     private static final int POSIX_MODE_EXECUTABLE = 0_755;
     private static final int POSIX_MODE_REGULAR = 0_644;
     private static final int DEFAULT_TIMEOUT_MS = 60_000;
@@ -279,7 +280,9 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.startProcess(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+        return this.startProcess(
+                this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments),
+                describeExecSummary(service, remoteWorkDir, environment, executable, arguments));
     }
 
     @Override
@@ -292,12 +295,14 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.startProcess(this.createInternalExecCommandLine(service, executable, arguments));
+        return this.startProcess(
+                this.createInternalExecCommandLine(service, executable, arguments),
+                describeExecSummary(service, null, Map.of(), executable, arguments));
     }
 
-    private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
+    private @NotNull Process startProcess(@NotNull GeneralCommandLine commandLine, @NotNull String summary) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Starting DDEV exec process: " + commandLine.getCommandLineString());
+            LOG.debug("Starting DDEV exec process: " + summary);
         }
         try {
             return commandLine.createProcess();
@@ -314,7 +319,9 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.runAndCapture(this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments));
+        return this.runAndCapture(
+                this.createExecCommandLine(service, remoteWorkDir, environment, executable, arguments),
+                describeExecSummary(service, remoteWorkDir, environment, executable, arguments));
     }
 
     private @NotNull ProcessOutput executeInternalAndCapture(
@@ -322,12 +329,14 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) throws ExecutionException {
-        return this.runAndCapture(this.createInternalExecCommandLine(service, executable, arguments));
+        return this.runAndCapture(
+                this.createInternalExecCommandLine(service, executable, arguments),
+                describeExecSummary(service, null, Map.of(), executable, arguments));
     }
 
-    private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine) throws ExecutionException {
+    private @NotNull ProcessOutput runAndCapture(@NotNull GeneralCommandLine commandLine, @NotNull String summary) throws ExecutionException {
         if (LOG.isDebugEnabled()) {
-            LOG.debug("Executing DDEV exec command: " + commandLine.getCommandLineString());
+            LOG.debug("Executing DDEV exec command: " + summary);
         }
         final ProcessOutput output;
         try {
@@ -339,6 +348,22 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             throw new CantRunException(DdevIntegrationBundle.message("remote.exec.error.timeout"));
         }
         return output;
+    }
+
+    static @NotNull String describeExecSummary(
+            @NotNull String service,
+            @Nullable String remoteWorkDir,
+            @NotNull Map<String, String> environment,
+            @NotNull String executable,
+            @NotNull List<String> arguments
+    ) {
+        final List<String> envNames = environment.keySet().stream()
+                .filter(name -> name.matches("[a-zA-Z_]\\w*")).sorted().toList();
+        return "service=" + (service.matches("[\\w.-]+") ? service : CUSTOM_VALUE)
+                + ", workDir=" + (remoteWorkDir == null ? "<default>" : CUSTOM_VALUE)
+                + ", executable=" + (executable.matches("[\\w.+-]+") ? executable : CUSTOM_VALUE)
+                + ", envKeys=" + envNames
+                + ", argCount=" + arguments.size();
     }
 
     @Override

@@ -7,6 +7,7 @@ import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.cmd.CommandLineRedactor;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
@@ -229,6 +230,43 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     @Test
     void quotesArgumentsWithSingleQuotesSafely() {
         Assertions.assertEquals("'a'\"'\"'b'", DdevContainerExecutorImpl.shellQuote("a'b"));
+    }
+
+    @Test
+    void buildExecCommandLineRedactsCredentialsThroughCommandLineRedactor() {
+        final Map<String, String> env = new LinkedHashMap<>();
+        env.put("APP_KEY", "base64:exec-app-key");
+        env.put("PWD", "/var/www/html");
+
+        final GeneralCommandLine cmd = DdevContainerExecutorImpl.buildExecCommandLine(
+                "/usr/bin/ddev",
+                "/tmp/project",
+                "web",
+                "/var/www/html",
+                env,
+                "mysql",
+                List.of("-uroot", "-pEXEC_SECRET", "--author=Jane")
+        );
+
+        final String described = CommandLineRedactor.describe(cmd);
+        Assertions.assertTrue(described.contains("APP_KEY=<redacted>"), described);
+        Assertions.assertTrue(described.contains("PWD=/var/www/html"), described);
+        Assertions.assertTrue(described.contains("-p<redacted>"), described);
+        Assertions.assertTrue(described.contains("--author=Jane"), described);
+        Assertions.assertFalse(described.contains("exec-app-key"), described);
+        Assertions.assertFalse(described.contains("EXEC_SECRET"), described);
+
+        final String summary = DdevContainerExecutorImpl.describeExecSummary(
+                "web", "/var/www/html", env, "mysql", List.of("-uroot", "-pEXEC_SECRET", "--author=Jane"));
+        Assertions.assertTrue(summary.contains("executable=mysql"), summary);
+        Assertions.assertTrue(summary.contains("envKeys=[APP_KEY, PWD]"), summary);
+        Assertions.assertTrue(summary.contains("argCount=3"), summary);
+        Assertions.assertFalse(summary.contains("exec-app-key"), summary);
+        Assertions.assertFalse(summary.contains("EXEC_SECRET"), summary);
+        final String custom = DdevContainerExecutorImpl.describeExecSummary(
+                "custom --token=PRIVATE", "/PRIVATE", Map.of("NAME=PRIVATE", "value"),
+                "bash -c PRIVATE", List.of("PRIVATE"));
+        Assertions.assertFalse(custom.contains("PRIVATE"), custom);
     }
 
     @Test

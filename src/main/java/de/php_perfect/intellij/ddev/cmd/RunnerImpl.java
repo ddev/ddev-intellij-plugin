@@ -50,7 +50,7 @@ public final class RunnerImpl implements Runner, Disposable {
                     runContentExecutor.run();
                 }, ModalityState.nonModal());
             } catch (ExecutionException exception) {
-                LOG.warn("An error occurred running " + commandLine.getCommandLineString(), exception);
+                LOG.warn("An error occurred running " + CommandLineRedactor.summary(commandLine) + " (" + exception.getClass().getSimpleName() + ")");
             }
         });
     }

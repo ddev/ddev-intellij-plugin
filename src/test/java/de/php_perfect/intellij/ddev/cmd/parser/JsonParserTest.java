@@ -72,4 +72,13 @@ final class JsonParserTest {
 
         Assertions.assertEquals(expected, new JsonParserImpl().parse("\n{\"raw\":{\"foo\":\"Bar\"}}", TestObject.class));
     }
+
+    @Test
+    void numericConversionErrorsDoNotExposeRawValuesInNestedCauses() {
+        final JsonParserException failure = Assertions.assertThrows(JsonParserException.class,
+                () -> new JsonParserImpl().parse("{\"raw\":\"PRIVATE_VALUE\"}", Integer.class));
+        final java.io.StringWriter trace = new java.io.StringWriter();
+        failure.printStackTrace(new java.io.PrintWriter(trace));
+        Assertions.assertFalse(trace.toString().contains("PRIVATE_VALUE"));
+    }
 }

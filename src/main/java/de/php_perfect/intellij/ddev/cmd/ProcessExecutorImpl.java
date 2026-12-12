@@ -26,7 +26,10 @@ public class ProcessExecutorImpl implements ProcessExecutor {
                 ProcessOutput output = processHandler.runProcess(timeout);
                 outputReference.set(output);
 
-                LOG.debug("command: " + processHandler.getCommandLine() + " returned: " + output);
+                if (LOG.isDebugEnabled()) {
+                    LOG.debug("command: " + CommandLineRedactor.summary(patchedCommandLine)
+                            + " exited with code " + output.getExitCode());
+                }
             } catch (ExecutionException e) {
                 exceptionReference.set(e);
             }
