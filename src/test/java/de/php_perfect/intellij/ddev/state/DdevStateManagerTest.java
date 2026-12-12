@@ -3,18 +3,15 @@ package de.php_perfect.intellij.ddev.state;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.execution.process.ProcessOutput;
-import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import com.intellij.util.xmlb.XmlSerializer;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
@@ -37,7 +34,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testInitialize() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
 
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
@@ -64,6 +61,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
                 .build());
 
         Assertions.assertEquals(expectedState, ddevStateManager.getState());
+        Assertions.assertEquals("", DdevWorkspaceSettings.getInstance(project).ddevBinary);
     }
 
     @Test
@@ -87,7 +85,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testUpdateDescription() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
 
         final Project project = this.getProject();
         final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
@@ -132,7 +130,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testFailingOverrideDoesNotFallBackToPath() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
 
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
@@ -158,90 +156,6 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
             Mockito.verify(notifier).notifyDdevCommandFailed(Mockito.eq("--version"), Mockito.anyString());
         } finally {
             settings.ddevBinary = "";
-        }
-    }
-
-    @Test
-    void testLegacyBinaryMatchingPathResetsSilently() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
-
-        final Project project = this.getProject();
-        final DdevSettingsState shared = DdevSettingsState.getInstance(project);
-        final DdevWorkspaceSettings local = DdevWorkspaceSettings.getInstance(project);
-        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
-        ServiceContainerUtil.replaceService(project, DdevNotifier.class, notifier, this.getTestRootDisposable());
-
-        local.ddevBinary = "";
-        local.legacyBinaryMigrated = false;
-        shared.setDdevBinary("/foo/bar/bin/ddev");
-
-        try {
-            final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
-            this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
-
-            final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
-            ddevStateManager.initialize();
-
-            Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
-            Assertions.assertEquals("", local.ddevBinary);
-            Assertions.assertTrue(local.legacyBinaryMigrated);
-            Mockito.verify(notifier, Mockito.never()).notifyLegacyBinaryIgnored(Mockito.anyString());
-        } finally {
-            shared.clearLegacyDdevBinary();
-            local.ddevBinary = "";
-            local.legacyBinaryMigrated = false;
-        }
-    }
-
-    @Test
-    void testLegacyNonPathBinaryInSharedSettingsIsNotAutoExecuted() throws IOException {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
-
-        final Project project = this.getProject();
-        final DdevSettingsState shared = DdevSettingsState.getInstance(project);
-        final DdevWorkspaceSettings local = DdevWorkspaceSettings.getInstance(project);
-        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
-        ServiceContainerUtil.replaceService(project, DdevNotifier.class, notifier, this.getTestRootDisposable());
-
-        final Path fakeCustomBinary = Files.createTempFile("custom-ddev-", "");
-        local.ddevBinary = "";
-        local.legacyBinaryMigrated = false;
-        shared.setDdevBinary(fakeCustomBinary.toString());
-
-        try {
-            final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
-            this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
-
-            final DdevStateManager ddevStateManager = DdevStateManager.getInstance(project);
-            ddevStateManager.initialize();
-
-            Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
-            Assertions.assertEquals("", local.ddevBinary);
-            Assertions.assertFalse(local.legacyBinaryMigrated);
-            Assertions.assertEquals(fakeCustomBinary.toString(), shared.getLegacyDdevBinary());
-            Mockito.verify(notifier).notifyLegacyBinaryIgnored(fakeCustomBinary.toString());
-
-            // A settings save removes the old shared value before the user answers the prompt.
-            shared.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(shared), DdevSettingsState.class));
-            local.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(local), DdevWorkspaceSettings.class));
-            Assertions.assertEquals("", shared.getLegacyDdevBinary());
-            Assertions.assertEquals(fakeCustomBinary.toString(), local.pendingLegacyBinary);
-            Assertions.assertEquals("", DdevSettingsState.getConfiguredBinary(project));
-            mockProcessExecutor.addProcessOutput(expectedLookup, new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false));
-            this.prepareCommand("/foo/bar/bin/ddev --version", "ddev version v1.19.0");
-            ddevStateManager.reinitialize();
-            Mockito.verify(notifier, Mockito.times(2)).notifyLegacyBinaryIgnored(fakeCustomBinary.toString());
-            Assertions.assertEquals("/foo/bar/bin/ddev", ddevStateManager.getState().getDdevBinary());
-            DdevSettingsState.setConfiguredBinary(project, "/manual/ddev");
-            Assertions.assertEquals("", local.pendingLegacyBinary);
-            Assertions.assertTrue(local.legacyBinaryMigrated);
-        } finally {
-            Files.deleteIfExists(fakeCustomBinary);
-            shared.clearLegacyDdevBinary();
-            local.ddevBinary = "";
-            local.legacyBinaryMigrated = false;
         }
     }
 
@@ -296,7 +210,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
     @Test
     void testUnstartableOverrideIsNotReplacedByPathBinary() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        String expectedLookup = SystemInfo.isWindows ? "where ddev" : "which ddev";
 
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
@@ -337,27 +251,6 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         }
     }
 
-    @Test
-    void testWslLegacyLinuxPathIsResolvedThroughDistribution() throws IOException {
-        final Path fakeWslBinary = Files.createTempFile("wsl-ddev-", "");
-        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
-        Mockito.when(distribution.getWindowsPath("/home/linuxbrew/.linuxbrew/bin/ddev"))
-                .thenReturn(fakeWslBinary.toString());
-        Mockito.when(distribution.getWindowsPath("/usr/local/bin/ddev"))
-                .thenReturn(fakeWslBinary.toString());
-        Mockito.when(distribution.getWindowsPath("/missing/ddev"))
-                .thenReturn(fakeWslBinary.resolveSibling("missing-ddev-" + System.nanoTime()).toString());
-
-        try {
-            Assertions.assertTrue(DdevStateManagerImpl.isExistingBinary("/home/linuxbrew/.linuxbrew/bin/ddev", distribution));
-            Assertions.assertTrue(DdevStateManagerImpl.matchesPathBinary(
-                    "/home/linuxbrew/.linuxbrew/bin/ddev", "/usr/local/bin/ddev", distribution));
-            Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/missing/ddev", distribution));
-        } finally {
-            Files.deleteIfExists(fakeWslBinary);
-        }
-    }
-
     private void prepareCommand(String command, String output) {
         final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
 
@@ -382,15 +275,5 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         DdevStateManager.getInstance(this.getProject()).resetState();
 
         super.tearDown();
-    }
-
-    @Test
-    void invalidWslMigrationPathsDoNotAbortInitialization() {
-        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
-        Mockito.when(distribution.getWindowsPath("/invalid")).thenThrow(new IllegalArgumentException("invalid path"));
-        Assertions.assertFalse(DdevStateManagerImpl.matchesPathBinary("/invalid", "/opt/ddev", distribution));
-        Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/invalid", distribution));
-        Mockito.when(distribution.getWindowsPath("/unmapped")).thenReturn("");
-        Assertions.assertFalse(DdevStateManagerImpl.isExistingBinary("/unmapped", distribution));
     }
 }

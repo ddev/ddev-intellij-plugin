@@ -1,6 +1,5 @@
 package de.php_perfect.intellij.ddev.notification;
 
-import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
@@ -13,16 +12,12 @@ import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsConfigurable;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
-import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
-import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
 
 public final class DdevNotifierImpl implements DdevNotifier {
     public static final String STICKY = "DdevIntegration.Sticky";
     public static final String NON_STICKY = "DdevIntegration.NonSticky";
     private final @NotNull Project project;
-    private Notification migrationPrompt;
 
     public DdevNotifierImpl(final @NotNull Project project) {
         this.project = project;
@@ -149,61 +144,6 @@ public final class DdevNotifierImpl implements DdevNotifier {
                             DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
                             () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
                     .notify(this.project);
-        }, ModalityState.nonModal());
-    }
-
-    private boolean isPending(@NotNull String legacyBinary) {
-        if (this.project.isDisposed()) {
-            return false;
-        }
-        final var workspace = DdevWorkspaceSettings.getInstance(this.project);
-        return !workspace.legacyBinaryMigrated && workspace.ddevBinary.isBlank()
-                && legacyBinary.equals(workspace.pendingLegacyBinary);
-    }
-
-    @Override
-    public void notifyLegacyBinaryIgnored(final @NotNull String legacyBinary) {
-        ApplicationManager.getApplication().invokeLater(() -> {
-            if (!this.isPending(legacyBinary)) {
-                return;
-            }
-            if (this.migrationPrompt != null) {
-                this.migrationPrompt.expire();
-            }
-            this.migrationPrompt = NotificationGroupManager.getInstance()
-                    .getNotificationGroup(STICKY)
-                    .createNotification(
-                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.title"),
-                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.text", StringUtil.escapeXmlEntities(legacyBinary)),
-                            NotificationType.INFORMATION
-                    )
-                    .addAction(NotificationAction.createSimpleExpiring(
-                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.use"),
-                            () -> {
-                                if (!this.isPending(legacyBinary)) {
-                                    return;
-                                }
-                                DdevSettingsState.setConfiguredBinary(this.project, legacyBinary);
-                                ApplicationManager.getApplication().executeOnPooledThread(
-                                        () -> {
-                                            if (!this.project.isDisposed()) {
-                                                DdevStateManager.getInstance(this.project).reinitialize();
-                                            }
-                                        });
-                            }))
-                    .addAction(NotificationAction.createSimpleExpiring(
-                            DdevIntegrationBundle.message("notification.legacyBinaryIgnored.ignore"),
-                            () -> {
-                                if (!this.isPending(legacyBinary)) {
-                                    return;
-                                }
-                                DdevWorkspaceSettings.getInstance(this.project).finishBinaryMigration();
-                                DdevSettingsState.getInstance(this.project).clearLegacyDdevBinary();
-                            }))
-                    .addAction(NotificationAction.createSimpleExpiring(
-                            DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
-                            () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)));
-            this.migrationPrompt.notify(this.project);
         }, ModalityState.nonModal());
     }
 }

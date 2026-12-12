@@ -14,7 +14,7 @@ final class WhichProvider {
             return "which";
         }
 
-        WSLDistribution distribution = workingDirectory == null ? null : WslPath.getDistributionByWindowsUncPath(workingDirectory);
+        WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(workingDirectory);
 
         if (distribution != null) {
             return "which";

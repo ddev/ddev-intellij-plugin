@@ -1,7 +1,6 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.ExecutionException;
-import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.SystemInfo;
@@ -26,72 +25,41 @@ final class BinaryLocatorTest extends BasePlatformTestCase {
 
     @Test
     void findBinary() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        String expectedWhich = "which";
+        if (SystemInfo.isWindows) {
+            expectedWhich = "where";
+        }
 
-        ProcessOutput processOutput = new ProcessOutput("/foo/bar/bin/ddev\n/other/ddev\n", "", 0, false, false);
+        ProcessOutput processOutput = new ProcessOutput("/foo/bar/bin/ddev", "", 0, false, false);
 
         MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedLookup, processOutput);
+        mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", processOutput);
 
         Assertions.assertEquals("/foo/bar/bin/ddev", new BinaryLocatorImpl().findInPath(getProject()));
     }
 
     @Test
     void isNotInstalled() {
-        String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        String expectedWhich = "which";
+        if (SystemInfo.isWindows) {
+            expectedWhich = "where";
+        }
 
         ProcessOutput processOutput = new ProcessOutput("", "", 1, false, false);
 
         MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessOutput(expectedLookup, processOutput);
+        mockProcessExecutor.addProcessOutput(expectedWhich + " ddev", processOutput);
 
         Assertions.assertNull(new BinaryLocatorImpl().findInPath(getProject()));
     }
 
     @Test
     void lookupFailure() {
-        final String expectedLookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
+        final String which = SystemInfo.isWindows ? "where" : "which";
 
         MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-        mockProcessExecutor.addProcessFailure(expectedLookup, new ExecutionException("not startable"));
+        mockProcessExecutor.addProcessFailure(which + " ddev", new ExecutionException("not startable"));
 
         Assertions.assertNull(new BinaryLocatorImpl().findInPath(getProject()));
-    }
-
-    @Test
-    void windowsLookupScopesWhereToPathOutsideProjectDirectory() {
-        final GeneralCommandLine cmd = BinaryLocatorImpl.buildLookupCommand("where", "/untrusted/repo");
-
-        Assertions.assertEquals("where $PATH:ddev", cmd.getCommandLineString());
-        Assertions.assertNotNull(cmd.getWorkDirectory());
-        Assertions.assertNotEquals("/untrusted/repo", cmd.getWorkDirectory().getPath());
-    }
-
-    @Test
-    void rejectsPartialResultsEvenWithAZeroExitCode() {
-        final var executor = (MockProcessExecutor) ProcessExecutor.getInstance();
-        final String lookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
-        for (boolean timeout : new boolean[]{true, false}) {
-            executor.addProcessOutput(lookup, new ProcessOutput("/usr/bin/ddev\n", "", 0, timeout, !timeout));
-            Assertions.assertNull(new BinaryLocatorImpl().findInPath(getProject()));
-        }
-    }
-
-    @Test
-    void skipsLoginMessagesAndRelativeExecutables() {
-        final var executor = (MockProcessExecutor) ProcessExecutor.getInstance();
-        final String lookup = SystemInfo.isWindows ? "where $PATH:ddev" : "which ddev";
-        executor.addProcessOutput(lookup, new ProcessOutput("Welcome!\n./ddev\n/opt/DDEV Apps/bin/ddev\n", "", 0, false, false));
-        Assertions.assertEquals("/opt/DDEV Apps/bin/ddev", new BinaryLocatorImpl().findInPath(getProject()));
-    }
-
-    @Test
-    void acceptsWindowsAndWslPathsWhileRejectingShellNoise() {
-        for (String path : java.util.List.of("C:\\Program Files\\DDEV\\ddev.EXE", "\\\\server\\DDEV\\ddev.cmd", "/opt/bin/ddev")) {
-            Assertions.assertTrue(BinaryLocatorImpl.isAbsoluteDdevPath(path), path);
-        }
-        for (String line : java.util.List.of("Welcome!", "ddev", "./ddev", "C:ddev.exe", "/bin/sh: profile warning", "/root/\0/ddev")) {
-            Assertions.assertFalse(BinaryLocatorImpl.isAbsoluteDdevPath(line), line);
-        }
     }
 }

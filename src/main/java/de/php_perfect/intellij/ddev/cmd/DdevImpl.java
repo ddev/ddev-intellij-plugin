@@ -59,9 +59,6 @@ public final class DdevImpl implements Ddev {
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, VERSION_COMMAND_TIMEOUT, false);
 
-            if (processOutput.isCancelled()) {
-                throw new CommandFailedException("DDEV command was canceled");
-            }
             if (processOutput.isTimeout()) {
                 throw new CommandFailedException("Command timed out after " + (VERSION_COMMAND_TIMEOUT / 1000) + " seconds: " + commandLine.getCommandLineString() + " in " + commandLine.getWorkDirectory().getPath());
             }
