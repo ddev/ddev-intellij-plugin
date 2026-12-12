@@ -41,12 +41,7 @@ public final class JsonParserImpl implements JsonParser {
         try (Scanner scanner = new Scanner(json)) {
             while (scanner.hasNextLine()) {
                 final JsonObject line = GSON.fromJson(scanner.nextLine(), JsonObject.class);
-                if (line == null) {
-                    continue;
-                }
-                final var level = line.get("level");
-                if (level != null && level.isJsonPrimitive() &&
-                        !"info".equalsIgnoreCase(level.getAsString()) && requireRaw) {
+                if (line == null || (requireRaw && !isResultLine(line))) {
                     continue;
                 }
                 final var raw = line.get("raw");
@@ -63,5 +58,10 @@ public final class JsonParserImpl implements JsonParser {
             throw new JsonParserException("DDEV returned no result payload");
         }
         return null;
+    }
+
+    private static boolean isResultLine(JsonObject line) {
+        final var level = line.get("level");
+        return level == null || (level.isJsonPrimitive() && "info".equalsIgnoreCase(level.getAsString()));
     }
 }

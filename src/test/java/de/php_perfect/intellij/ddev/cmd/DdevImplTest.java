@@ -11,6 +11,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -33,22 +35,19 @@ final class DdevImplTest extends BasePlatformTestCase {
         super.tearDown();
     }
 
-    @Test
-    void missingRawListIsNotAnEmptyProjectList() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"level\":\"warning\",\"msg\":\"project lookup failed\"}",
+            "{\"raw\":[{\"status\":\"running\",\"approot\":\"/work/site\"}]}",
+            "{\"level\":\"warning\",\"msg\":\"could not read registry\",\"raw\":null}",
+            "{\"level\":{},\"raw\":[]}"
+    })
+    void rejectsIncompleteOrInvalidProjectLists(String output) {
         final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
-        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(
-                "{\"level\":\"warning\",\"msg\":\"project lookup failed\"}", "", 0, false, false));
-        Assertions.assertThrows(CommandFailedException.class,
-                () -> new DdevImpl().listProjects("ddev", getProject()));
-    }
-
-    @Test
-    void rejectsARunningProjectWithNoName() {
-        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
-        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(
-                "{\"raw\":[{\"status\":\"running\",\"approot\":\"/work/site\"}]}", "", 0, false, false));
-        Assertions.assertThrows(CommandFailedException.class,
-                () -> new DdevImpl().listProjects("ddev", getProject()));
+        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(output, "", 0, false, false));
+        final DdevImpl ddev = new DdevImpl();
+        final Project project = getProject();
+        Assertions.assertThrows(CommandFailedException.class, () -> ddev.listProjects("ddev", project));
     }
 
     @Test
@@ -370,13 +369,5 @@ final class DdevImplTest extends BasePlatformTestCase {
         executor.addProcessOutput("ddev --version", new ProcessOutput("ddev version v1.25.6", "", 0, false, true));
         Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listProjects("ddev", getProject()));
         Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().version("ddev", getProject()));
-    }
-
-    @Test
-    void aDiagnosticWithNullPayloadIsNotAnEmptyProjectRegistry() {
-        final MockProcessExecutor executor = (MockProcessExecutor) ProcessExecutor.getInstance();
-        executor.addProcessOutput("ddev list --json-output", new ProcessOutput(
-                "{\"level\":\"warning\",\"msg\":\"could not read registry\",\"raw\":null}", "", 0, false, false));
-        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listProjects("ddev", getProject()));
     }
 }
