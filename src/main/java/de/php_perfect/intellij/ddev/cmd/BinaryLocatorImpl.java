@@ -37,6 +37,7 @@ public class BinaryLocatorImpl implements BinaryLocator {
 
     private static @Nullable String findInWslPath(@NotNull String projectDir) {
         if (WslPath.getDistributionByWindowsUncPath(projectDir) == null) {
+            LOG.warn("No WSL distribution found for project directory " + projectDir);
             return null;
         }
 
@@ -45,7 +46,12 @@ public class BinaryLocatorImpl implements BinaryLocator {
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, BINARY_LOOKUP_TIMEOUT, true);
 
-            if (processOutput.isTimeout() || processOutput.isCancelled() || processOutput.getExitCode() != 0) {
+            if (processOutput.isTimeout()) {
+                LOG.warn("Looking up the ddev binary on the WSL PATH timed out after " + (BINARY_LOOKUP_TIMEOUT / 1000) + " seconds");
+                return null;
+            }
+
+            if (processOutput.isCancelled() || processOutput.getExitCode() != 0) {
                 return null;
             }
 
