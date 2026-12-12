@@ -235,10 +235,11 @@ tasks {
         systemProperty("jetbrainsd.discovery.enabled", "false")
         systemProperty("jetbrainsd.uri.handling.enabled", "false")
 
-        // IntelliJ can throw on a background thread after logging an error, leaving JUnit green.
+        // IntelliJ can log errors or throw on background threads without failing JUnit.
         val backgroundFailures = ConcurrentSkipListSet<String>()
         addTestOutputListener { descriptor, event ->
-            if (event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
+            if (event.message.startsWith("ERROR:") ||
+                event.message.contains("com.intellij.testFramework.TestLoggerFactory\$TestLoggerAssertionError") ||
                 event.message.startsWith("Exception in thread \"")
             ) {
                 backgroundFailures.add(descriptor.className ?: descriptor.displayName)
@@ -247,7 +248,7 @@ tasks {
         doLast {
             if (backgroundFailures.isNotEmpty()) {
                 throw GradleException(
-                    "Background exceptions in ${backgroundFailures.joinToString()}. See the test report for details."
+                    "Unexpected test errors in ${backgroundFailures.joinToString()}. See the test report for details."
                 )
             }
         }

@@ -42,8 +42,8 @@ tasks {
 ## Tests
 
 Run `./gradlew test -PplatformVariant=251` and `./gradlew test -PplatformVariant=261` with JDK 21.
-Gradle also fails the test task when a background thread reports an uncaught exception or IntelliJ logs a
-`TestLoggerAssertionError`. If JUnit lists zero failures, check the named suite's standard output and error
+Gradle also fails the test task on `ERROR:` lines, uncaught thread exceptions and IntelliJ
+`TestLoggerAssertionError` messages. If JUnit lists zero failures, check the named suite's standard output and error
 in `build/reports/tests/test/index.html` or the test report artifact on GitHub.
 
 CI requires both variants on Linux, macOS and Windows before building PR artifacts or publishing a release.
