@@ -356,4 +356,23 @@ final class DdevAddProjectActionTest extends BasePlatformTestCase {
         assertThat(DdevAddProjectAction.isValidProjectName("hello.-world")).isFalse();
         assertThat(DdevAddProjectAction.isValidProjectName("hello..world")).isFalse();
     }
+
+    @Test
+    void configCreatedDuringThePromptRequiresFreshConfirmation() throws Exception {
+        Files.writeString(this.tempDir.resolve("existing.txt"), "source");
+        final Path config = Files.createDirectory(this.tempDir.resolve(".ddev")).resolve("config.yaml");
+        TestDialogManager.setTestDialog(message -> {
+            try {
+                if (Files.notExists(config)) {
+                    Files.writeString(config, "name: existing\n");
+                }
+            } catch (java.io.IOException exception) {
+                throw new java.io.UncheckedIOException(exception);
+            }
+            return 0;
+        });
+        DdevAddProjectAction.createProject(getProject(), this.tempDir.toString(), "demo", "laravel",
+                CmsInstallationRecipe.byId("laravel"));
+        Mockito.verifyNoInteractions(this.runner);
+    }
 }

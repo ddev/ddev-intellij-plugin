@@ -35,6 +35,8 @@ import javax.swing.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -49,7 +51,9 @@ public final class DdevAddProjectAction extends DdevRunAction {
     static final String INSTALL_CMS = DdevIntegrationBundle.message("addProject.type.installCms");
     private static final String KEY_NAME_TITLE = "addProject.name.title";
     private static final String KEY_CREDENTIALS_TITLE = "cms.install.credentials.title";
-    private static final Set<String> COMPOSER_METADATA_DIRS = Set.of(".idea", ".git", ".ddev", ".vscode");
+    private static final String CONFIG_FILE = "config.yaml";
+    private static final String DDEV_DIR = ".ddev";
+    private static final Set<String> COMPOSER_METADATA_DIRS = Set.of(".idea", ".git", DDEV_DIR, ".vscode");
 
     @Override
     protected void run(@NotNull Project project) {
@@ -164,19 +168,12 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
-        final Path selected;
-        try {
-            selected = Path.of(directory).toRealPath();
-            if (insideAnotherProject(selected) || Files.isSymbolicLink(selected.resolve(".ddev"))
-                    || Files.isSymbolicLink(selected.resolve(".ddev/config.yaml"))) {
-                showUnsafeDirectory(project);
-                return;
-            }
-        } catch (IOException exception) {
+        final Selection selected = inspectDirectory(directory);
+        if (selected == null) {
             showUnsafeDirectory(project);
             return;
         }
-        final boolean existing = hasExistingConfig(directory);
+        final boolean existing = selected.config() != null;
         if (existing && !MessageDialogBuilder.yesNo(
                 DdevIntegrationBundle.message("addProject.existingConfig.title"),
                 DdevIntegrationBundle.message("addProject.existingConfig.message", projectName)
@@ -184,8 +181,6 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
-        final List<String> arguments = new ArrayList<>();
-        arguments.add("--project-name=" + projectName);
         // Reconfiguring an existing project never grants permission to replace its database.
         CmsInstallationRecipe recipe = existing ? null : requestedRecipe;
 
@@ -202,14 +197,20 @@ public final class DdevAddProjectAction extends DdevRunAction {
             recipe = null;
         }
 
+        configureProject(project, directory, projectName, type, selected, recipe);
+    }
+
+    private static void configureProject(Project project, String directory, String projectName, String type,
+                                         Selection selected, @Nullable CmsInstallationRecipe recipe) {
+        final List<String> arguments = new ArrayList<>();
+        arguments.add("--project-name=" + projectName);
         if (recipe != null) {
             arguments.addAll(recipe.configArguments());
         } else if (!AUTODETECT.equals(type)) {
             arguments.add("--project-type=" + type);
         }
 
-        final CmsInstallationRecipe selectedRecipe = recipe;
-        final CmsProjectInstaller.Credentials credentials = selectedRecipe != null && selectedRecipe.requiresCredentials()
+        final CmsProjectInstaller.Credentials credentials = recipe != null && recipe.requiresCredentials()
                 ? requestCredentials(project)
                 : CmsProjectInstaller.Credentials.NONE;
 
@@ -217,19 +218,57 @@ public final class DdevAddProjectAction extends DdevRunAction {
             return;
         }
 
-        DdevRunner.getInstance().createProject(project, directory, () -> {
-            if (selectedRecipe != null) {
-                if (!ownsConfig(selected, directory)) {
-                    showUnsafeDirectory(project);
-                    return;
-                }
-                CmsProjectInstaller.install(project, directory, projectName, selectedRecipe, credentials,
-                        () -> requestCredentials(project),
-                        finalCredentials -> askAfterCmsInstall(project, directory, projectName, selectedRecipe, finalCredentials));
-            } else {
-                askToOpenProject(project, directory, projectName);
+        // A modal dialog can outlive the directory or the configuration the user inspected.
+        if (!selected.equals(inspectDirectory(directory))
+                || (recipe != null && !isEmptyDirectory(directory, recipe))) {
+            showUnsafeDirectory(project);
+            return;
+        }
+        DdevRunner.getInstance().createProject(project, directory,
+                () -> afterConfiguration(project, directory, projectName, selected.root(), recipe, credentials),
+                arguments.toArray(new String[0]));
+    }
+
+    private record ConfigStamp(Object key, FileTime modified, long size) {}
+    private record Selection(Path root, Object key, @Nullable ConfigStamp config) {}
+
+    private static @Nullable Selection inspectDirectory(String directory) {
+        try {
+            final Path root = Path.of(directory).toRealPath();
+            final Path metadata = root.resolve(DDEV_DIR);
+            final Path config = metadata.resolve(CONFIG_FILE);
+            if (insideAnotherProject(root) || Files.isSymbolicLink(metadata) || Files.isSymbolicLink(config)) {
+                return null;
             }
-        }, arguments.toArray(new String[0]));
+            final var folder = Files.readAttributes(root, BasicFileAttributes.class);
+            if (!folder.isDirectory()) {
+                return null;
+            }
+            if (Files.notExists(config)) {
+                return new Selection(root, folder.fileKey(), null);
+            }
+            final var attrs = Files.readAttributes(config, BasicFileAttributes.class);
+            if (!attrs.isRegularFile()) {
+                return null;
+            }
+            return new Selection(root, folder.fileKey(),
+                    new ConfigStamp(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size()));
+        } catch (IOException | java.nio.file.InvalidPathException exception) {
+            return null;
+        }
+    }
+
+    private static void afterConfiguration(Project project, String directory, String projectName, Path selected,
+                                           @Nullable CmsInstallationRecipe recipe, CmsProjectInstaller.Credentials credentials) {
+        if (recipe == null) {
+            askToOpenProject(project, directory, projectName);
+        } else if (!ownsConfig(selected, directory)) {
+            showUnsafeDirectory(project);
+        } else {
+            CmsProjectInstaller.install(project, directory, projectName, recipe, credentials,
+                    () -> requestCredentials(project),
+                    finalCredentials -> askAfterCmsInstall(project, directory, projectName, recipe, finalCredentials));
+        }
     }
 
     static void askAfterCmsInstall(@NotNull Project project, @NotNull String directory,
@@ -342,7 +381,7 @@ public final class DdevAddProjectAction extends DdevRunAction {
 
     static boolean ownsConfig(@NotNull Path selected, @NotNull String directory) {
         try {
-            final Path config = Path.of(directory, ".ddev", "config.yaml");
+            final Path config = Path.of(directory, DDEV_DIR, CONFIG_FILE);
             return Files.isRegularFile(config) && config.toRealPath().equals(selected.resolve(".ddev/config.yaml"));
         } catch (IOException exception) {
             return false;
@@ -362,11 +401,11 @@ public final class DdevAddProjectAction extends DdevRunAction {
     }
 
     static boolean hasExistingConfig(@NotNull String directory) {
-        return Files.isRegularFile(Path.of(directory, ".ddev", "config.yaml"));
+        return Files.isRegularFile(Path.of(directory, DDEV_DIR, CONFIG_FILE));
     }
 
     static boolean isEmptyDirectory(@NotNull String directory, @NotNull CmsInstallationRecipe recipe) {
-        final Path metadata = Path.of(directory, ".ddev");
+        final Path metadata = Path.of(directory, DDEV_DIR);
         if (Files.exists(metadata)) {
             try (var entries = Files.list(metadata)) {
                 if (entries.findAny().isPresent()) {

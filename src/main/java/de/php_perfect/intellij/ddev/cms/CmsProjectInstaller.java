@@ -37,10 +37,11 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public final class CmsProjectInstaller {
+    private static final String GITIGNORE = ".gitignore";
     private static final String KEY_INSTALL_FAILED_TITLE = "cms.install.failed.title";
     // Metadata entries ignored when checking if a folder is empty for CMS scaffolding.
     public static final Set<String> IGNORED_EMPTY_ENTRIES = Set.of(
-            ".idea", ".git", ".ddev", ".vscode", ".gitignore", ".DS_Store", "Thumbs.db"
+            ".idea", ".git", ".ddev", ".vscode", GITIGNORE, ".DS_Store", "Thumbs.db"
     );
 
     private CmsProjectInstaller() {
@@ -150,10 +151,7 @@ public final class CmsProjectInstaller {
                         () -> continueAfterStep(plan, index, primaryUrl), plan.project().getDisposed());
             } catch (Exception exception) {
                 ApplicationManager.getApplication().invokeLater(() -> {
-                    final String[] options = new String[]{
-                            DdevIntegrationBundle.message("cms.install.retry"),
-                            DdevIntegrationBundle.message("cms.install.stop")
-                    };
+                    final String[] options = failureOptions(false);
                     final int choice = Messages.showDialog(plan.project(),
                             DdevIntegrationBundle.message("cms.install.files.failed", exception.getMessage()) + "\n\n"
                                     + DdevIntegrationBundle.message("cms.install.partialState"),
@@ -166,6 +164,15 @@ public final class CmsProjectInstaller {
         });
     }
 
+    private static String[] failureOptions(boolean canChangeCredentials) {
+        final String retry = DdevIntegrationBundle.message("cms.install.retry");
+        final String stop = DdevIntegrationBundle.message("cms.install.stop");
+        if (canChangeCredentials) {
+            return new String[]{retry, DdevIntegrationBundle.message("cms.install.changeCredentials"), stop};
+        }
+        return new String[]{retry, stop};
+    }
+
     private static void showStepFailure(@NotNull InstallPlan plan, @NotNull CmsInstallationRecipe.Step step,
                                         int index, @Nullable String primaryUrl) {
         final Project project = plan.project();
@@ -176,14 +183,7 @@ public final class CmsProjectInstaller {
             }
             message += "\n\n" + DdevIntegrationBundle.message("cms.install.partialState");
             final boolean canChangeCredentials = step.sensitive() && plan.credentialsPrompter() != null;
-            final String[] options = canChangeCredentials
-                    ? new String[]{
-                            DdevIntegrationBundle.message("cms.install.retry"),
-                            DdevIntegrationBundle.message("cms.install.changeCredentials"),
-                            DdevIntegrationBundle.message("cms.install.stop")}
-                    : new String[]{
-                            DdevIntegrationBundle.message("cms.install.retry"),
-                            DdevIntegrationBundle.message("cms.install.stop")};
+            final String[] options = failureOptions(canChangeCredentials);
             final int choice = Messages.showDialog(project, message,
                     DdevIntegrationBundle.message(KEY_INSTALL_FAILED_TITLE), options, 0, Messages.getErrorIcon());
             if (choice == 0) {
@@ -224,7 +224,7 @@ public final class CmsProjectInstaller {
                 throw new IOException("Cannot move a linked project entry: " + fileName);
             }
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS) && (!IGNORED_EMPTY_ENTRIES.contains(fileName)
-                    || (".gitignore".equals(fileName) && (!Files.isRegularFile(entry) || !Files.isRegularFile(target))))) {
+                    || (GITIGNORE.equals(fileName) && (!Files.isRegularFile(entry) || !Files.isRegularFile(target))))) {
                 throw new IOException("Generated project conflicts with existing file: " + fileName);
             }
         }
@@ -242,7 +242,7 @@ public final class CmsProjectInstaller {
 
     private static void mergeOrDiscardIgnoredEntry(@NotNull Path sourceEntry, @NotNull Path targetEntry,
                                                    @NotNull String fileName) throws IOException {
-        if (".gitignore".equals(fileName) && Files.isRegularFile(sourceEntry) && Files.isRegularFile(targetEntry)) {
+        if (GITIGNORE.equals(fileName) && Files.isRegularFile(sourceEntry) && Files.isRegularFile(targetEntry)) {
             final List<String> existingLines = Files.readAllLines(targetEntry, StandardCharsets.UTF_8);
             final Set<String> seen = new HashSet<>(existingLines);
             final List<String> mergedLines = new ArrayList<>(existingLines);
