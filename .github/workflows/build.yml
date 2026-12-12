@@ -1,20 +1,11 @@
 name: Build
 
 on:
-  # The stable release workflows also test the tagged revision.
   workflow_call:
   push:
-    branches: [ main, beta, alpha ]
+    branches: [ main ]
   pull_request:
     types: [ opened, synchronize, reopened ]
-
-# Serialize each prerelease channel through publishing. All other runs are independent.
-concurrency:
-  group: >-
-    build-${{ github.event_name == 'push' &&
-    (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/beta') &&
-    github.ref_name || github.run_id }}
-  cancel-in-progress: false
 
 jobs:
   tests:
@@ -108,9 +99,3 @@ jobs:
         with:
           name: ddev-intellij-plugin-${{ matrix.variant }}
           path: build/distributions/*.zip
-
-  prerelease:
-    needs: build
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/alpha' || github.ref == 'refs/heads/beta')
-    uses: ./.github/workflows/publish-prerelease.yml
-    secrets: inherit

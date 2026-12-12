@@ -1,10 +1,20 @@
 name: Publish Prerelease
 
 on:
-  workflow_call:
+  push:
+    branches: [ alpha, beta ]
+
+# Queued per branch so version numbers never collide.
+concurrency:
+  group: prerelease-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/build.yml
+
   version:
+    needs: checks
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
