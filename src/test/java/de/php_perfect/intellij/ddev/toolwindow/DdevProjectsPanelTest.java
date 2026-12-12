@@ -707,4 +707,65 @@ final class DdevProjectsPanelTest extends BasePlatformTestCase {
         final var service = new DdevProjectsTree.ServiceItem("mailpit", new Service("mailpit", "file:///tmp/site", valid));
         assertThat(service.getUrl()).isEqualTo(valid);
     }
+
+    @Test
+    void ignoresServicesDescribedForAnotherProjectAndAllowsRetry() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final var running = project("site", "/site", null, Description.Status.RUNNING, "running", "php", null);
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenReturn(List.of(running));
+        Mockito.when(this.ddev.describeProject("ddev", getProject(), "site")).thenReturn(
+                Description.builder().name("other").services(Map.of(
+                        "redis", new Service("redis", "https://other.test", null))).build(),
+                Description.builder().name("site").build());
+        final var panel = createPanel();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final var node = (DefaultMutableTreeNode) panel.getRootNode().getChildAt(0);
+            final var services = (DefaultMutableTreeNode) node.getChildAt(0);
+            final var group = (DdevProjectsTree.ServicesGroup) services.getUserObject();
+            panel.loadServices(services, group);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(group.loaded).isFalse();
+            panel.loadServices(services, group);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(group.loaded).isTrue();
+        });
+        Mockito.verify(this.ddev, Mockito.times(2)).describeProject("ddev", getProject(), "site");
+    }
+
+    @Test
+    void displaysOnlyTheReplacementRegistryWhenTheBinaryChangesDuringRefresh() throws Exception {
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true,
+                Description.Status.RUNNING).getState();
+        final var stale = project("previous", "/site", null, Description.Status.RUNNING, "running", "php", null);
+        final var current = project("new", "/other", null, Description.Status.RUNNING, "running", "php", null);
+        Mockito.when(this.ddev.listProjects("ddev", getProject())).thenAnswer(invocation -> {
+            Mockito.when(state.getDdevBinary()).thenReturn("replacement");
+            return List.of(stale);
+        });
+        Mockito.when(this.ddev.listProjects("replacement", getProject())).thenReturn(List.of(current));
+        final var panel = createPanel();
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            final var root = panel.getRootNode();
+            assertThat(root.getChildCount()).isOne();
+            assertThat(((DefaultMutableTreeNode) root.getChildAt(0)).getUserObject()).isSameAs(current);
+        });
+    }
+
+    @Test
+    void failedRegistryCheckNeverAuthorizesALifecycleCommand() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final var site = project("site", "/site", null, Description.Status.RUNNING, "running", "php", null);
+        Mockito.when(this.ddev.listProjects("ddev", getProject()))
+                .thenReturn(List.of(site))
+                .thenThrow(new CommandFailedException("unavailable"))
+                .thenReturn(List.of());
+        final var panel = createPanel();
+        final Runnable command = Mockito.mock(Runnable.class);
+        ApplicationManager.getApplication().invokeAndWait(() -> {
+            panel.runIfCurrent(List.of(site), command);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertThat(panel.getRootNode().getChildCount()).isZero();
+        });
+        Mockito.verifyNoInteractions(command);
+    }
 }

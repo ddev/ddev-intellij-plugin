@@ -244,23 +244,7 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
             @Override
             public void onSuccess() {
-                if (DdevProjectsPanel.this.ideProject.isDisposed()) {
-                    return;
-                }
-                if (!DdevProjectsPanel.this.isCurrentBinary(binary)) {
-                    DdevProjectsPanel.this.refreshPending.set(true);
-                    return;
-                }
-                if (this.projects != null) {
-                    if (!binary.equals(DdevProjectsPanel.this.lastLoadedBinary)) {
-                        DdevProjectsPanel.this.cachedServices.clear();
-                    }
-                    DdevProjectsPanel.this.lastLoadedBinary = binary;
-                    DdevProjectsPanel.this.rebuildTree(this.projects);
-                } else {
-                    DdevProjectsPanel.this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.loadFailed"));
-                    DdevProjectsPanel.this.clearProjects();
-                }
+                DdevProjectsPanel.this.applyProjects(binary, this.projects);
             }
 
             @Override
@@ -271,6 +255,26 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
                 }
             }
         }.queue();
+    }
+
+    private void applyProjects(String binary, @Nullable List<DdevProject> projects) {
+        if (this.ideProject.isDisposed()) {
+            return;
+        }
+        if (!this.isCurrentBinary(binary)) {
+            this.refreshPending.set(true);
+            return;
+        }
+        if (projects == null) {
+            this.tree.getEmptyText().setText(DdevIntegrationBundle.message("toolWindow.projects.loadFailed"));
+            this.clearProjects();
+            return;
+        }
+        if (!binary.equals(this.lastLoadedBinary)) {
+            this.cachedServices.clear();
+        }
+        this.lastLoadedBinary = binary;
+        this.rebuildTree(projects);
     }
 
     private void clearProjects() {
@@ -458,41 +462,47 @@ public final class DdevProjectsPanel extends SimpleToolWindowPanel {
 
             @Override
             public void onSuccess() {
-                if (DdevProjectsPanel.this.ideProject.isDisposed()) {
-                    return;
-                }
-                if (!servicesGroup.loaded || servicesNode.getRoot() != DdevProjectsPanel.this.root) {
-                    return;
-                }
-
-                if (!DdevProjectsPanel.this.isCurrentBinary(binary)) {
-                    servicesGroup.loaded = false;
-                    DdevProjectsPanel.this.forceRefresh();
-                    return;
-                }
-
-                if (this.description != null) {
-                    final List<ServiceItem> items = this.description.getServices().entrySet().stream()
-                            .filter(entry -> entry.getKey() != null && entry.getValue() != null)
-                            .filter(entry -> !"web".equals(entry.getKey()) && !"db".equals(entry.getKey()))
-                            .sorted(Map.Entry.comparingByKey())
-                            .map(entry -> new ServiceItem(entry.getKey(), entry.getValue()))
-                            .toList();
-                    DdevProjectsPanel.this.cachedServices.put(servicesGroup.projectName, items);
-                    servicesNode.removeAllChildren();
-                    populateServicesNode(servicesNode, items);
-                } else {
-                    // Left unloaded so the next expansion retries.
-                    servicesGroup.loaded = false;
-                    servicesNode.removeAllChildren();
-                    servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
-                            DdevIntegrationBundle.message("toolWindow.projects.node.servicesFailed"), true)));
-                }
-
-                DdevProjectsPanel.this.treeModel.reload(servicesNode);
-                DdevProjectsPanel.this.tree.expandPath(new TreePath(servicesNode.getPath()));
+                DdevProjectsPanel.this.applyServices(servicesNode, servicesGroup, binary, this.description);
             }
         }.queue();
+    }
+
+    private void applyServices(DefaultMutableTreeNode servicesNode, ServicesGroup servicesGroup, String binary,
+                               @Nullable Description description) {
+        if (this.ideProject.isDisposed()) {
+            return;
+        }
+        if (!servicesGroup.loaded || servicesNode.getRoot() != this.root) {
+            return;
+        }
+
+        if (!this.isCurrentBinary(binary)) {
+            servicesGroup.loaded = false;
+            this.forceRefresh();
+            return;
+        }
+
+        final boolean valid = description != null && servicesGroup.projectName.equals(description.getName());
+        if (valid) {
+            final List<ServiceItem> items = description.getServices().entrySet().stream()
+                    .filter(entry -> entry.getKey() != null && entry.getValue() != null)
+                    .filter(entry -> !"web".equals(entry.getKey()) && !"db".equals(entry.getKey()))
+                    .sorted(Map.Entry.comparingByKey())
+                    .map(entry -> new ServiceItem(entry.getKey(), entry.getValue()))
+                    .toList();
+            this.cachedServices.put(servicesGroup.projectName, items);
+            servicesNode.removeAllChildren();
+            populateServicesNode(servicesNode, items);
+        } else {
+            servicesNode.removeAllChildren();
+            servicesNode.add(new DefaultMutableTreeNode(new MessageItem(
+                    DdevIntegrationBundle.message("toolWindow.projects.node.servicesFailed"), true)));
+        }
+
+        this.treeModel.reload(servicesNode);
+        // Expanding the updated node fires our own listener. Only a later expansion should retry.
+        this.tree.expandPath(new TreePath(servicesNode.getPath()));
+        servicesGroup.loaded = valid;
     }
 
     void refreshLater() {
