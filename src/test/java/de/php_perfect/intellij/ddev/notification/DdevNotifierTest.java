@@ -31,6 +31,7 @@ final class DdevNotifierTest extends BasePlatformTestCase {
 
         notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(1, notifications);
+        assertSize(2, notifications[0].getActions());
     }
 
     @Test

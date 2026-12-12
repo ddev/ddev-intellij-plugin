@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The formats is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [Unreleased]
+
+### Changed
+* Resolve the `ddev` binary from `PATH` by default instead of persisting auto-detected paths into `.idea/DdevIntegration.xml`, and store the optional binary override in project-local `workspace.xml` by @AkibaAT in https://github.com/ddev/ddev-intellij-plugin/pull/559. If you previously configured a custom `ddev` path that is not on your `PATH`, re-enter it under **Settings → Tools → DDEV Integration**.
+
 ## [1.3.1]
 
 ### Fixed

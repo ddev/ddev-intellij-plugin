@@ -33,6 +33,7 @@ public final class DdevNotifierImpl implements DdevNotifier {
                         NotificationType.INFORMATION
                 )
                 .addAction(new InstallationInstructionsAction())
+                .addAction(this.openSettingsAction())
                 .notify(this.project), ModalityState.nonModal());
     }
 
@@ -140,10 +141,15 @@ public final class DdevNotifierImpl implements DdevNotifier {
                             NotificationType.WARNING
                     )
                     .addAction(new ReloadPluginAction())
-                    .addAction(NotificationAction.createSimpleExpiring(
-                            DdevIntegrationBundle.message("notification.ddevCommandFailed.settings"),
-                            () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)))
+                    .addAction(this.openSettingsAction())
                     .notify(this.project);
         }, ModalityState.nonModal());
+    }
+
+    private @NotNull NotificationAction openSettingsAction() {
+        return NotificationAction.createSimpleExpiring(
+                DdevIntegrationBundle.message("notification.action.ddevSettings"),
+                () -> ShowSettingsUtil.getInstance().showSettingsDialog(this.project, DdevSettingsConfigurable.class)
+        );
     }
 }
