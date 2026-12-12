@@ -19,6 +19,8 @@ import com.jetbrains.php.config.phpInfo.PhpInfo;
 import com.jetbrains.php.config.phpInfo.PhpInfoUtil;
 import com.jetbrains.php.remote.composer.ComposerRemoteInterpreterExecution;
 import com.jetbrains.php.remote.interpreter.PhpRemoteSdkAdditionalData;
+import com.jetbrains.php.tools.quality.QualityToolConfiguration;
+import com.jetbrains.php.tools.quality.QualityToolType;
 import de.php_perfect.intellij.ddev.index.IndexEntry;
 import de.php_perfect.intellij.ddev.index.ManagedConfigurationIndex;
 import de.php_perfect.intellij.ddev.php.remote.DdevPhpSdkHelpersManager;
@@ -40,10 +42,21 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     private ComposerExecution originalComposerExecution;
     private MockedStatic<PhpInfoUtil> phpInfoUtil;
 
+    private final List<Runnable> restoreQualityTools = new ArrayList<>();
+
+    private <T extends QualityToolConfiguration> void saveQualitySettings(QualityToolType<T> tool) {
+        final var manager = tool.getConfigurationManager(getProject());
+        final var original = new ArrayList<>(manager.getAllSettings());
+        this.restoreQualityTools.add(() -> manager.setSettings(original));
+    }
+
     @Override
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
+        for (var tool : QualityToolType.getQualityToolTypes()) {
+            saveQualitySettings(tool);
+        }
         this.phpInfoUtil = Mockito.mockStatic(PhpInfoUtil.class);
         this.phpInfoUtil.when(() -> PhpInfoUtil.getPhpInfo(Mockito.any(), Mockito.any(PhpInterpreter.class), Mockito.any())).thenReturn(this.phpInfo);
         this.originalComposerExecution = ComposerDataService.getInstance(this.getProject()).getComposerExecution();
@@ -54,9 +67,10 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     @AfterEach
     protected void tearDown() throws Exception {
         try {
-            this.phpInfoUtil.close();
-            PhpInterpretersManagerImpl.getInstance(this.getProject()).setInterpreters(new ArrayList<>());
+            // Restore auto-created tool entries before removing their default interpreter on 2025.1.
+            this.restoreQualityTools.forEach(Runnable::run);
             PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName(null);
+            PhpInterpretersManagerImpl.getInstance(this.getProject()).setInterpreters(new ArrayList<>());
             ComposerDataService.getInstance(this.getProject()).setComposerExecution(this.originalComposerExecution);
             ManagedConfigurationIndex.getInstance(this.getProject()).remove(DdevInterpreterConfig.class);
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
@@ -65,6 +79,7 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 notificationsManager.expire(notification);
             }
         } finally {
+            this.phpInfoUtil.close();
             super.tearDown();
         }
     }
@@ -288,5 +303,149 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 DdevCredentialsType.getInstance(),
                 ((PhpRemoteSdkAdditionalData) localReplacement.getPhpSdkAdditionalData()).getRemoteConnectionType()
         );
+    }
+
+    @Test
+    void firstTimeSetupSelectsDdevOverPreselectedLocalInterpreterAndRespectsLaterUserChange() {
+        PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+        ComposerDataService.getInstance(this.getProject()).setComposerExecution(new ExecutableComposerExecution("/usr/local/bin/composer"));
+
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals("acol", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+        final ComposerExecution composerExecution = ComposerDataService.getInstance(this.getProject()).getComposerExecution();
+        Assertions.assertInstanceOf(ComposerRemoteInterpreterExecution.class, composerExecution);
+        Assertions.assertEquals("acol", ((ComposerRemoteInterpreterExecution) composerExecution).getInterpreterName());
+
+        // After first-time setup, manual user overrides are preserved on subsequent config updates.
+        PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
+        ComposerDataService.getInstance(this.getProject()).setComposerExecution(customComposer);
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.4"));
+
+        Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+        Assertions.assertSame(customComposer, ComposerDataService.getInstance(this.getProject()).getComposerExecution());
+    }
+
+    @Test
+    void blankProjectInterpreterNameIsReplacedWithDdevInterpreter() {
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().setInterpreterName("   ");
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.4"));
+
+        Assertions.assertEquals("acol", PhpProjectConfigurationFacade.getInstance(this.getProject()).getProjectConfiguration().getInterpreterName());
+    }
+
+    @Test
+    void restoresBlankNameWithUnchangedPhpVersion() {
+        final PhpInterpreterProviderImpl provider = new PhpInterpreterProviderImpl(this.getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        PhpProjectConfigurationFacade.getInstance(this.getProject())
+                .getProjectConfiguration()
+                .setInterpreterName("   ");
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals("acol",
+                PhpProjectConfigurationFacade.getInstance(this.getProject())
+                        .getProjectConfiguration()
+                        .getInterpreterName());
+    }
+
+    @Test
+    void firstChoiceResolvesToDdevWhenNameExists() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var local = new PhpInterpreter();
+        local.setName("acol");
+        local.setIsProjectLevel(true);
+        local.setHomePath("/usr/bin/php");
+        final var second = new PhpInterpreter();
+        second.setName("acol (DDEV)");
+        second.setHomePath("/opt/php");
+        manager.setInterpreters(new ArrayList<>(List.of(local, second)));
+        final var configuration = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        configuration.setInterpreterName("acol");
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        final var config = new DdevInterpreterConfig("acol", "php8.3");
+        provider.registerInterpreter(config);
+        final var index = ManagedConfigurationIndex.getInstance(getProject()).get(DdevInterpreterConfig.class);
+        Assertions.assertEquals(index.id(), manager.findInterpreter(configuration.getInterpreterName()).getId());
+        Assertions.assertEquals("acol (DDEV) 2", configuration.getInterpreterName());
+        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
+        Assertions.assertEquals(index.id(), manager.findInterpreter(composer.getInterpreterName()).getId());
+        final var managed = manager.findInterpreterById(index.id());
+        final var data = (PhpRemoteSdkAdditionalData) managed.getPhpSdkAdditionalData();
+        Assertions.assertEquals(new DdevCredentialsHolder("acol"), data.connectionCredentials().getCredentials());
+        provider.registerInterpreter(config);
+        configuration.setInterpreterName("acol");
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.4"));
+        Assertions.assertEquals(local.getId(), manager.findInterpreter(configuration.getInterpreterName()).getId());
+        Assertions.assertEquals("acol (DDEV) 2", manager.findInterpreterById(index.id()).getName());
+    }
+
+    @Test
+    void leavesAConfiguredLocalInterpreterNamedDdevAlone() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var local = new PhpInterpreter();
+        local.setName("DDEV");
+        local.setIsProjectLevel(true);
+        local.setHomePath("/usr/bin/php");
+        manager.setInterpreters(new ArrayList<>(List.of(local)));
+        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("DDEV", "php8.3"));
+        Assertions.assertEquals(2, manager.getInterpreters().size());
+        Assertions.assertEquals("/usr/bin/php", manager.findInterpreter("DDEV").getHomePath());
+        final var configured = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        Assertions.assertEquals("DDEV (DDEV)", configured.getInterpreterName());
+    }
+
+    @Test
+    void repairsAlreadyRegisteredDuplicateWithoutChangingTheDdevProject() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        final var config = new DdevInterpreterConfig("acol", "php8.3");
+        provider.registerInterpreter(config);
+        final var managed = manager.findInterpreter("acol");
+        final var local = new PhpInterpreter();
+        local.setName("acol");
+        local.setHomePath("/usr/bin/php");
+        local.setIsProjectLevel(true);
+        manager.setInterpreters(new ArrayList<>(List.of(local, managed)));
+        // Previous releases assigned the name *after* registration, bypassing IDE disambiguation.
+        managed.setName("acol");
+        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        selection.setInterpreterName("acol");
+        ComposerDataService.getInstance(getProject()).setComposerExecution(
+                new ComposerRemoteInterpreterExecution("acol", "/tools/composer"));
+        provider.registerInterpreter(config);
+        final var configured = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        Assertions.assertEquals(managed.getId(), manager.findInterpreter(configured.getInterpreterName()).getId());
+        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
+        Assertions.assertEquals(managed.getId(), manager.findInterpreter(composer.getInterpreterName()).getId());
+        Assertions.assertEquals("/tools/composer", composer.getComposerPath());
+    }
+
+    @Test
+    void keepsAnExplicitLocalReplacementEvenWhenItReusesTheManagedId() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        final var config = new DdevInterpreterConfig("site", "php8.3");
+        provider.registerInterpreter(config);
+        final var local = new PhpInterpreter();
+        local.setId(manager.findInterpreter("site").getId());
+        local.setName("local");
+        local.setIsProjectLevel(true);
+        local.setHomePath("/opt/php");
+        manager.setInterpreters(new ArrayList<>(List.of(local)));
+        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        selection.setInterpreterName("local");
+        provider.registerInterpreter(config);
+        Assertions.assertEquals("/opt/php", local.getHomePath());
+        Assertions.assertEquals("local", selection.getInterpreterName());
+        Assertions.assertNotEquals(local.getId(), manager.findInterpreter("site").getId());
+        provider.registerInterpreter(config);
+        Assertions.assertEquals(2, manager.getInterpreters().size());
     }
 }
