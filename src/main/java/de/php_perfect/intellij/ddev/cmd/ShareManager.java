@@ -123,10 +123,6 @@ public final class ShareManager implements Disposable {
         this.stopSharing();
     }
 
-    private synchronized boolean isCurrent(@NotNull ProcessHandler handler) {
-        return this.shareProcessHandler == handler;
-    }
-
     private void expireShareUrlNotification() {
         if (!this.project.isDisposed()) {
             DdevNotifier.getInstance(this.project).expireShareUrl();
@@ -204,9 +200,15 @@ public final class ShareManager implements Disposable {
             this.workingDirectory = workingDirectory;
         }
 
+        private boolean isCurrent() {
+            synchronized (ShareManager.this) {
+                return !ShareManager.this.disposed && ShareManager.this.shareProcessHandler == this.handler;
+            }
+        }
+
         @Override
         public synchronized void onTextAvailable(@NotNull ProcessEvent event, @NotNull Key outputType) {
-            if (this.notified || !isCurrent(this.handler)) {
+            if (this.notified || !this.isCurrent()) {
                 return;
             }
 
@@ -246,7 +248,7 @@ public final class ShareManager implements Disposable {
                 return false;
             }
             synchronized (ShareManager.this) {
-                if (!isCurrent(this.handler)) {
+                if (!this.isCurrent()) {
                     return true;
                 }
                 this.notified = this.publish(rawLine);
