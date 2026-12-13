@@ -32,11 +32,15 @@ import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import org.jdom.Element;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -515,6 +519,65 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         );
         Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
         Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
+    }
+
+    @Test
+    void migratesUnindexedLegacyDdevDockerComposeViaSymlinkedProjectPath() throws IOException {
+        final Path baseDir = Path.of(getProject().getBasePath());
+        Files.createDirectories(baseDir);
+        final Path tempDir = Files.createTempDirectory("ddev-symlink-test");
+        final Path symlink = tempDir.resolve("project-link");
+        try {
+            try {
+                Files.createSymbolicLink(symlink, baseDir);
+            } catch (UnsupportedOperationException | IOException e) {
+                Assumptions.assumeTrue(false, "Symbolic links not supported in this environment: " + e.getMessage());
+            }
+
+            final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+            final String symlinkComposePath = symlink.resolve(".ddev/.ddev-docker-compose-full.yaml").toString();
+
+            // 1. Matches via Files.isSameFile on the project root even before the compose file exists.
+            final PhpInterpreter rootMatch = deserializeDockerComposeInterpreter(
+                    "symlink-root-id", "DDEV", symlinkComposePath, "web", true, false);
+            manager.setInterpreters(new ArrayList<>(List.of(rootMatch)));
+            PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+            final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
+            ComposerDataService.getInstance(getProject()).setComposerExecution(customComposer);
+
+            new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+            Assertions.assertEquals(1, manager.getInterpreters().size());
+            Assertions.assertEquals("symlink-root-id", manager.getInterpreters().get(0).getId());
+            Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
+            Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
+
+            // 2. Also matches via Files.isSameFile on the compose file itself when it exists on disk.
+            final Path ddevDir = baseDir.resolve(".ddev");
+            final Path composeFile = ddevDir.resolve(".ddev-docker-compose-full.yaml");
+            Files.createDirectories(ddevDir);
+            Files.writeString(composeFile, "services: {}\n");
+            try {
+                this.restoreQualityToolSettings();
+                ManagedConfigurationIndex.getInstance(getProject()).remove(DdevInterpreterConfig.class);
+                final PhpInterpreter fileMatch = deserializeDockerComposeInterpreter(
+                        "symlink-file-id", "DDEV", symlinkComposePath, "web", true, false);
+                manager.setInterpreters(new ArrayList<>(List.of(fileMatch)));
+
+                new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+                Assertions.assertEquals(1, manager.getInterpreters().size());
+                Assertions.assertEquals("symlink-file-id", manager.getInterpreters().get(0).getId());
+                Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
+                Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
+            } finally {
+                Files.deleteIfExists(composeFile);
+                Files.deleteIfExists(ddevDir);
+            }
+        } finally {
+            Files.deleteIfExists(symlink);
+            Files.deleteIfExists(tempDir);
+        }
     }
 
     @Test

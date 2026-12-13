@@ -30,6 +30,8 @@ import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -242,7 +244,24 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
             return false;
         }
         final Path normalizedBase = tryNormalizePath(basePath);
-        return normalizedBase != null && normalizedBase.resolve(LEGACY_COMPOSE_PATH).equals(normalized);
+        if (normalizedBase == null) {
+            return false;
+        }
+        final Path expected = normalizedBase.resolve(LEGACY_COMPOSE_PATH);
+        if (expected.equals(normalized) || isSameFile(expected, normalized)) {
+            return true;
+        }
+        final Path composeDir = normalized.getParent();
+        final Path composeRoot = composeDir != null ? composeDir.getParent() : null;
+        return composeRoot != null && isSameFile(normalizedBase, composeRoot);
+    }
+
+    private static boolean isSameFile(Path first, Path second) {
+        try {
+            return Files.isSameFile(first, second);
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
     }
 
     private static @Nullable Path tryNormalizePath(String rawPath) {
