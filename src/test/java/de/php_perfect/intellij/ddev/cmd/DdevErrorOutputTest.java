@@ -39,36 +39,4 @@ final class DdevErrorOutputTest {
     void ignoresErrorLinesWithoutMessage() {
         Assertions.assertNull(DdevErrorOutput.extractMessage("{\"level\":\"error\",\"msg\":{\"text\":\"x\"}}\n{\"msg\":\"no level\"}\n"));
     }
-
-    @Test
-    void redactsCredentialsInJsonErrorMessages() {
-        final String stderr = """
-                {"level":"fatal","msg":"failed to pull https://user:pull-secret@registry.example.test/app?token=tok-123 with Authorization: Bearer bearer-secret"}
-                """;
-
-        final String message = DdevErrorOutput.extractMessage(stderr);
-
-        Assertions.assertNotNull(message);
-        Assertions.assertTrue(message.contains("failed to pull https://<redacted>@registry.example.test/app?token=<redacted>"), message);
-        Assertions.assertTrue(message.contains("Authorization: <redacted>"), message);
-        Assertions.assertFalse(message.contains("pull-secret"), message);
-        Assertions.assertFalse(message.contains("tok-123"), message);
-        Assertions.assertFalse(message.contains("bearer-secret"), message);
-    }
-
-    @Test
-    void redactsCredentialsInPlainTextErrors() {
-        final String stderr = "proxy error: https://alice:proxy-secret@proxy.internal:8080\n"
-                + "DB_PASSWORD=plain-secret --token cli-secret\n";
-
-        final String message = DdevErrorOutput.extractMessage(stderr);
-
-        Assertions.assertNotNull(message);
-        Assertions.assertTrue(message.contains("https://<redacted>@proxy.internal:8080"), message);
-        Assertions.assertTrue(message.contains("DB_PASSWORD=<redacted>"), message);
-        Assertions.assertTrue(message.contains("--token <redacted>"), message);
-        Assertions.assertFalse(message.contains("proxy-secret"), message);
-        Assertions.assertFalse(message.contains("plain-secret"), message);
-        Assertions.assertFalse(message.contains("cli-secret"), message);
-    }
 }

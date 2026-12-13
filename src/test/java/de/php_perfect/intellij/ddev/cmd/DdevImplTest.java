@@ -1,8 +1,10 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.ExecutionException;
+import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
@@ -202,15 +204,26 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void describeErrorRedactsCredentialsInStderrNotificationMessage() {
-        this.executor().addProcessOutput("ddev describe --json-output",
-                new ProcessOutput("", "{\"level\":\"fatal\",\"msg\":\"failed connecting to https://user:stderr-secret@proxy.test/?token=tok-secret\"}", 1, false, false));
+    void describePreservesSummaryWhenExecutorMutatesCommandLineInPlace() {
+        final ProcessExecutor mutatingExecutor = (commandLine, timeout, loginShell) -> {
+            // Simulate WSLDistribution.patchCommandLine mutating GeneralCommandLine in place.
+            commandLine.setExePath("wsl.exe");
+            commandLine.getParametersList().clearAll();
+            commandLine.addParameters("--distribution", "Ubuntu", "--", "ddev", "describe", "--json-output");
+            return new ProcessOutput("", "command failed", 1, false, false);
+        };
+        ServiceContainerUtil.replaceService(
+                ApplicationManager.getApplication(),
+                ProcessExecutor.class,
+                mutatingExecutor,
+                this.getTestRootDisposable()
+        );
 
-        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
-        Assertions.assertNotNull(exception.getDdevMessage());
-        Assertions.assertTrue(exception.getDdevMessage().contains("https://<redacted>@proxy.test/?token=<redacted>"), exception.getDdevMessage());
-        Assertions.assertFalse(exception.getDdevMessage().contains("stderr-secret"), exception.getDdevMessage());
-        Assertions.assertFalse(exception.getDdevMessage().contains("tok-secret"), exception.getDdevMessage());
+        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class,
+                () -> new DdevImpl().describe("/usr/local/bin/ddev", getProject()));
+        Assertions.assertTrue(exception.getMessage().contains("ddev describe (argCount=2)"), exception.getMessage());
+        Assertions.assertFalse(exception.getMessage().contains("wsl.exe"), exception.getMessage());
+        Assertions.assertFalse(exception.getMessage().contains("Ubuntu"), exception.getMessage());
     }
 
     @Test

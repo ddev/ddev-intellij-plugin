@@ -21,14 +21,15 @@ public class ProcessExecutorImpl implements ProcessExecutor {
 
         ProgressManager.getInstance().runProcess(() -> {
             try {
+                // Capture before WSL patching, which mutates GeneralCommandLine in place.
+                final String commandSummary = LOG.isDebugEnabled() ? CommandLineSummary.format(commandLine) : null;
                 final GeneralCommandLine patchedCommandLine = WslAware.patchCommandLine(commandLine, loginShell);
                 CapturingProcessHandler processHandler = new CapturingProcessHandler(patchedCommandLine);
                 ProcessOutput output = processHandler.runProcess(timeout);
                 outputReference.set(output);
 
-                if (LOG.isDebugEnabled()) {
-                    LOG.debug("command: " + CommandLineRedactor.summary(commandLine)
-                            + " exited with code " + output.getExitCode());
+                if (commandSummary != null) {
+                    LOG.debug("command: " + commandSummary + " exited with code " + output.getExitCode());
                 }
             } catch (ExecutionException e) {
                 exceptionReference.set(e);

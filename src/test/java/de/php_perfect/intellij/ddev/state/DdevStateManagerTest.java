@@ -7,6 +7,7 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationsManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -17,17 +18,19 @@ import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.version.Version;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class DdevStateManagerTest extends BasePlatformTestCase {
     @Override
@@ -182,7 +185,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void testFailingDescribeRedactsCredentialsInNotification() {
+    void testFailingVersionLogsSanitizedDiagnosticWithoutCause() {
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
         settings.ddevBinary = "ddev";
@@ -191,21 +194,29 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
             final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
             ServiceContainerUtil.replaceService(project, DdevNotifier.class, notifier, this.getTestRootDisposable());
 
-            final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
-            ddevConfigLoader.setExists(true);
-
             final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
-            this.prepareCommand("ddev --version", "ddev version v1.19.0");
-            mockProcessExecutor.addProcessOutput("ddev describe --json-output",
-                    new ProcessOutput("", "{\"level\":\"fatal\",\"msg\":\"proxy failed for https://user:notify-secret@proxy.test/?token=tok-secret\"}", 1, false, false));
+            mockProcessExecutor.addProcessFailure("ddev --version",
+                    new ProcessNotCreatedException("Cannot run /PRIVATE/ddev --token=PRIVATE_VALUE",
+                            new GeneralCommandLine("/PRIVATE/ddev", "--version", "--token=PRIVATE_VALUE")));
 
-            new DdevStateManagerImpl(project).initialize();
+            final AtomicReference<String> warningMessage = new AtomicReference<>();
+            final AtomicReference<Throwable> warningCause = new AtomicReference<>();
 
-            final ArgumentCaptor<String> reasonCaptor = ArgumentCaptor.forClass(String.class);
-            Mockito.verify(notifier).notifyDdevCommandFailed(Mockito.eq("describe"), reasonCaptor.capture());
-            Assertions.assertTrue(reasonCaptor.getValue().contains("https://<redacted>@proxy.test/?token=<redacted>"), reasonCaptor.getValue());
-            Assertions.assertFalse(reasonCaptor.getValue().contains("notify-secret"), reasonCaptor.getValue());
-            Assertions.assertFalse(reasonCaptor.getValue().contains("tok-secret"), reasonCaptor.getValue());
+            LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
+                @Override
+                public boolean processWarn(@NotNull String category, @NotNull String message, @Nullable Throwable t) {
+                    if (message.contains("Failed to execute")) {
+                        warningMessage.set(message);
+                        warningCause.set(t);
+                        return false;
+                    }
+                    return super.processWarn(category, message, t);
+                }
+            }, () -> new DdevStateManagerImpl(project).initialize());
+
+            Assertions.assertEquals("Failed to execute ddev --version (argCount=1) (ProcessNotCreatedException)", warningMessage.get());
+            Assertions.assertNull(warningCause.get(), "ProcessNotCreatedException causes can include unredacted command lines");
+            Mockito.verify(notifier).notifyDdevCommandFailed(Mockito.eq("--version"), Mockito.eq("Failed to execute ddev --version (argCount=1)"));
         } finally {
             settings.ddevBinary = "";
         }

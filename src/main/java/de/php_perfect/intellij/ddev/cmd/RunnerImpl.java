@@ -36,6 +36,8 @@ public final class RunnerImpl implements Runner, Disposable {
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            // Capture before WSL patching, which mutates GeneralCommandLine in place.
+            final String commandSummary = CommandLineSummary.format(commandLine);
             try {
                 final ProcessHandler processHandler = this.createProcessHandler(commandLine);
 
@@ -50,7 +52,7 @@ public final class RunnerImpl implements Runner, Disposable {
                     runContentExecutor.run();
                 }, ModalityState.nonModal());
             } catch (ExecutionException exception) {
-                LOG.warn("An error occurred running " + CommandLineRedactor.summary(commandLine) + " (" + exception.getClass().getSimpleName() + ")");
+                LOG.warn("An error occurred running " + commandSummary + " (" + exception.getClass().getSimpleName() + ")");
             }
         });
     }
