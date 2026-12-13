@@ -448,6 +448,106 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void repairsAlreadyRegisteredDuplicateWhenConfigurationChanges() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var provider = new PhpInterpreterProviderImpl(getProject());
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+        final var managed = manager.findInterpreter("acol");
+        final var local = new PhpInterpreter();
+        local.setName("acol");
+        local.setHomePath("/usr/bin/php");
+        local.setIsProjectLevel(true);
+        manager.setInterpreters(new ArrayList<>(List.of(local, managed)));
+        managed.setName("acol");
+        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        selection.setInterpreterName("acol");
+        ComposerDataService.getInstance(getProject()).setComposerExecution(
+                new ComposerRemoteInterpreterExecution("acol", "/tools/composer"));
+
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.4"));
+
+        Assertions.assertEquals("acol (DDEV)", managed.getName());
+        Assertions.assertEquals("/usr/bin/php", local.getHomePath());
+        Assertions.assertEquals("acol (DDEV)", selection.getInterpreterName());
+        Assertions.assertEquals(managed.getId(), manager.findInterpreter(selection.getInterpreterName()).getId());
+        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
+        Assertions.assertEquals("acol (DDEV)", composer.getInterpreterName());
+        Assertions.assertEquals("/tools/composer", composer.getComposerPath());
+
+        // Subsequent manual selection of the local interpreter is preserved on further config updates.
+        selection.setInterpreterName("acol");
+        provider.registerInterpreter(new DdevInterpreterConfig("acol", "php8.5"));
+        Assertions.assertEquals("acol", selection.getInterpreterName());
+        Assertions.assertEquals(local.getId(), manager.findInterpreter(selection.getInterpreterName()).getId());
+    }
+
+    @Test
+    void repairsDuplicateNameWhenUpgradingIndexedLegacyDockerComposeInterpreter() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var local = new PhpInterpreter();
+        local.setName("acol");
+        local.setHomePath("/usr/bin/php");
+        local.setIsProjectLevel(true);
+        final String composePath = getProject().getBasePath() + "/.ddev/.ddev-docker-compose-full.yaml";
+        final PhpInterpreter legacyCompose = deserializeDockerComposeInterpreter(
+                "legacy-dup-id", "placeholder", composePath, "web", true, false);
+        manager.setInterpreters(new ArrayList<>(List.of(local, legacyCompose)));
+        legacyCompose.setName("acol");
+        ManagedConfigurationIndex.getInstance(getProject()).set(
+                legacyCompose.getId(), DdevInterpreterConfig.class, 12345);
+
+        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        selection.setInterpreterName("acol");
+        ComposerDataService.getInstance(getProject()).setComposerExecution(
+                new ComposerRemoteInterpreterExecution("acol", "/tools/composer"));
+
+        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals(2, manager.getInterpreters().size());
+        Assertions.assertEquals("/usr/bin/php", local.getHomePath());
+        final PhpInterpreter upgraded = manager.findInterpreterById("legacy-dup-id");
+        Assertions.assertEquals("acol (DDEV)", upgraded.getName());
+        final var data = (PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData();
+        Assertions.assertSame(DdevCredentialsType.getInstance(), data.getRemoteConnectionType());
+        Assertions.assertEquals(new DdevCredentialsHolder("acol"), data.connectionCredentials().getCredentials());
+        Assertions.assertEquals("acol (DDEV)", selection.getInterpreterName());
+        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
+        Assertions.assertEquals("acol (DDEV)", composer.getInterpreterName());
+        Assertions.assertEquals("/tools/composer", composer.getComposerPath());
+    }
+
+    @Test
+    void preservesShadowedSelectionWhenRepairingIndexedEmptyPlaceholder() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var local = new PhpInterpreter();
+        local.setName("acol");
+        local.setHomePath("/usr/bin/php");
+        local.setIsProjectLevel(true);
+        final var placeholder = new PhpInterpreter();
+        placeholder.setId("indexed-placeholder-id");
+        placeholder.setName("temp");
+        placeholder.setIsProjectLevel(true);
+        manager.setInterpreters(new ArrayList<>(List.of(local, placeholder)));
+        placeholder.setName("acol");
+        ManagedConfigurationIndex.getInstance(getProject()).set(
+                placeholder.getId(), DdevInterpreterConfig.class, 12345);
+
+        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
+        selection.setInterpreterName("acol");
+        ComposerDataService.getInstance(getProject()).setComposerExecution(
+                new ComposerRemoteInterpreterExecution("acol", "/tools/composer"));
+
+        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals("acol (DDEV)", manager.findInterpreterById("indexed-placeholder-id").getName());
+        Assertions.assertEquals("acol", selection.getInterpreterName());
+        Assertions.assertEquals(local.getId(), manager.findInterpreter(selection.getInterpreterName()).getId());
+        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
+        Assertions.assertEquals("acol", composer.getInterpreterName());
+        Assertions.assertEquals("/tools/composer", composer.getComposerPath());
+    }
+
+    @Test
     void keepsAnExplicitLocalReplacementEvenWhenItReusesTheManagedId() {
         final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
         final var provider = new PhpInterpreterProviderImpl(getProject());

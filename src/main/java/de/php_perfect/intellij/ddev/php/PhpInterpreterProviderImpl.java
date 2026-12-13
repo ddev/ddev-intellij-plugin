@@ -75,7 +75,9 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         final ResolvedInterpreter resolved = this.resolveInterpreter(interpretersManager, indexed, name);
         PhpInterpreter interpreter = resolved.interpreter();
 
-        final String previousName = resolvesTo(interpretersManager, interpreter) ? interpreter.getName() : null;
+        final String previousName = shouldFollowSelection(interpretersManager, interpreter, indexed)
+                ? interpreter.getName()
+                : null;
         final boolean isFirstTimeSetup = indexEntry == null && interpreter == null && !resolved.ambiguous();
 
         final boolean isNew = interpreter == null;
@@ -209,10 +211,19 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && this.matchesLegacyComposePath(composePaths.get(0), requireProjectOwnership);
     }
 
-    private static boolean resolvesTo(PhpInterpretersManagerImpl manager, @Nullable PhpInterpreter interpreter) {
+    private static boolean shouldFollowSelection(
+            PhpInterpretersManagerImpl manager,
+            @Nullable PhpInterpreter interpreter,
+            @Nullable PhpInterpreter indexed
+    ) {
         if (interpreter == null) {
             return false;
         }
+        final boolean isIndexedRemote = interpreter == indexed && !isEmptyPlaceholder(interpreter);
+        return isIndexedRemote || resolvesTo(manager, interpreter);
+    }
+
+    private static boolean resolvesTo(PhpInterpretersManagerImpl manager, @NotNull PhpInterpreter interpreter) {
         final PhpInterpreter resolvedByName = manager.findInterpreter(interpreter.getName());
         return resolvedByName != null && interpreter.getId().equals(resolvedByName.getId());
     }
