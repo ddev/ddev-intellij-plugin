@@ -30,6 +30,7 @@ import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -44,6 +45,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     private static final String DOCKER_COMPOSE_PREFIX = "docker-compose://";
     private static final Path LEGACY_COMPOSE_PATH = Path.of(".ddev", ".ddev-docker-compose-full.yaml");
     private static final Path PROJECT_DIR_COMPOSE_PATH = Path.of("$PROJECT_DIR$").resolve(LEGACY_COMPOSE_PATH);
+    private static final Pattern LEGACY_PLACEHOLDER_NAME =
+            Pattern.compile("^" + Pattern.quote(LEGACY_INTERPRETER_NAME) + "(?: \\(project level\\)(?: \\([1-9]\\d*\\))?)?$");
     private static final Pattern GENERATED_DDEV_SUFFIX = Pattern.compile(" \\(DDEV\\)(?: [2-9]\\d*| 1\\d+)?$");
     private static final @NotNull Logger LOG = Logger.getInstance(PhpInterpreterProviderImpl.class);
     private final @NotNull Project project;
@@ -141,7 +144,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         return findUniqueMatch(
                 interpreters,
                 candidate -> candidate.isProjectLevel()
-                        && LEGACY_INTERPRETER_NAME.equals(candidate.getName())
+                        && LEGACY_PLACEHOLDER_NAME.matcher(candidate.getName()).matches()
                         && isEmptyPlaceholder(candidate)
         );
     }
@@ -224,8 +227,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     }
 
     private boolean matchesLegacyComposePath(String rawPath, boolean requireProjectOwnership) {
-        final Path normalized = Path.of(PathUtil.toSystemIndependentName(rawPath.trim())).normalize();
-        if (!normalized.endsWith(LEGACY_COMPOSE_PATH)) {
+        final Path normalized = tryNormalizePath(rawPath);
+        if (normalized == null || !normalized.endsWith(LEGACY_COMPOSE_PATH)) {
             return false;
         }
         if (!requireProjectOwnership) {
@@ -236,12 +239,18 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         }
         final String basePath = this.project.getBasePath();
         if (StringUtil.isEmptyOrSpaces(basePath)) {
-            return true;
+            return false;
         }
-        final Path expected = Path.of(PathUtil.toSystemIndependentName(basePath.trim()))
-                .normalize()
-                .resolve(LEGACY_COMPOSE_PATH);
-        return expected.equals(normalized);
+        final Path normalizedBase = tryNormalizePath(basePath);
+        return normalizedBase != null && normalizedBase.resolve(LEGACY_COMPOSE_PATH).equals(normalized);
+    }
+
+    private static @Nullable Path tryNormalizePath(String rawPath) {
+        try {
+            return Path.of(PathUtil.toSystemIndependentName(rawPath.trim())).normalize();
+        } catch (InvalidPathException e) {
+            return null;
+        }
     }
 
     // Both the project interpreter and Composer resolve by display name. Credentials must

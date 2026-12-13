@@ -552,6 +552,8 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 "global-compose-id", "global-ddev", projectCompose, "web", false, false);
         final PhpInterpreter multiFileCompose = deserializeMultiFileDockerComposeInterpreter(
                 "multi-compose-id", "multi-ddev", List.of(projectCompose, getProject().getBasePath() + "/docker-compose.override.yml"));
+        final PhpInterpreter invalidPathCompose = deserializeDockerComposeInterpreter(
+                "invalid-path-id", "invalid-compose", "file:///bad:path/.ddev/.ddev-docker-compose-full.yaml", "web", true, false);
         final PhpInterpreter otherDdevProject = new PhpInterpreter();
         otherDdevProject.setId("other-ddev-id");
         otherDdevProject.setName("other-ddev");
@@ -562,11 +564,11 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         otherDdevProject.setPhpSdkAdditionalData(otherDdevData);
         otherDdevProject.setHomePath(otherDdevData.getSdkId());
         manager.setInterpreters(new ArrayList<>(List.of(
-                unrelatedProject, differentService, differentFilename, globalCompose, multiFileCompose, otherDdevProject)));
+                unrelatedProject, differentService, differentFilename, globalCompose, multiFileCompose, invalidPathCompose, otherDdevProject)));
 
         new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
 
-        Assertions.assertEquals(7, manager.getInterpreters().size());
+        Assertions.assertEquals(8, manager.getInterpreters().size());
         final var index = ManagedConfigurationIndex.getInstance(getProject()).get(DdevInterpreterConfig.class);
         Assertions.assertNotNull(index);
         Assertions.assertNotEquals("unrelated-id", index.id());
@@ -574,6 +576,7 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         Assertions.assertNotEquals("custom-compose-id", index.id());
         Assertions.assertNotEquals("global-compose-id", index.id());
         Assertions.assertNotEquals("multi-compose-id", index.id());
+        Assertions.assertNotEquals("invalid-path-id", index.id());
         Assertions.assertNotEquals("other-ddev-id", index.id());
         Assertions.assertFalse(
                 ((PhpRemoteSdkAdditionalData) manager.findInterpreterById("unrelated-id").getPhpSdkAdditionalData())
@@ -757,6 +760,74 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 DdevCredentialsType.getInstance(),
                 ((PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData()).getRemoteConnectionType()
         );
+    }
+
+    @Test
+    void adoptsDisambiguatedProjectLevelLegacyDdevPlaceholderWhenGlobalDdevExists() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var globalDdev = new PhpInterpreter();
+        globalDdev.setName("DDEV");
+        globalDdev.setIsProjectLevel(false);
+        globalDdev.setHomePath("/usr/bin/php");
+        final var projectPlaceholder = new PhpInterpreter();
+        projectPlaceholder.setName("DDEV");
+        projectPlaceholder.setIsProjectLevel(true);
+        manager.setInterpreters(new ArrayList<>(List.of(globalDdev, projectPlaceholder)));
+        // PhpStorm renames the colliding project-level placeholder to "DDEV (project level)".
+        Assertions.assertEquals("DDEV (project level)", projectPlaceholder.getName());
+
+        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
+        ComposerDataService.getInstance(getProject()).setComposerExecution(customComposer);
+
+        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals(2, manager.getInterpreters().size());
+        Assertions.assertEquals("/usr/bin/php", manager.findInterpreterById(globalDdev.getId()).getHomePath());
+        final PhpInterpreter upgraded = manager.findInterpreterById(projectPlaceholder.getId());
+        Assertions.assertEquals("acol", upgraded.getName());
+        Assertions.assertSame(
+                DdevCredentialsType.getInstance(),
+                ((PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData()).getRemoteConnectionType()
+        );
+        Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
+        Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
+    }
+
+    @Test
+    void adoptsNumberedDisambiguatedProjectLevelLegacyDdevPlaceholder() {
+        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
+        final var globalDdev = new PhpInterpreter();
+        globalDdev.setName("DDEV");
+        globalDdev.setIsProjectLevel(false);
+        globalDdev.setHomePath("/usr/bin/php");
+        final var occupiedProjectLevelName = new PhpInterpreter();
+        occupiedProjectLevelName.setName("DDEV (project level)");
+        occupiedProjectLevelName.setIsProjectLevel(false);
+        occupiedProjectLevelName.setHomePath("/opt/php");
+        final var projectPlaceholder = new PhpInterpreter();
+        projectPlaceholder.setName("DDEV");
+        projectPlaceholder.setIsProjectLevel(true);
+        manager.setInterpreters(new ArrayList<>(List.of(globalDdev, occupiedProjectLevelName, projectPlaceholder)));
+        Assertions.assertEquals("DDEV (project level) (1)", projectPlaceholder.getName());
+
+        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
+        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
+        ComposerDataService.getInstance(getProject()).setComposerExecution(customComposer);
+
+        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
+
+        Assertions.assertEquals(3, manager.getInterpreters().size());
+        Assertions.assertEquals("/usr/bin/php", manager.findInterpreterById(globalDdev.getId()).getHomePath());
+        Assertions.assertEquals("/opt/php", manager.findInterpreterById(occupiedProjectLevelName.getId()).getHomePath());
+        final PhpInterpreter upgraded = manager.findInterpreterById(projectPlaceholder.getId());
+        Assertions.assertEquals("acol", upgraded.getName());
+        Assertions.assertSame(
+                DdevCredentialsType.getInstance(),
+                ((PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData()).getRemoteConnectionType()
+        );
+        Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
+        Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
     }
 
     @Test
