@@ -11,13 +11,14 @@ import org.jetbrains.annotations.Nullable;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class ServiceActionManagerImpl implements ServiceActionManager {
-    private volatile AnAction @NotNull [] actions = AnAction.EMPTY_ARRAY;
+    private final @NotNull AtomicReference<@NotNull List<@NotNull AnAction>> actions = new AtomicReference<>(List.of());
 
     @Override
     public AnAction @NotNull [] getServiceActions() {
-        return this.actions;
+        return this.actions.get().toArray(AnAction.EMPTY_ARRAY);
     }
 
     @Override
@@ -39,7 +40,7 @@ public final class ServiceActionManagerImpl implements ServiceActionManager {
             }
         });
 
-        this.actions = newActions.toArray(AnAction.EMPTY_ARRAY);
+        this.actions.set(List.copyOf(newActions));
     }
 
     private @NotNull AnAction buildAction(String key, URI uri, String fullName) {
