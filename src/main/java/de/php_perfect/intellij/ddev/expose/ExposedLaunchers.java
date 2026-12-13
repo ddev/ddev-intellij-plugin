@@ -56,9 +56,14 @@ public final class ExposedLaunchers {
             return null;
         }
 
+        final WslPath wslProject = SystemInfo.isWindows ? WslPath.parseWindowsUncPath(projectRoot) : null;
+        return prepare(project, projectRoot, wslProject, SystemInfo.isWindows);
+    }
+
+    static @Nullable String prepare(@NotNull Project project, @NotNull String projectRoot,
+                                    @Nullable WslPath wslProject, boolean isWindows) {
         final List<ExposedCommands.Launcher> launchers = ExposedCommands.launchers(project);
         final State state = DdevStateManager.getInstance(project).getState();
-        final WslPath wslProject = SystemInfo.isWindows ? WslPath.parseWindowsUncPath(projectRoot) : null;
         final String directoryPath = resolveLauncherDirectory(project, wslProject);
         if (directoryPath == null) {
             return null;
@@ -86,7 +91,7 @@ public final class ExposedLaunchers {
             }
 
             final Path directory = Path.of(directoryPath);
-            LauncherWriter.write(directory, SystemInfo.isWindows ? LauncherWriter.Target.WINDOWS : LauncherWriter.Target.UNIX,
+            LauncherWriter.write(directory, isWindows ? LauncherWriter.Target.WINDOWS : LauncherWriter.Target.UNIX,
                     projectRoot, ddevBinary, launchers, quietFlag);
             return directory.toString();
         } catch (IOException exception) {

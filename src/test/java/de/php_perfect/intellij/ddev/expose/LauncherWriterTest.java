@@ -30,6 +30,17 @@ final class LauncherWriterTest {
                 .contains("$approot = ('C:\\Users\\me\\site').Replace('/', '\\').TrimEnd('\\')\r\n", "'exec', '--quiet', '--raw'");
         assertThat(Files.readString(this.directory.resolve("wp")))
                 .contains("approot='C:/Users/me/site'\n", "ddev='C:/Program Files/DDEV/ddev.exe'\n");
+
+        // Writing identical Windows launchers a second time leaves bash and non-bash files untouched.
+        final LauncherWriter.WriteResult unchanged = LauncherWriter.write(this.directory, LauncherWriter.Target.WINDOWS,
+                "C:/Users/me/site", "C:\\Program Files\\DDEV\\ddev.exe",
+                List.of(new ExposedCommands.Launcher("wp", "wp")), true);
+        assertThat(unchanged.writtenBashLaunchers()).isEmpty();
+
+        // Empty launcher list on Windows removes the PowerShell helper too.
+        LauncherWriter.write(this.directory, LauncherWriter.Target.WINDOWS, "C:/Users/me/site",
+                "C:\\Program Files\\DDEV\\ddev.exe", List.of(), true);
+        assertThat(names()).isEmpty();
     }
 
     @Test
@@ -82,5 +93,18 @@ final class LauncherWriterTest {
                 .isInstanceOf(IOException.class);
         assertThat(original).hasContent("keep");
         assertThat(elsewhere.resolve("wp")).doesNotExist();
+    }
+
+    @Test
+    void clearIgnoresMissingDirectoryAndCleansTempFileWhenMoveFails() throws Exception {
+        LauncherWriter.clear(this.directory.resolve("does-not-exist"));
+
+        final Path blockingDir = Files.createDirectory(this.directory.resolve("wp"));
+        Files.writeString(blockingDir.resolve("nested"), "busy");
+
+        assertThatThrownBy(() -> LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "/site", "ddev",
+                List.of(new ExposedCommands.Launcher("wp", "wp")), true))
+                .isInstanceOf(IOException.class);
+        assertThat(names()).containsExactly("wp");
     }
 }

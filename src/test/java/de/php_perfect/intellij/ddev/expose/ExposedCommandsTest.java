@@ -20,7 +20,7 @@ final class ExposedCommandsTest {
 
     @Test
     void rejectsEntriesThatAreNotPlainCommandsOrShadowLauncherUtilities() {
-        for (String entry : List.of("rm;ls", "$(id)", "../wp", "/usr/bin/", "-rf", "a b", "/bin/../etc/x", "",
+        for (String entry : List.of("rm;ls", "$(id)", "../wp", "/usr/bin/", "/usr/bin/a b", "-rf", "a b", "/bin/../etc/x", "",
                 "bash", "env", "pwd", "/usr/bin/env", "ddev", "ddev.exe", "CMD", "ddev-exposed.ps1")) {
             assertThat(ExposedCommands.parse(entry)).as(entry).isNull();
         }

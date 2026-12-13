@@ -256,7 +256,13 @@ final class LauncherScriptsTest {
                 .contains("$launcherDir = $PSScriptRoot.TrimEnd('\\', '/')")
                 .contains("$raw -is [object[]]")
                 .contains("$status = 1")
-                .contains("outside the DDEV project root");
+                .contains("outside the DDEV project root")
+                .contains("'exec', '--quiet', '--raw'");
+
+        final String psNoQuiet = LauncherScripts.powershell("C:\\Users\\me\\site", "ddev.exe", false);
+        assertThat(psNoQuiet)
+                .contains("'exec', '--raw'")
+                .doesNotContain("'--quiet'");
     }
 
     @Test
