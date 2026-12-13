@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.php;
 
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
@@ -45,6 +46,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     private static final String LEGACY_INTERPRETER_NAME = "DDEV";
     private static final String DEFAULT_COMPOSER_PATH = "composer";
     private static final String DOCKER_COMPOSE_PREFIX = "docker-compose://";
+    private static final String COMPOSE_PROJECT_NAME_ENV = "COMPOSE_PROJECT_NAME";
+    private static final String LEGACY_COMPOSE_PROJECT_PREFIX = "ddev-";
     private static final Path LEGACY_COMPOSE_PATH = Path.of(".ddev", ".ddev-docker-compose-full.yaml");
     private static final Path PROJECT_DIR_COMPOSE_PATH = Path.of("$PROJECT_DIR$").resolve(LEGACY_COMPOSE_PATH);
     private static final Pattern LEGACY_PLACEHOLDER_NAME =
@@ -139,7 +142,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
         final ResolvedInterpreter composeMatch = findUniqueMatch(
                 interpreters,
-                candidate -> this.isLegacyDdevDockerCompose(candidate, true)
+                candidate -> this.isLegacyDdevDockerCompose(candidate, projectName)
         );
         if (composeMatch.interpreter() != null || composeMatch.ambiguous()) {
             return composeMatch;
@@ -172,7 +175,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
     private boolean canManageIndexed(PhpInterpreter interpreter) {
         return isDdevCredentials(interpreter)
-                || this.isLegacyDdevDockerCompose(interpreter, false)
+                || this.isLegacyDdevDockerCompose(interpreter, null)
                 || isEmptyPlaceholder(interpreter);
     }
 
@@ -188,7 +191,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && new DdevCredentialsHolder(projectName).equals(remoteData.connectionCredentials().getCredentials());
     }
 
-    private boolean isLegacyDdevDockerCompose(PhpInterpreter interpreter, boolean requireProjectOwnership) {
+    private boolean isLegacyDdevDockerCompose(PhpInterpreter interpreter, @Nullable String expectedProjectName) {
         if (!interpreter.isProjectLevel()) {
             return false;
         }
@@ -208,7 +211,25 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
 
         final List<String> composePaths = extractComposeFilePaths(saved);
         return composePaths.size() == 1
-                && this.matchesLegacyComposePath(composePaths.get(0), requireProjectOwnership);
+                && this.matchesLegacyComposePath(composePaths.get(0), expectedProjectName != null)
+                && matchesLegacyComposeProjectName(saved, expectedProjectName);
+    }
+
+    private static boolean matchesLegacyComposeProjectName(Element saved, @Nullable String expectedProjectName) {
+        final String composeProjectName = EnvironmentVariablesData.readExternal(saved)
+                .getEnvs()
+                .get(COMPOSE_PROJECT_NAME_ENV);
+        if (StringUtil.isEmptyOrSpaces(composeProjectName)) {
+            return true;
+        }
+        final String trimmed = composeProjectName.trim();
+        if (expectedProjectName == null) {
+            return StringUtil.startsWithIgnoreCase(trimmed, LEGACY_COMPOSE_PROJECT_PREFIX)
+                    && trimmed.length() > LEGACY_COMPOSE_PROJECT_PREFIX.length();
+        }
+        final String legacyRaw = LEGACY_COMPOSE_PROJECT_PREFIX + expectedProjectName;
+        final String legacyNormalized = LEGACY_COMPOSE_PROJECT_PREFIX + expectedProjectName.replace(".", "");
+        return legacyRaw.equalsIgnoreCase(trimmed) || legacyNormalized.equalsIgnoreCase(trimmed);
     }
 
     private static boolean shouldFollowSelection(
