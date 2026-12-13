@@ -1,14 +1,18 @@
 package de.php_perfect.intellij.ddev.expose;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 final class LauncherWriterTest {
     @TempDir
@@ -16,7 +20,7 @@ final class LauncherWriterTest {
 
     @Test
     void windowsGetsCmdWrappersAPowerShellLauncherAndGitBashLaunchers() throws Exception {
-        LauncherWriter.write(this.directory, LauncherWriter.Target.WINDOWS, "site", "C:/Users/me/site",
+        LauncherWriter.write(this.directory, LauncherWriter.Target.WINDOWS, "C:/Users/me/site",
                 "C:\\Program Files\\DDEV\\ddev.exe", List.of(new ExposedCommands.Launcher("wp", "wp")), true);
 
         assertThat(names()).containsExactlyInAnyOrder("wp", "wp.cmd", "ddev-exposed.ps1");
@@ -30,9 +34,9 @@ final class LauncherWriterTest {
 
     @Test
     void removesLaunchersThatAreNoLongerConfigured() throws Exception {
-        LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site", "/usr/bin/ddev",
+        LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "/site", "/usr/bin/ddev",
                 List.of(new ExposedCommands.Launcher("wp", "wp"), new ExposedCommands.Launcher("drush", "drush")), true);
-        final LauncherWriter.WriteResult result = LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site",
+        final LauncherWriter.WriteResult result = LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "/site",
                 "/usr/bin/ddev", List.of(new ExposedCommands.Launcher("wp", "wp")), true);
 
         assertThat(names()).containsExactly("wp");
@@ -42,18 +46,18 @@ final class LauncherWriterTest {
 
     @Test
     void replacesChangedLaunchersWithANewFile() throws Exception {
-        LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "site", "/site", "/usr/bin/ddev",
+        LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX, "/site", "/usr/bin/ddev",
                 List.of(new ExposedCommands.Launcher("wp", "wp")), true);
         final Path wp = this.directory.resolve("wp");
         final Object initialFileKey = Files.readAttributes(wp, BasicFileAttributes.class).fileKey();
 
         final LauncherWriter.WriteResult result = LauncherWriter.write(this.directory, LauncherWriter.Target.UNIX,
-                "renamed-site", "/site", "/usr/bin/ddev",
+                "/site", "/opt/ddev/bin/ddev",
                 List.of(new ExposedCommands.Launcher("wp", "wp")), true);
 
         assertThat(result.writtenBashLaunchers()).containsExactly(wp);
         assertThat(names()).containsExactly("wp");
-        assertThat(Files.readString(wp)).contains("project='renamed-site'");
+        assertThat(Files.readString(wp)).contains("ddev='/opt/ddev/bin/ddev'");
         if (initialFileKey != null) {
             assertThat(Files.readAttributes(wp, BasicFileAttributes.class).fileKey()).isNotEqualTo(initialFileKey);
         }
@@ -66,16 +70,16 @@ final class LauncherWriterTest {
     }
 
     @Test
-    @org.junit.jupiter.api.condition.DisabledOnOs(org.junit.jupiter.api.condition.OS.WINDOWS)
+    @DisabledOnOs(OS.WINDOWS)
     void refusesToCleanOrPopulateALinkedLauncherDirectory() throws Exception {
         final Path elsewhere = Files.createDirectory(this.directory.resolve("other"));
         final Path original = Files.writeString(elsewhere.resolve("original"), "keep");
         final Path linked = Files.createSymbolicLink(this.directory.resolve("linked"), elsewhere);
         LauncherWriter.clear(linked);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-                LauncherWriter.write(linked, LauncherWriter.Target.UNIX, "site", "/site", "ddev",
+        assertThatThrownBy(() ->
+                LauncherWriter.write(linked, LauncherWriter.Target.UNIX, "/site", "ddev",
                         List.of(new ExposedCommands.Launcher("wp", "wp")), true))
-                .isInstanceOf(java.io.IOException.class);
+                .isInstanceOf(IOException.class);
         assertThat(original).hasContent("keep");
         assertThat(elsewhere.resolve("wp")).doesNotExist();
     }

@@ -45,12 +45,12 @@ final class LauncherWriter {
      * @param ddevBinary the DDEV binary as the launchers' shell sees it
      * @return the bash launchers written and the full list of bash launchers (for WSL chmod retry)
      */
-    static synchronized @NotNull WriteResult write(@NotNull Path directory, @NotNull Target target, @NotNull String projectName,
+    static synchronized @NotNull WriteResult write(@NotNull Path directory, @NotNull Target target,
                                       @NotNull String approot, @NotNull String ddevBinary,
                                       @NotNull List<ExposedCommands.Launcher> launchers, boolean quietFlag)
             throws IOException {
         final List<String> bashLaunchers = new ArrayList<>();
-        final Map<String, String> files = buildFiles(target, projectName, approot, ddevBinary, launchers, quietFlag, bashLaunchers);
+        final Map<String, String> files = buildFiles(target, approot, ddevBinary, launchers, quietFlag, bashLaunchers);
 
         if (Files.isSymbolicLink(directory)) {
             throw new IOException("Refusing to write launchers in a linked directory");
@@ -62,7 +62,7 @@ final class LauncherWriter {
         return new WriteResult(written, allBash);
     }
 
-    private static @NotNull Map<String, String> buildFiles(@NotNull Target target, @NotNull String projectName,
+    private static @NotNull Map<String, String> buildFiles(@NotNull Target target,
                                                            @NotNull String approot, @NotNull String ddevBinary,
                                                            @NotNull List<ExposedCommands.Launcher> launchers,
                                                            boolean quietFlag, @NotNull List<String> bashLaunchers) {
@@ -71,7 +71,7 @@ final class LauncherWriter {
         final String bashBinary = target == Target.WINDOWS ? ddevBinary.replace('\\', '/') : ddevBinary;
 
         for (ExposedCommands.Launcher launcher : launchers) {
-            files.put(launcher.name(), LauncherScripts.bash(projectName, bashApproot, bashBinary, launcher.command(), quietFlag));
+            files.put(launcher.name(), LauncherScripts.bash(bashApproot, bashBinary, launcher.command(), quietFlag));
             bashLaunchers.add(launcher.name());
             if (target == Target.WINDOWS) {
                 files.put(launcher.name() + ".cmd", LauncherScripts.cmd(launcher.command()));
@@ -80,7 +80,7 @@ final class LauncherWriter {
         if (target == Target.WINDOWS && !launchers.isEmpty()) {
             final String windowsApproot = approot.replace('/', '\\');
             files.put(LauncherScripts.POWERSHELL_LAUNCHER,
-                    LauncherScripts.powershell(projectName, windowsApproot, ddevBinary, quietFlag));
+                    LauncherScripts.powershell(windowsApproot, ddevBinary, quietFlag));
         }
         return files;
     }

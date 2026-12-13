@@ -9,7 +9,6 @@ import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.SystemInfo;
-import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
@@ -20,13 +19,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
-import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,14 +69,13 @@ public final class ExposedLaunchers {
             return null;
         }
 
-        final String projectName = resolveProjectName(state, projectRoot);
         final Version version = state.getDdevVersion();
         final boolean quietFlag = version != null && version.compareTo(QUIET_EXEC_VERSION) >= 0;
 
         try {
             if (wslProject != null) {
                 final Path wslDir = Path.of(directoryPath);
-                final LauncherWriter.WriteResult result = LauncherWriter.write(wslDir, LauncherWriter.Target.WSL, projectName,
+                final LauncherWriter.WriteResult result = LauncherWriter.write(wslDir, LauncherWriter.Target.WSL,
                         wslProject.getLinuxPath(), ddevBinary, launchers, quietFlag);
                 ensureWslExecutable(directoryPath, wslDir, projectRoot, result);
                 return directoryPath;
@@ -89,7 +83,7 @@ public final class ExposedLaunchers {
 
             final Path directory = Path.of(directoryPath);
             LauncherWriter.write(directory, SystemInfo.isWindows ? LauncherWriter.Target.WINDOWS : LauncherWriter.Target.UNIX,
-                    projectName, projectRoot, ddevBinary, launchers, quietFlag);
+                    projectRoot, ddevBinary, launchers, quietFlag);
             return directory.toString();
         } catch (IOException exception) {
             LOG.info("Could not write the exposed DDEV commands", exception);
@@ -126,97 +120,6 @@ public final class ExposedLaunchers {
         }
         // Empty string means initialization ran and confirmed DDEV is not installed.
         return null;
-    }
-
-    static @NotNull String resolveProjectName(@NotNull State state, @NotNull String projectRoot) {
-        final Description description = state.getDescription();
-        if (description != null && description.getName() != null && !description.getName().isBlank()) {
-            return description.getName();
-        }
-        final String fromConfig = readProjectNameFromConfig(projectRoot);
-        if (fromConfig != null && !fromConfig.isBlank()) {
-            return fromConfig;
-        }
-        try {
-            final Path fileName = Path.of(projectRoot).getFileName();
-            return fileName != null ? fileName.toString() : "";
-        } catch (InvalidPathException ignored) {
-            return "";
-        }
-    }
-
-    static @Nullable String readProjectNameFromConfig(@NotNull String projectRoot) {
-        final Path ddevDir;
-        try {
-            ddevDir = Path.of(projectRoot, ".ddev");
-        } catch (InvalidPathException ignored) {
-            return null;
-        }
-        if (!Files.isDirectory(ddevDir)) {
-            return null;
-        }
-        final List<Path> configFiles = new ArrayList<>();
-        final Path baseConfig = ddevDir.resolve("config.yaml");
-        if (Files.isRegularFile(baseConfig)) {
-            configFiles.add(baseConfig);
-        }
-        final List<Path> overrides = new ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(ddevDir, "config.*.yaml")) {
-            for (Path file : stream) {
-                if (Files.isRegularFile(file)) {
-                    overrides.add(file);
-                }
-            }
-        } catch (IOException ignored) {
-            // Best-effort override scan.
-        }
-        overrides.sort(Comparator.comparing(path -> path.getFileName().toString()));
-        configFiles.addAll(overrides);
-
-        String resolved = null;
-        for (Path configFile : configFiles) {
-            final String parsed = parseTopLevelName(configFile);
-            if (parsed != null && !parsed.isBlank()) {
-                resolved = parsed;
-            }
-        }
-        return resolved;
-    }
-
-    private static @Nullable String parseTopLevelName(@NotNull Path configFile) {
-        try {
-            for (String line : Files.readAllLines(configFile, StandardCharsets.UTF_8)) {
-                final String parsed = parseNameLine(line);
-                if (parsed != null) {
-                    return parsed;
-                }
-            }
-        } catch (IOException ignored) {
-            // Fall through to default project name.
-        }
-        return null;
-    }
-
-    private static @Nullable String parseNameLine(@NotNull String line) {
-        if (!line.startsWith("name:")) {
-            return null;
-        }
-        String value = line.substring("name:".length()).trim();
-        if (value.isEmpty() || value.startsWith("#")) {
-            return null;
-        }
-        if ((value.startsWith("\"") || value.startsWith("'")) && value.length() >= 2) {
-            final int end = value.indexOf(value.charAt(0), 1);
-            if (end >= 1) {
-                final String unquoted = value.substring(1, end).trim();
-                return unquoted.isEmpty() ? null : unquoted;
-            }
-        }
-        final int commentIndex = value.indexOf('#');
-        if (commentIndex >= 0) {
-            value = value.substring(0, commentIndex).trim();
-        }
-        return value.isEmpty() ? null : value;
     }
 
     private static void clearStaleLaunchers(@NotNull String directoryPath) {

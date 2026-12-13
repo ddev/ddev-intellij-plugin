@@ -19,7 +19,6 @@ import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -87,16 +86,13 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         assertThat(dir).isNotNull();
         final Path launcher = Path.of(dir, "wp");
         assertThat(launcher).exists();
-        final String content = Files.readString(launcher);
-        assertThat(content).contains("ddev='ddev'").doesNotContain("project=''");
+        assertThat(Files.readString(launcher)).contains("ddev='ddev'");
     }
 
     @Test
     void preparesLaunchersWithQuietFlagForModernDdev() throws Exception {
         DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
-        final Description description = Description.builder().name("my-site").build();
         final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
-        Mockito.when(state.getDescription()).thenReturn(description);
         Mockito.when(state.getDdevBinary()).thenReturn("/usr/local/bin/ddev");
         Mockito.when(state.getDdevVersion()).thenReturn(new Version("1.24.7"));
 
@@ -106,7 +102,7 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         final Path launcher = Path.of(dir, "wp");
         assertThat(launcher).exists();
         assertThat(Files.readString(launcher))
-                .contains("project='my-site'", "exec --quiet --raw", "ddev='/usr/local/bin/ddev'");
+                .contains("exec --quiet --raw", "ddev='/usr/local/bin/ddev'");
 
         // Clearing all exposed commands removes stale launchers from disk.
         DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>();
@@ -130,34 +126,7 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
     }
 
     @Test
-    void readsProjectNameFromDdevConfigAndOverrides(@TempDir Path root) throws Exception {
-        final Path ddevDir = Files.createDirectories(root.resolve(".ddev"));
-        Files.writeString(ddevDir.resolve("config.yaml"), "name: base-site # comment\ntype: php\n");
-        Files.writeString(ddevDir.resolve("config.local.yaml"), "name: \"override-site\"\n");
-
-        assertThat(ExposedLaunchers.readProjectNameFromConfig(root.toString())).isEqualTo("override-site");
-    }
-
-    @Test
-    void handlesProjectNameFallbacksAndWslHomeEdgeCases(@TempDir Path root) throws Exception {
-        assertThat(ExposedLaunchers.readProjectNameFromConfig(root.toString())).isNull();
-        assertThat(ExposedLaunchers.readProjectNameFromConfig("bad\0path")).isNull();
-
-        final Path ddevDir = Files.createDirectories(root.resolve(".ddev"));
-        Files.writeString(ddevDir.resolve("config.yaml"), "  name: indented\nname: # commented\nname: 'single-site'\n");
-        final State emptyState = Mockito.mock(State.class);
-        assertThat(ExposedLaunchers.resolveProjectName(emptyState, root.toString())).isEqualTo("single-site");
-        assertThat(ExposedLaunchers.resolveProjectName(emptyState, "bad\0path")).isEmpty();
-
-        final Path emptyQuotedRoot = Files.createDirectories(root.resolve("empty-quoted"));
-        final Path emptyQuotedDdev = Files.createDirectories(emptyQuotedRoot.resolve(".ddev"));
-        Files.writeString(emptyQuotedDdev.resolve("config.yaml"), "name: \"\"\n");
-        assertThat(ExposedLaunchers.readProjectNameFromConfig(emptyQuotedRoot.toString())).isNull();
-        assertThat(ExposedLaunchers.resolveProjectName(emptyState, emptyQuotedRoot.toString())).isEqualTo("empty-quoted");
-
-        Files.writeString(emptyQuotedDdev.resolve("config.yaml"), "name: ''\n");
-        assertThat(ExposedLaunchers.readProjectNameFromConfig(emptyQuotedRoot.toString())).isNull();
-
+    void handlesWslHomeEdgeCases() {
         final WSLDistribution nullHomeDist = Mockito.mock(WSLDistribution.class);
         Mockito.when(nullHomeDist.getUserHome()).thenReturn(null);
         final WslPath nullHomeWsl = Mockito.mock(WslPath.class);

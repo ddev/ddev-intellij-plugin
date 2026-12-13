@@ -36,7 +36,7 @@ public final class ExposedCommands {
     // Commands invoked by the generated launcher scripts themselves; exposing them would shadow
     // the host binaries on PATH and cause infinite recursion.
     private static final @NotNull Set<String> RESERVED_COMMANDS = Set.of(
-            "bash", "sh", "env", "grep", "mktemp", "cp", "cmp", "rm", "pwd", "cd", "printf", "echo",
+            "bash", "sh", "env", "pwd", "cd", "printf", "echo",
             "ddev", "ddev.exe", "powershell", "powershell.exe", "cmd", "cmd.exe", LauncherScripts.POWERSHELL_LAUNCHER
     );
 

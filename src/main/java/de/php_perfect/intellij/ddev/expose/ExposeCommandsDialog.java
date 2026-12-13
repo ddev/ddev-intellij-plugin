@@ -161,7 +161,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
                     this.discoveredVendorBinaries = binaries;
                     this.fill(this.checked());
                 }
-            }, ModalityState.stateForComponent(this.commands));
+            }, ModalityState.any());
         });
     }
 
