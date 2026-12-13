@@ -34,6 +34,7 @@ public class Description {
 
     private final @Nullable String mailpitHttpsUrl;
 
+    @SerializedName(value = "mailpit_url", alternate = "mailpit_http_url")
     private final @Nullable String mailpitHttpUrl;
 
 
@@ -161,18 +162,14 @@ public class Description {
     }
 
     public @NotNull Map<String, Service> getServices() {
-        if (this.services == null) {
-            return new HashMap<>();
-        }
-
-        var serviceMap = new HashMap<>(this.services);
+        final Map<String, Service> serviceMap = this.services == null ? new HashMap<>() : new HashMap<>(this.services);
 
         if (this.getMailHogHttpsUrl() != null || this.getMailHogHttpUrl() != null) {
             serviceMap.put("mailhog", new Service("ddev-" + this.getName() + "-mailhog", this.getMailHogHttpsUrl(), this.getMailHogHttpUrl()));
         }
 
         if (this.getMailpitHttpsUrl() != null || this.getMailpitHttpUrl() != null) {
-            serviceMap.put("mailpit", new Service("ddev-" + this.getName() + "-mailpit", this.getMailpitHttpsUrl(), this.getMailpitHttpsUrl()));
+            serviceMap.put("mailpit", new Service("ddev-" + this.getName() + "-mailpit", this.getMailpitHttpsUrl(), this.getMailpitHttpUrl()));
         }
 
         return serviceMap;

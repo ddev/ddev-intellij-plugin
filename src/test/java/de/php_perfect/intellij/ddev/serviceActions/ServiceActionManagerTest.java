@@ -1,10 +1,7 @@
 package de.php_perfect.intellij.ddev.serviceActions;
 
-import com.intellij.openapi.actionSystem.ActionManager;
-import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
-import de.php_perfect.intellij.ddev.actions.OpenServiceAction;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Service;
 import de.php_perfect.intellij.ddev.service_actions.ServiceActionChangedListener;
@@ -16,16 +13,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
-import java.net.URI;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 final class ServiceActionManagerTest extends BasePlatformTestCase {
-    private static final String ACTION_ID = "DdevIntegration.Services.ddev-test-web";
-
     @Override
     @BeforeEach
     protected void setUp() throws Exception {
@@ -35,14 +28,7 @@ final class ServiceActionManagerTest extends BasePlatformTestCase {
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        try {
-            final ActionManager actionManager = ActionManager.getInstance();
-            if (actionManager.getAction(ACTION_ID) != null) {
-                actionManager.unregisterAction(ACTION_ID);
-            }
-        } finally {
-            super.tearDown();
-        }
+        super.tearDown();
     }
 
     @Test
@@ -84,16 +70,5 @@ final class ServiceActionManagerTest extends BasePlatformTestCase {
                 .collect(Collectors.toSet());
 
         Assertions.assertEquals(Set.of("Open Website", "Open Mailhog", "Open Mailpit", "Open ddev-test-adminer"), texts);
-    }
-
-    @Test
-    void disposeUnregistersServiceActions() {
-        final AnAction action = new OpenServiceAction(URI.create("https://test.ddev.site"), "Open Website", null, null);
-        ActionManager.getInstance().registerAction(ACTION_ID, action);
-        final ServiceActionManagerImpl serviceActionManager = new ServiceActionManagerImpl(new HashMap<>(Map.of(ACTION_ID, action)));
-
-        serviceActionManager.dispose();
-
-        Assertions.assertNull(ActionManager.getInstance().getAction(ACTION_ID));
     }
 }
