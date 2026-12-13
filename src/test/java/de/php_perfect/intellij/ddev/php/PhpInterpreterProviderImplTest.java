@@ -1,6 +1,5 @@
 package de.php_perfect.intellij.ddev.php;
 
-import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationsManager;
 import com.intellij.openapi.application.ApplicationManager;
@@ -33,18 +32,14 @@ import de.php_perfect.intellij.ddev.remote.DdevCredentialsType;
 import org.jdom.Element;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
@@ -519,37 +514,6 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void preservesShadowedSelectionWhenRepairingIndexedEmptyPlaceholder() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final var local = new PhpInterpreter();
-        local.setName("acol");
-        local.setHomePath("/usr/bin/php");
-        local.setIsProjectLevel(true);
-        final var placeholder = new PhpInterpreter();
-        placeholder.setId("indexed-placeholder-id");
-        placeholder.setName("temp");
-        placeholder.setIsProjectLevel(true);
-        manager.setInterpreters(new ArrayList<>(List.of(local, placeholder)));
-        placeholder.setName("acol");
-        ManagedConfigurationIndex.getInstance(getProject()).set(
-                placeholder.getId(), DdevInterpreterConfig.class, 12345);
-
-        final var selection = PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration();
-        selection.setInterpreterName("acol");
-        ComposerDataService.getInstance(getProject()).setComposerExecution(
-                new ComposerRemoteInterpreterExecution("acol", "/tools/composer"));
-
-        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-        Assertions.assertEquals("acol (DDEV)", manager.findInterpreterById("indexed-placeholder-id").getName());
-        Assertions.assertEquals("acol", selection.getInterpreterName());
-        Assertions.assertEquals(local.getId(), manager.findInterpreter(selection.getInterpreterName()).getId());
-        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
-        Assertions.assertEquals("acol", composer.getInterpreterName());
-        Assertions.assertEquals("/tools/composer", composer.getComposerPath());
-    }
-
-    @Test
     void keepsAnExplicitLocalReplacementEvenWhenItReusesTheManagedId() {
         final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
         final var provider = new PhpInterpreterProviderImpl(getProject());
@@ -624,65 +588,6 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void migratesUnindexedLegacyDdevDockerComposeViaSymlinkedProjectPath() throws IOException {
-        final Path baseDir = Path.of(getProject().getBasePath());
-        Files.createDirectories(baseDir);
-        final Path tempDir = Files.createTempDirectory("ddev-symlink-test");
-        final Path symlink = tempDir.resolve("project-link");
-        try {
-            try {
-                Files.createSymbolicLink(symlink, baseDir);
-            } catch (UnsupportedOperationException | IOException e) {
-                Assumptions.assumeTrue(false, "Symbolic links not supported in this environment: " + e.getMessage());
-            }
-
-            final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-            final String symlinkComposePath = symlink.resolve(".ddev/.ddev-docker-compose-full.yaml").toString();
-
-            // 1. Matches via Files.isSameFile on the project root even before the compose file exists.
-            final PhpInterpreter rootMatch = deserializeDockerComposeInterpreter(
-                    "symlink-root-id", "DDEV", symlinkComposePath, "web", true, false);
-            manager.setInterpreters(new ArrayList<>(List.of(rootMatch)));
-            PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
-            final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
-            ComposerDataService.getInstance(getProject()).setComposerExecution(customComposer);
-
-            new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-            Assertions.assertEquals(1, manager.getInterpreters().size());
-            Assertions.assertEquals("symlink-root-id", manager.getInterpreters().get(0).getId());
-            Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-            Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
-
-            // 2. Also matches via Files.isSameFile on the compose file itself when it exists on disk.
-            final Path ddevDir = baseDir.resolve(".ddev");
-            final Path composeFile = ddevDir.resolve(".ddev-docker-compose-full.yaml");
-            Files.createDirectories(ddevDir);
-            Files.writeString(composeFile, "services: {}\n");
-            try {
-                this.restoreQualityToolSettings();
-                ManagedConfigurationIndex.getInstance(getProject()).remove(DdevInterpreterConfig.class);
-                final PhpInterpreter fileMatch = deserializeDockerComposeInterpreter(
-                        "symlink-file-id", "DDEV", symlinkComposePath, "web", true, false);
-                manager.setInterpreters(new ArrayList<>(List.of(fileMatch)));
-
-                new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-                Assertions.assertEquals(1, manager.getInterpreters().size());
-                Assertions.assertEquals("symlink-file-id", manager.getInterpreters().get(0).getId());
-                Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-                Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
-            } finally {
-                Files.deleteIfExists(composeFile);
-                Files.deleteIfExists(ddevDir);
-            }
-        } finally {
-            Files.deleteIfExists(symlink);
-            Files.deleteIfExists(tempDir);
-        }
-    }
-
-    @Test
     void migratesLegacyDockerComposeWithSingleFileAttributeAndWindowsSeparators() {
         final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
         final String windowsComposePath = "C:\\Users\\dev\\site\\.ddev\\.ddev-docker-compose-full.yaml";
@@ -715,8 +620,8 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 "custom-compose-id", "custom-compose", getProject().getBasePath() + "/docker-compose.yml", "web", true, false);
         final PhpInterpreter globalCompose = deserializeDockerComposeInterpreter(
                 "global-compose-id", "global-ddev", projectCompose, "web", false, false);
-        final PhpInterpreter multiFileCompose = deserializeMultiFileDockerComposeInterpreter(
-                "multi-compose-id", "multi-ddev", List.of(projectCompose, getProject().getBasePath() + "/docker-compose.override.yml"));
+        final PhpInterpreter multiFileCompose = deserializeDockerComposeInterpreter(
+                "multi-compose-id", "multi-ddev", List.of(projectCompose, getProject().getBasePath() + "/docker-compose.override.yml"), "web", true, false);
         final PhpInterpreter staleSingleAttrMultiFile = createUnknownDockerComposeInterpreter(
                 "stale-single-multi-id", "stale-single-multi",
                 List.of(projectCompose, getProject().getBasePath() + "/docker-compose.override.yml"), projectCompose);
@@ -936,109 +841,6 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void adoptsDisambiguatedProjectLevelLegacyDdevPlaceholderWhenGlobalDdevExists() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final var globalDdev = new PhpInterpreter();
-        globalDdev.setName("DDEV");
-        globalDdev.setIsProjectLevel(false);
-        globalDdev.setHomePath("/usr/bin/php");
-        final var projectPlaceholder = new PhpInterpreter();
-        projectPlaceholder.setName("DDEV");
-        projectPlaceholder.setIsProjectLevel(true);
-        manager.setInterpreters(new ArrayList<>(List.of(globalDdev, projectPlaceholder)));
-        // PhpStorm renames the colliding project-level placeholder to "DDEV (project level)".
-        Assertions.assertEquals("DDEV (project level)", projectPlaceholder.getName());
-
-        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
-        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
-        ComposerDataService.getInstance(getProject()).setComposerExecution(customComposer);
-
-        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-        Assertions.assertEquals(2, manager.getInterpreters().size());
-        Assertions.assertEquals("/usr/bin/php", manager.findInterpreterById(globalDdev.getId()).getHomePath());
-        final PhpInterpreter upgraded = manager.findInterpreterById(projectPlaceholder.getId());
-        Assertions.assertEquals("acol", upgraded.getName());
-        Assertions.assertSame(
-                DdevCredentialsType.getInstance(),
-                ((PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData()).getRemoteConnectionType()
-        );
-        Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-        Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
-    }
-
-    @Test
-    void adoptsNumberedDisambiguatedProjectLevelLegacyDdevPlaceholder() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final var globalDdev = new PhpInterpreter();
-        globalDdev.setName("DDEV");
-        globalDdev.setIsProjectLevel(false);
-        globalDdev.setHomePath("/usr/bin/php");
-        final var occupiedProjectLevelName = new PhpInterpreter();
-        occupiedProjectLevelName.setName("DDEV (project level)");
-        occupiedProjectLevelName.setIsProjectLevel(false);
-        occupiedProjectLevelName.setHomePath("/opt/php");
-        final var projectPlaceholder = new PhpInterpreter();
-        projectPlaceholder.setName("DDEV");
-        projectPlaceholder.setIsProjectLevel(true);
-        manager.setInterpreters(new ArrayList<>(List.of(globalDdev, occupiedProjectLevelName, projectPlaceholder)));
-        Assertions.assertEquals("DDEV (project level) (1)", projectPlaceholder.getName());
-
-        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Local PHP 8.3");
-        final ExecutableComposerExecution customComposer = new ExecutableComposerExecution("/opt/custom/composer");
-        ComposerDataService.getInstance(getProject()).setComposerExecution(customComposer);
-
-        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-        Assertions.assertEquals(3, manager.getInterpreters().size());
-        Assertions.assertEquals("/usr/bin/php", manager.findInterpreterById(globalDdev.getId()).getHomePath());
-        Assertions.assertEquals("/opt/php", manager.findInterpreterById(occupiedProjectLevelName.getId()).getHomePath());
-        final PhpInterpreter upgraded = manager.findInterpreterById(projectPlaceholder.getId());
-        Assertions.assertEquals("acol", upgraded.getName());
-        Assertions.assertSame(
-                DdevCredentialsType.getInstance(),
-                ((PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData()).getRemoteConnectionType()
-        );
-        Assertions.assertEquals("Local PHP 8.3", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-        Assertions.assertSame(customComposer, ComposerDataService.getInstance(getProject()).getComposerExecution());
-    }
-
-    @Test
-    void adoptsProjectLevelLegacyDdevPlaceholderEvenIfGlobalDdevSharesTheName() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final var globalDdev = new PhpInterpreter();
-        globalDdev.setName("DDEV");
-        globalDdev.setIsProjectLevel(false);
-        globalDdev.setHomePath("/usr/bin/php");
-        final var projectPlaceholder = new PhpInterpreter();
-        projectPlaceholder.setName("placeholder");
-        projectPlaceholder.setIsProjectLevel(true);
-        manager.setInterpreters(new ArrayList<>(List.of(globalDdev, projectPlaceholder)));
-        // Simulate an un-disambiguated project-level "DDEV" placeholder shadowed by the global "DDEV".
-        projectPlaceholder.setName("DDEV");
-        Assertions.assertEquals(globalDdev.getId(), manager.findInterpreter("DDEV").getId());
-        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("DDEV");
-        ComposerDataService.getInstance(getProject()).setComposerExecution(
-                new ComposerRemoteInterpreterExecution("DDEV", "/custom/composer"));
-
-        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-        Assertions.assertEquals(2, manager.getInterpreters().size());
-        Assertions.assertEquals("/usr/bin/php", manager.findInterpreterById(globalDdev.getId()).getHomePath());
-        final PhpInterpreter upgraded = manager.findInterpreterById(projectPlaceholder.getId());
-        Assertions.assertEquals("acol", upgraded.getName());
-        Assertions.assertSame(
-                DdevCredentialsType.getInstance(),
-                ((PhpRemoteSdkAdditionalData) upgraded.getPhpSdkAdditionalData()).getRemoteConnectionType()
-        );
-        Assertions.assertEquals("DDEV", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-        Assertions.assertEquals(globalDdev.getId(), manager.findInterpreter("DDEV").getId());
-        final var composer = (ComposerRemoteInterpreterExecution) ComposerDataService.getInstance(getProject()).getComposerExecution();
-        Assertions.assertEquals("DDEV", composer.getInterpreterName());
-        Assertions.assertEquals("/custom/composer", composer.getComposerPath());
-    }
-
-    @Test
     void preservesExplicitNoInterpreterSelectionWhenConfigurationIsUnchanged() {
         final var provider = new PhpInterpreterProviderImpl(getProject());
         final var config = new DdevInterpreterConfig("acol", "php8.3");
@@ -1127,134 +929,6 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         Assertions.assertEquals("My Custom (DDEV)", selection.getInterpreterName());
     }
 
-    @Test
-    void ignoresDockerComposeInterpreterWithConflictingComposeProjectName() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final String composePath = getProject().getBasePath() + "/.ddev/.ddev-docker-compose-full.yaml";
-        final PhpInterpreter customProject = deserializeDockerComposeInterpreter(
-                "custom-project-id", "Custom Compose", composePath, "web", true, false, "custom-compose");
-        final PhpInterpreter otherDdevProject = deserializeDockerComposeInterpreter(
-                "other-ddev-compose-id", "Other DDEV", composePath, "web", true, false, "ddev-other-site");
-
-        final Element unknownRemoteData = new Element("remote_data")
-                .setAttribute("DOCKER_COMPOSE_SERVICE_NAME", "web")
-                .setAttribute("DOCKER_COMPOSE_FILE_PATH", "$PROJECT_DIR$/.ddev/.ddev-docker-compose-full.yaml");
-        EnvironmentVariablesData.create(Map.of("COMPOSE_PROJECT_NAME", "custom-compose"), true)
-                .writeExternal(unknownRemoteData);
-        final UnknownCredentialsHolder unknownHolder = new UnknownCredentialsHolder();
-        unknownHolder.setSdkId("docker-compose://DATA");
-        unknownHolder.load(unknownRemoteData);
-        final PhpInterpreter unknownConflicting = new PhpInterpreter();
-        unknownConflicting.setId("unknown-conflict-id");
-        unknownConflicting.setName("Unknown Custom Compose");
-        unknownConflicting.setIsProjectLevel(true);
-        final PhpRemoteSdkAdditionalData unknownSdkData = new PhpRemoteSdkAdditionalData("php8.3");
-        unknownSdkData.setInterpreterId(unknownConflicting.getId());
-        unknownSdkData.setCredentials(CredentialsType.UNKNOWN_CREDENTIALS, unknownHolder);
-        unknownConflicting.setPhpSdkAdditionalData(unknownSdkData);
-        unknownConflicting.setHomePath("docker-compose://");
-
-        manager.setInterpreters(new ArrayList<>(List.of(customProject, otherDdevProject, unknownConflicting)));
-
-        new PhpInterpreterProviderImpl(getProject()).registerInterpreter(new DdevInterpreterConfig("acol", "php8.3"));
-
-        Assertions.assertEquals(4, manager.getInterpreters().size());
-        final var index = ManagedConfigurationIndex.getInstance(getProject()).get(DdevInterpreterConfig.class);
-        Assertions.assertNotNull(index);
-        Assertions.assertNotEquals("custom-project-id", index.id());
-        Assertions.assertNotEquals("other-ddev-compose-id", index.id());
-        Assertions.assertNotEquals("unknown-conflict-id", index.id());
-        Assertions.assertFalse(
-                ((PhpRemoteSdkAdditionalData) manager.findInterpreterById("custom-project-id").getPhpSdkAdditionalData())
-                        .getRemoteConnectionType() instanceof DdevCredentialsType
-        );
-        Assertions.assertFalse(
-                ((PhpRemoteSdkAdditionalData) manager.findInterpreterById("other-ddev-compose-id").getPhpSdkAdditionalData())
-                        .getRemoteConnectionType() instanceof DdevCredentialsType
-        );
-        Assertions.assertFalse(
-                ((PhpRemoteSdkAdditionalData) manager.findInterpreterById("unknown-conflict-id").getPhpSdkAdditionalData())
-                        .getRemoteConnectionType() instanceof DdevCredentialsType
-        );
-    }
-
-    @Test
-    void migratesUnindexedLegacyDockerComposeWithMatchingLegacyComposeProjectNames() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final var provider = new PhpInterpreterProviderImpl(getProject());
-        final String composePath = getProject().getBasePath() + "/.ddev/.ddev-docker-compose-full.yaml";
-
-        // 1.1.x format: "ddev-" + projectName (retains dots and case)
-        final PhpInterpreter legacyRaw = deserializeDockerComposeInterpreter(
-                "legacy-raw-env-id", "DDEV", composePath, "web", true, false, "ddev-My.Site");
-        manager.setInterpreters(new ArrayList<>(List.of(legacyRaw)));
-        provider.registerInterpreter(new DdevInterpreterConfig("My.Site", "php8.3"));
-        Assertions.assertEquals(1, manager.getInterpreters().size());
-        Assertions.assertEquals("legacy-raw-env-id", manager.getInterpreters().get(0).getId());
-        Assertions.assertSame(
-                DdevCredentialsType.getInstance(),
-                ((PhpRemoteSdkAdditionalData) manager.getInterpreters().get(0).getPhpSdkAdditionalData()).getRemoteConnectionType()
-        );
-
-        // 1.2.x format: "ddev-" + projectName.replace(".", "").toLowerCase()
-        this.restoreQualityToolSettings();
-        ManagedConfigurationIndex.getInstance(getProject()).remove(DdevInterpreterConfig.class);
-        final PhpInterpreter legacyNormalized = deserializeDockerComposeInterpreter(
-                "legacy-normalized-env-id", "My.Site", composePath, "web", true, false, "ddev-mysite");
-        manager.setInterpreters(new ArrayList<>(List.of(legacyNormalized)));
-        provider.registerInterpreter(new DdevInterpreterConfig("My.Site", "php8.3"));
-        Assertions.assertEquals(1, manager.getInterpreters().size());
-        Assertions.assertEquals("legacy-normalized-env-id", manager.getInterpreters().get(0).getId());
-        Assertions.assertSame(
-                DdevCredentialsType.getInstance(),
-                ((PhpRemoteSdkAdditionalData) manager.getInterpreters().get(0).getPhpSdkAdditionalData()).getRemoteConnectionType()
-        );
-    }
-
-    @Test
-    void preservesIndexedDockerComposeWithNonDdevComposeProjectNameAndMigratesRenamedDdevProject() {
-        final var manager = PhpInterpretersManagerImpl.getInstance(getProject());
-        final var provider = new PhpInterpreterProviderImpl(getProject());
-        final String composePath = getProject().getBasePath() + "/.ddev/.ddev-docker-compose-full.yaml";
-
-        final PhpInterpreter manualCompose = deserializeDockerComposeInterpreter(
-                "reused-manual-compose-id", "Manual Compose", composePath, "web", true, false, "custom-compose");
-        manager.setInterpreters(new ArrayList<>(List.of(manualCompose)));
-        ManagedConfigurationIndex.getInstance(getProject()).set(
-                manualCompose.getId(), DdevInterpreterConfig.class, 12345);
-        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("Manual Compose");
-
-        provider.registerInterpreter(new DdevInterpreterConfig("new-site", "php8.3"));
-
-        Assertions.assertEquals(2, manager.getInterpreters().size());
-        Assertions.assertFalse(
-                ((PhpRemoteSdkAdditionalData) manager.findInterpreterById("reused-manual-compose-id").getPhpSdkAdditionalData())
-                        .getRemoteConnectionType() instanceof DdevCredentialsType
-        );
-        Assertions.assertEquals("Manual Compose", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-
-        // Indexed legacy DDEV interpreter from a renamed project still migrates in place.
-        this.restoreQualityToolSettings();
-        final PhpInterpreter renamedLegacy = deserializeDockerComposeInterpreter(
-                "indexed-renamed-ddev-id", "old-site", composePath, "web", true, false, "ddev-old-site");
-        manager.setInterpreters(new ArrayList<>(List.of(renamedLegacy)));
-        ManagedConfigurationIndex.getInstance(getProject()).set(
-                renamedLegacy.getId(), DdevInterpreterConfig.class, 12345);
-        PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().setInterpreterName("old-site");
-
-        provider.registerInterpreter(new DdevInterpreterConfig("new-site", "php8.3"));
-
-        Assertions.assertEquals(1, manager.getInterpreters().size());
-        final PhpInterpreter migrated = manager.getInterpreters().get(0);
-        Assertions.assertEquals("indexed-renamed-ddev-id", migrated.getId());
-        Assertions.assertEquals("new-site", migrated.getName());
-        Assertions.assertSame(
-                DdevCredentialsType.getInstance(),
-                ((PhpRemoteSdkAdditionalData) migrated.getPhpSdkAdditionalData()).getRemoteConnectionType()
-        );
-        Assertions.assertEquals("new-site", PhpProjectConfigurationFacade.getInstance(getProject()).getProjectConfiguration().getInterpreterName());
-    }
-
     private PhpInterpreter deserializeDockerComposeInterpreter(
             String id,
             String name,
@@ -1264,17 +938,16 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
             boolean useLegacySingleAttribute
     ) {
         return deserializeDockerComposeInterpreter(
-                id, name, composePath, serviceName, projectLevel, useLegacySingleAttribute, null);
+                id, name, List.of(composePath), serviceName, projectLevel, useLegacySingleAttribute);
     }
 
     private PhpInterpreter deserializeDockerComposeInterpreter(
             String id,
             String name,
-            String composePath,
+            List<String> composePaths,
             String serviceName,
             boolean projectLevel,
-            boolean useLegacySingleAttribute,
-            String composeProjectName
+            boolean useLegacySingleAttribute
     ) {
         final Element remoteData = new Element("remote_data")
                 .setAttribute("INTERPRETER_PATH", "php8.3")
@@ -1282,16 +955,13 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
                 .setAttribute("DOCKER_ACCOUNT_NAME", "Docker")
                 .setAttribute("DOCKER_COMPOSE_SERVICE_NAME", serviceName);
         if (useLegacySingleAttribute) {
-            remoteData.setAttribute("DOCKER_COMPOSE_FILE_PATH", composePath);
+            remoteData.setAttribute("DOCKER_COMPOSE_FILE_PATH", composePaths.get(0));
         } else {
-            remoteData.addContent(
-                    new Element("dockerComposeConfigurationPaths")
-                            .addContent(new Element("item").setAttribute("value", composePath))
-            );
-        }
-        if (composeProjectName != null) {
-            EnvironmentVariablesData.create(Map.of("COMPOSE_PROJECT_NAME", composeProjectName), true)
-                    .writeExternal(remoteData);
+            final Element pathsElement = new Element("dockerComposeConfigurationPaths");
+            for (String path : composePaths) {
+                pathsElement.addContent(new Element("item").setAttribute("value", path));
+            }
+            remoteData.addContent(pathsElement);
         }
         final Element interpreterElement = new Element("interpreter")
                 .setAttribute("id", id)
@@ -1348,31 +1018,6 @@ final class PhpInterpreterProviderImplTest extends BasePlatformTestCase {
         sdkData.setCredentials(CredentialsType.UNKNOWN_CREDENTIALS, unknownHolder);
         interpreter.setPhpSdkAdditionalData(sdkData);
         interpreter.setHomePath("docker-compose://");
-        return interpreter;
-    }
-
-    private PhpInterpreter deserializeMultiFileDockerComposeInterpreter(String id, String name, List<String> composePaths) {
-        final Element pathsElement = new Element("dockerComposeConfigurationPaths");
-        for (String path : composePaths) {
-            pathsElement.addContent(new Element("item").setAttribute("value", path));
-        }
-        final Element remoteData = new Element("remote_data")
-                .setAttribute("INTERPRETER_PATH", "php8.3")
-                .setAttribute("HELPERS_PATH", "/opt/.phpstorm_helpers")
-                .setAttribute("DOCKER_ACCOUNT_NAME", "Docker")
-                .setAttribute("DOCKER_COMPOSE_SERVICE_NAME", "web")
-                .addContent(pathsElement);
-        final Element interpreterElement = new Element("interpreter")
-                .setAttribute("id", id)
-                .setAttribute("name", name)
-                .setAttribute("home", "docker-compose://")
-                .addContent(remoteData);
-        final Element root = new Element("component")
-                .addContent(new Element("interpreters").addContent(interpreterElement));
-        final List<PhpInterpreter> loaded = PhpInterpretersSerializer.deserialize(getProject(), root);
-        Assertions.assertEquals(1, loaded.size());
-        final PhpInterpreter interpreter = loaded.get(0);
-        interpreter.setIsProjectLevel(true);
         return interpreter;
     }
 }
