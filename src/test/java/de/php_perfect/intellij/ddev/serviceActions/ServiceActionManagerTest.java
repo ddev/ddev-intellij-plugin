@@ -95,5 +95,19 @@ final class ServiceActionManagerTest extends BasePlatformTestCase {
         serviceActionManager.dispose();
 
         Assertions.assertNull(ActionManager.getInstance().getAction(ACTION_ID));
+        Assertions.assertEquals(0, serviceActionManager.getServiceActions().length);
+    }
+
+    @Test
+    void disposeKeepsActionOwnedByAnotherManager() {
+        final AnAction ownedAction = new OpenServiceAction(URI.create("https://one.ddev.site"), "Open Website", null, null);
+        final AnAction otherAction = new OpenServiceAction(URI.create("https://two.ddev.site"), "Open Website", null, null);
+        ActionManager.getInstance().registerAction(ACTION_ID, otherAction);
+        final ServiceActionManagerImpl serviceActionManager = new ServiceActionManagerImpl(new HashMap<>(Map.of(ACTION_ID, ownedAction)));
+
+        serviceActionManager.dispose();
+
+        Assertions.assertSame(otherAction, ActionManager.getInstance().getAction(ACTION_ID));
+        Assertions.assertEquals(0, serviceActionManager.getServiceActions().length);
     }
 }

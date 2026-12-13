@@ -38,7 +38,8 @@ public class Service {
     }
 
     public @Nullable String getPreferredUrl() {
-        for (String candidate : new String[]{this.httpsUrl, this.httpUrl, this.hostHttpsUrl, this.hostHttpUrl}) {
+        // Prefer router URLs (HTTPS first). Without a router, DDEV uses host_http_url because host_https_url has a self-signed cert.
+        for (String candidate : new String[]{this.httpsUrl, this.httpUrl, this.hostHttpUrl, this.hostHttpsUrl}) {
             if (candidate == null || candidate.isBlank()) {
                 continue;
             }

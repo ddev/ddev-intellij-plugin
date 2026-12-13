@@ -77,6 +77,9 @@ public final class ServiceActionManagerImpl implements ServiceActionManager, Dis
 
     @Override
     public void dispose() {
+        if (this.actionMap.isEmpty()) {
+            return;
+        }
         final ActionManager manager = ActionManager.getInstance();
         this.actionMap.forEach((id, action) -> {
             if (manager.getAction(id) == action) {
