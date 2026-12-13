@@ -29,9 +29,22 @@ final class LauncherScripts {
             command=@COMMAND@
             container_root=/var/www/html
 
+            # Remove the launcher directory from PATH before running ddev or status helpers so neither
+            # ddev (e.g. mkcert, docker) nor jq/python3 can recurse back into an exposed command.
+            if [[ "${BASH_SOURCE[0]}" == */* ]]; then
+              launcher_dir=${BASH_SOURCE[0]%/*}
+              PATH=":$PATH:"
+              while [[ "$PATH" == *":$launcher_dir:"* ]]; do
+                PATH=${PATH//":$launcher_dir:"/:}
+              done
+              PATH=${PATH#:}
+              PATH=${PATH%:}
+            fi
+
             unset CDPATH
             current=$PWD
             approot_windows=""
+            approot_logical=""
             case "$OSTYPE" in
               msys*|cygwin*)
                 current=$(pwd -W)
@@ -54,7 +67,15 @@ final class LauncherScripts {
                 "$approot"/*) printf '%s' "$container_root${path#"$approot"}" ;;
                 "$approot_physical") printf '%s' "$container_root" ;;
                 "$approot_physical"/*) printf '%s' "$container_root${path#"$approot_physical"}" ;;
-                *) return 1 ;;
+                *)
+                  if [ -n "$approot_logical" ]; then
+                    case "$path" in
+                      "$approot_logical") printf '%s' "$container_root"; return 0 ;;
+                      "$approot_logical"/*) printf '%s' "$container_root${path#"$approot_logical"}"; return 0 ;;
+                    esac
+                  fi
+                  return 1
+                  ;;
               esac
             }
 
@@ -64,19 +85,18 @@ final class LauncherScripts {
                 echo "Current directory ($current) is outside the DDEV project root ($approot); refusing to run $command in $container_root." >&2
                 exit 1
               fi
+              rel=${dir#"$container_root"}
+              case "$current" in
+                *"$rel")
+                  candidate=${current%"$rel"}
+                  [ -n "$candidate" ] && [ "$candidate" -ef "$approot" ] && approot_logical=$candidate
+                  ;;
+              esac
             fi
 
             is_running() {
               local active active_roots active_root
               active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) || return 1
-              # Avoid recursing into a user-exposed jq or python3 launcher, even with adjacent duplicate PATH entries.
-              local launcher_dir=${BASH_SOURCE[0]%/*}
-              local PATH=":$PATH:"
-              while [[ "$PATH" == *":$launcher_dir:"* ]]; do
-                PATH=${PATH//":$launcher_dir:"/:}
-              done
-              PATH=${PATH#:}
-              PATH=${PATH%:}
               # On Windows Git Bash (approot_windows set), skip python3 before powershell.exe so the
               # Microsoft Store python3.exe alias stub cannot hijack status detection.
               if command -v jq >/dev/null 2>&1; then
@@ -152,6 +172,11 @@ final class LauncherScripts {
             $command = $args[0]
             $arguments = @($args | Select-Object -Skip 1)
 
+            # Remove the launcher directory from PATH before invoking ddev so host helpers
+            # (e.g. mkcert, docker) cannot recurse back into an exposed command.
+            $launcherDir = $PSScriptRoot.TrimEnd('\\', '/')
+            $env:PATH = (($env:PATH -split ';') | Where-Object { $_.Trim('"').TrimEnd('\\', '/') -ne $launcherDir }) -join ';'
+
             function ConvertTo-ContainerPath([string] $Path) {
                 $normalized = $Path.Replace('/', '\\')
                 if ($normalized.Equals($approot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -220,6 +245,7 @@ final class LauncherScripts {
 
             # A quoted '--' reaches ddev; a bare one would end PowerShell's own parameter parsing.
             $execArguments = @('exec'@QUIET_PS@, '--raw', '--dir', $dir, '--', $command) + $translated
+            $status = 1
             Push-Location -LiteralPath $approot -ErrorAction Stop
             try {
                 & $ddev @execArguments

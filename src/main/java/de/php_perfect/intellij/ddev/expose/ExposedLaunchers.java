@@ -23,6 +23,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,6 +36,7 @@ public final class ExposedLaunchers {
     private static final @NotNull Version QUIET_EXEC_VERSION = new Version("1.24.7");
     private static final int CHMOD_TIMEOUT = 15_000;
     private static final Set<String> WSL_CHMOD_VERIFIED = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Object> WSL_DIR_LOCKS = new ConcurrentHashMap<>();
 
     private ExposedLaunchers() {
     }
@@ -75,9 +77,11 @@ public final class ExposedLaunchers {
         try {
             if (wslProject != null) {
                 final Path wslDir = Path.of(directoryPath);
-                final LauncherWriter.WriteResult result = LauncherWriter.write(wslDir, LauncherWriter.Target.WSL,
-                        wslProject.getLinuxPath(), ddevBinary, launchers, quietFlag);
-                ensureWslExecutable(directoryPath, wslDir, projectRoot, result);
+                synchronized (WSL_DIR_LOCKS.computeIfAbsent(directoryPath, key -> new Object())) {
+                    final LauncherWriter.WriteResult result = LauncherWriter.write(wslDir, LauncherWriter.Target.WSL,
+                            wslProject.getLinuxPath(), ddevBinary, launchers, quietFlag);
+                    ensureWslExecutable(directoryPath, wslDir, projectRoot, result);
+                }
                 return directoryPath;
             }
 

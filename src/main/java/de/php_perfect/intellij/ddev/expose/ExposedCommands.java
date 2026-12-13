@@ -28,7 +28,7 @@ public final class ExposedCommands {
      */
     public static final @NotNull List<String> SUGGESTED = List.of(
             "artisan", "blackfire", "cake", "composer", "console", "craft", "drush", "magento", "mysqldump",
-            "node", "npm", "nvm", "php", "pint", "pnpm", "python", "rsync", "sake", "typo3", "wp", "xdebug",
+            "node", "npm", "php", "pint", "pnpm", "python", "rsync", "sake", "typo3", "wp", "xdebug",
             "xhprof", "yarn");
 
     private static final @NotNull Pattern COMMAND_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]*");

@@ -77,13 +77,13 @@ final class LauncherScriptsTest {
     }
 
     @Test
-    void mapsASymlinkedWorkingDirectoryWhenApprootIsPhysical() throws Exception {
+    void mapsASymlinkedWorkingDirectoryAndAbsoluteArgumentsWhenApprootIsPhysical() throws Exception {
         final Path linkedRoot = Files.createSymbolicLink(this.temp.resolve("linked"), this.projectRoot);
         Files.createDirectories(this.projectRoot.resolve("web/app"));
         this.writeLauncher(true);
 
         final ProcessBuilder builder = new ProcessBuilder("bash", "-c",
-                "cd \"$LINKED_SUBDIR\" && \"$LAUNCHER\" status");
+                "cd \"$LINKED_SUBDIR\" && \"$LAUNCHER\" --path=\"$PWD\" \"$PWD/index.php\"");
         builder.environment().put("PATH", this.bin + ":" + System.getenv("PATH"));
         builder.environment().put("LINKED_SUBDIR", linkedRoot.resolve("web/app").toString());
         builder.environment().put("LAUNCHER", this.temp.resolve("launchers/wp").toString());
@@ -92,7 +92,8 @@ final class LauncherScriptsTest {
 
         final Process process = builder.start();
         assertThat(process.waitFor()).isZero();
-        assertThat(this.recorded()).containsSubsequence("--dir", "/var/www/html/web/app", "--", "wp", "status");
+        assertThat(this.recorded()).containsSubsequence("--dir", "/var/www/html/web/app", "--", "wp",
+                "--path=/var/www/html/web/app", "/var/www/html/web/app/index.php");
     }
 
     @Test
@@ -207,6 +208,40 @@ final class LauncherScriptsTest {
     }
 
     @Test
+    void doesNotRecurseWhenDdevInvokesAnExposedHostCommand() throws Exception {
+        final Path hostLog = this.temp.resolve("mkcert.log");
+        executable(this.bin.resolve("mkcert"), """
+                #!/usr/bin/env bash
+                printf '%s\\n' "$*" >> "$HOST_MKCERT_LOG"
+                """);
+        executable(this.bin.resolve("ddev"), """
+                #!/usr/bin/env bash
+                mkcert -CAROOT >/dev/null
+                if [ "$1" = "list" ]; then
+                  cat "$ACTIVE_PROJECTS_FILE"
+                  exit 0
+                fi
+                printf '%s|' "$PWD" "$@" > "$DDEV_LOG"
+                """);
+
+        final Path launchersDir = this.temp.resolve("launchers");
+        LauncherWriter.write(launchersDir, LauncherWriter.Target.UNIX, this.projectRoot.toString(),
+                this.bin.resolve("ddev").toString(), List.of(new ExposedCommands.Launcher("mkcert", "mkcert")), true);
+
+        final ProcessBuilder builder = new ProcessBuilder(launchersDir.resolve("mkcert").toString(), "-version")
+                .directory(this.projectRoot.toFile());
+        builder.environment().put("PATH", launchersDir + ":" + launchersDir + ":" + this.bin + ":" + System.getenv("PATH"));
+        builder.environment().put("DDEV_LOG", this.log.toString());
+        builder.environment().put("ACTIVE_PROJECTS_FILE", this.activeProjects.toString());
+        builder.environment().put("HOST_MKCERT_LOG", hostLog.toString());
+
+        final Process process = builder.start();
+        assertThat(process.waitFor()).isZero();
+        assertThat(Files.readAllLines(hostLog)).containsExactly("-CAROOT", "-CAROOT");
+        assertThat(this.recorded()).containsSubsequence("--dir", "/var/www/html", "--", "mkcert", "-version");
+    }
+
+    @Test
     void bashDisablesMsysPathConversionAndPowershellIncludesBomAndArrayCheck() {
         final String bash = LauncherScripts.bash("C:/Users/me/site", "ddev.exe", "wp", true);
         assertThat(bash)
@@ -218,7 +253,9 @@ final class LauncherScriptsTest {
         final String ps = LauncherScripts.powershell("C:\\Users\\mü\\site", "ddev.exe", true);
         assertThat(ps)
                 .startsWith("\uFEFF")
+                .contains("$launcherDir = $PSScriptRoot.TrimEnd('\\', '/')")
                 .contains("$raw -is [object[]]")
+                .contains("$status = 1")
                 .contains("outside the DDEV project root");
     }
 

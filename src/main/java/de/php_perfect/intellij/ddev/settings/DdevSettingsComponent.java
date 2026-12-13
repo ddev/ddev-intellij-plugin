@@ -100,6 +100,19 @@ public final class DdevSettingsComponent {
         exposedCommandsComment.setBorder(JBUI.Borders.emptyTop(4));
         exposedCommandsComment.setAlignmentX(Component.LEFT_ALIGNMENT);
         terminalPanel.add(exposedCommandsComment);
+        final List<String> missingTerminalPlugins = PluginChecker.getMissingPlugins(FeatureRequiredPlugins.TERMINAL);
+        if (!missingTerminalPlugins.isEmpty()) {
+            configureExposedCommands.setEnabled(false);
+            final JLabel terminalWarning = new JLabel(
+                    DdevIntegrationBundle.message("settings.warning.missingPlugins", String.join(", ", missingTerminalPlugins)),
+                    AllIcons.General.Warning,
+                    SwingConstants.LEFT
+            );
+            terminalWarning.setForeground(UIUtil.getErrorForeground());
+            terminalWarning.setBorder(JBUI.Borders.emptyTop(4));
+            terminalWarning.setAlignmentX(Component.LEFT_ALIGNMENT);
+            terminalPanel.add(terminalWarning);
+        }
 
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)

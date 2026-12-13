@@ -34,4 +34,11 @@ public final class FeatureRequiredPlugins {
     public static final @NotNull List<String> DATABASE = List.of(
             "com.intellij.database"
     );
+
+    /**
+     * Required plugins for terminal integration features.
+     */
+    public static final @NotNull List<String> TERMINAL = List.of(
+            "org.jetbrains.plugins.terminal"
+    );
 }
