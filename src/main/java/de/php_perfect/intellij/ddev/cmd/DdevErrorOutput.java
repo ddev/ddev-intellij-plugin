@@ -36,10 +36,10 @@ public final class DdevErrorOutput {
         }
 
         if (message != null) {
-            return message;
+            return CommandLineRedactor.redactText(message);
         }
 
-        return plainText.isEmpty() ? null : plainText.toString();
+        return plainText.isEmpty() ? null : CommandLineRedactor.redactText(plainText.toString());
     }
 
     private static @Nullable JsonObject parseObject(@NotNull String line) {

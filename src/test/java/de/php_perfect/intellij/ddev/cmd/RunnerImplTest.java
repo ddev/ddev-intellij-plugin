@@ -73,7 +73,7 @@ final class RunnerImplTest extends BasePlatformTestCase {
 
     @Test
     void unstartableCommandIsLogged() throws InterruptedException {
-        final String missingBinary = Path.of(System.getProperty("java.io.tmpdir"), "missing-ddev-" + System.nanoTime()).toString();
+        final String missingBinary = Path.of(System.getProperty("java.io.tmpdir"), "missing-ddev-" + System.nanoTime(), "ddev").toString();
         final GeneralCommandLine commandLine = new GeneralCommandLine(missingBinary, "start", "--token=PRIVATE_VALUE")
                 .withWorkDirectory(System.getProperty("java.io.tmpdir"));
         final CountDownLatch logged = new CountDownLatch(1);

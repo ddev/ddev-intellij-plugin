@@ -202,6 +202,18 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void describeErrorRedactsCredentialsInStderrNotificationMessage() {
+        this.executor().addProcessOutput("ddev describe --json-output",
+                new ProcessOutput("", "{\"level\":\"fatal\",\"msg\":\"failed connecting to https://user:stderr-secret@proxy.test/?token=tok-secret\"}", 1, false, false));
+
+        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
+        Assertions.assertNotNull(exception.getDdevMessage());
+        Assertions.assertTrue(exception.getDdevMessage().contains("https://<redacted>@proxy.test/?token=<redacted>"), exception.getDdevMessage());
+        Assertions.assertFalse(exception.getDdevMessage().contains("stderr-secret"), exception.getDdevMessage());
+        Assertions.assertFalse(exception.getDdevMessage().contains("tok-secret"), exception.getDdevMessage());
+    }
+
+    @Test
     void describeWithInvalidJsonDoesNotLeakPayloadInCause() {
         this.executor().addProcessOutput("ddev describe --json-output",
                 new ProcessOutput("not-json {\"password\":\"leaked-secret\"}", "", 0, false, false));

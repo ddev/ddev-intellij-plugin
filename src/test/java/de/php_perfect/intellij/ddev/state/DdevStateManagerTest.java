@@ -3,8 +3,11 @@ package de.php_perfect.intellij.ddev.state;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationsManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.io.IOException;
@@ -178,6 +182,36 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     }
 
     @Test
+    void testFailingDescribeRedactsCredentialsInNotification() {
+        final Project project = this.getProject();
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
+        settings.ddevBinary = "ddev";
+
+        try {
+            final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
+            ServiceContainerUtil.replaceService(project, DdevNotifier.class, notifier, this.getTestRootDisposable());
+
+            final MockDdevConfigLoader ddevConfigLoader = (MockDdevConfigLoader) DdevConfigLoader.getInstance(project);
+            ddevConfigLoader.setExists(true);
+
+            final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
+            this.prepareCommand("ddev --version", "ddev version v1.19.0");
+            mockProcessExecutor.addProcessOutput("ddev describe --json-output",
+                    new ProcessOutput("", "{\"level\":\"fatal\",\"msg\":\"proxy failed for https://user:notify-secret@proxy.test/?token=tok-secret\"}", 1, false, false));
+
+            new DdevStateManagerImpl(project).initialize();
+
+            final ArgumentCaptor<String> reasonCaptor = ArgumentCaptor.forClass(String.class);
+            Mockito.verify(notifier).notifyDdevCommandFailed(Mockito.eq("describe"), reasonCaptor.capture());
+            Assertions.assertTrue(reasonCaptor.getValue().contains("https://<redacted>@proxy.test/?token=<redacted>"), reasonCaptor.getValue());
+            Assertions.assertFalse(reasonCaptor.getValue().contains("notify-secret"), reasonCaptor.getValue());
+            Assertions.assertFalse(reasonCaptor.getValue().contains("tok-secret"), reasonCaptor.getValue());
+        } finally {
+            settings.ddevBinary = "";
+        }
+    }
+
+    @Test
     void testRepeatedVersionFailureKeepsVersionEmpty() {
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
@@ -229,6 +263,11 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         ddevConfigLoader.setExists(false);
 
         DdevStateManager.getInstance(this.getProject()).resetState();
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        final NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        for (Notification notification : notificationManager.getNotificationsOfType(Notification.class, this.getProject())) {
+            notificationManager.expire(notification);
+        }
 
         super.tearDown();
     }

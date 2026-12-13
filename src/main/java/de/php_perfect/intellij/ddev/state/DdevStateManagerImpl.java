@@ -181,8 +181,9 @@ public final class DdevStateManagerImpl implements DdevStateManager {
      * notification instead of being logged as IDE errors.
      */
     private void reportFailure(@NotNull String command, @NotNull CommandFailedException exception, @NotNull AtomicBoolean reported) {
-        // Preserve the cause for binary recovery, but do not log nested CLI or JSON payloads.
-        final String diagnostic = "DDEV " + command + " failed" + (exception.getCause() == null
+        // Preserve the cause for binary recovery, but log only the sanitized message and cause type.
+        final String baseMessage = Objects.requireNonNullElse(exception.getMessage(), "DDEV " + command + " failed");
+        final String diagnostic = baseMessage + (exception.getCause() == null
                 ? "" : " (" + exception.getCause().getClass().getSimpleName() + ")");
         if (!reported.compareAndSet(false, true)) {
             LOG.debug(diagnostic);
