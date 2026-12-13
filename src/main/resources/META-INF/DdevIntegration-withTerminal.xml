@@ -1,4 +1,4 @@
-<idea-plugin>
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
     <extensions defaultExtensionNs="com.intellij">
         <terminal.shellCommandHandler implementation="de.php_perfect.intellij.ddev.cmd.DdevShellCommandHandlerImpl"/>
     </extensions>
@@ -8,13 +8,24 @@
                 implementation="de.php_perfect.intellij.ddev.terminal.DdevPredefinedTerminalActionProvider"/>
     </extensions>
 
+    <!-- The terminal customizer uses a different extension point in each platform variant -->
+    <xi:include href="/META-INF/DdevIntegration-terminalCustomizer.xml" xpointer="xpointer(/idea-plugin/*)"/>
+
     <projectListeners>
         <listener class="de.php_perfect.intellij.ddev.terminal.TutorialListener"
                   topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener"/>
+        <listener class="de.php_perfect.intellij.ddev.expose.ExposedLaunchersRefreshListener"
+                  topic="de.php_perfect.intellij.ddev.StateInitializedListener" activeInTestMode="false"/>
     </projectListeners>
 
     <actions resource-bundle="messages.DdevIntegrationBundle">
         <action id="DdevIntegration.Terminal" class="de.php_perfect.intellij.ddev.actions.DdevPredefinedTerminalAction"
                 icon="de.php_perfect.intellij.ddev.icons.DdevIntegrationIcons.DdevLogoColor"/>
+        <action id="DdevIntegration.ConfigureExposedCommands" icon="AllIcons.Nodes.Console"
+                class="de.php_perfect.intellij.ddev.actions.ConfigureExposedCommandsAction">
+            <add-to-group group-id="DdevIntegration.Run" anchor="last"/>
+            <override-text place="MainMenu"/>
+            <override-text place="EditorPopup" use-text-of-place="MainMenu"/>
+        </action>
     </actions>
 </idea-plugin>

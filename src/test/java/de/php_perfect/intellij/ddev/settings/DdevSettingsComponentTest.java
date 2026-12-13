@@ -2,12 +2,15 @@ package de.php_perfect.intellij.ddev.settings;
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.ui.UIUtil;
+import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.expose.ExposeCommandsDialog;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -67,6 +70,49 @@ final class DdevSettingsComponentTest extends BasePlatformTestCase {
         Assertions.assertTrue(component.getAutoConfigureDataSource());
         Assertions.assertFalse(component.getAutoConfigurePhpInterpreter());
         Assertions.assertTrue(component.getAutoConfigureNodeJsInterpreter());
+    }
+
+    @Test
+    void missingTerminalPluginDisablesExposeButtonAndShowsWarning() {
+        try (MockedStatic<PluginChecker> pluginChecker = Mockito.mockStatic(PluginChecker.class)) {
+            pluginChecker.when(() -> PluginChecker.getMissingPlugins(Mockito.anyList())).thenReturn(List.of());
+            pluginChecker.when(() -> PluginChecker.getMissingPlugins(FeatureRequiredPlugins.TERMINAL))
+                    .thenReturn(List.of("Terminal"));
+
+            final DdevSettingsComponent component = new DdevSettingsComponent(this.getProject());
+
+            final String buttonText = DdevIntegrationBundle.message("settings.terminal.exposedCommands");
+            final JButton button = UIUtil.findComponentsOfType(component.getPanel(), JButton.class).stream()
+                    .filter(b -> buttonText.equals(b.getText()))
+                    .findFirst()
+                    .orElseThrow();
+            Assertions.assertFalse(button.isEnabled());
+            final boolean hasTerminalWarning = UIUtil.findComponentsOfType(component.getPanel(), JLabel.class).stream()
+                    .map(JLabel::getText)
+                    .anyMatch("Missing plugins: Terminal"::equals);
+            Assertions.assertTrue(hasTerminalWarning);
+        }
+    }
+
+    @Test
+    void exposeCommandsButtonOpensDialogWhenTerminalPluginIsAvailable() {
+        try (MockedStatic<PluginChecker> pluginChecker = Mockito.mockStatic(PluginChecker.class);
+             MockedConstruction<ExposeCommandsDialog> dialogs = Mockito.mockConstruction(ExposeCommandsDialog.class)) {
+            pluginChecker.when(() -> PluginChecker.getMissingPlugins(Mockito.anyList())).thenReturn(List.of());
+
+            final DdevSettingsComponent component = new DdevSettingsComponent(this.getProject());
+
+            final String buttonText = DdevIntegrationBundle.message("settings.terminal.exposedCommands");
+            final JButton button = UIUtil.findComponentsOfType(component.getPanel(), JButton.class).stream()
+                    .filter(b -> buttonText.equals(b.getText()))
+                    .findFirst()
+                    .orElseThrow();
+            Assertions.assertTrue(button.isEnabled());
+            button.doClick();
+
+            Assertions.assertEquals(1, dialogs.constructed().size());
+            Mockito.verify(dialogs.constructed().get(0)).show();
+        }
     }
 
     private List<String> warningTexts(DdevSettingsComponent component) {

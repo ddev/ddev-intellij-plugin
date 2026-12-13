@@ -12,6 +12,7 @@ import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.expose.ExposeCommandsDialog;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
 import org.jetbrains.annotations.NotNull;
@@ -22,6 +23,7 @@ import java.awt.*;
 import java.util.List;
 
 public final class DdevSettingsComponent {
+    private static final String INFO_FOREGROUND_KEY = "Component.infoForeground";
     private final @NotNull JPanel jPanel;
     private final @NotNull JBCheckBox checkForUpdatesCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.checkForUpdates"));
     private final @NotNull JBCheckBox watchDdevCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.watchDdev"));
@@ -36,7 +38,7 @@ public final class DdevSettingsComponent {
         checkForUpdatesPanel.add(this.checkForUpdatesCheckbox, BorderLayout.NORTH);
         JLabel checkForUpdatesComment = new JLabel(DdevIntegrationBundle.message("settings.checkForUpdates.description"));
         checkForUpdatesComment.setFont(JBUI.Fonts.smallFont());
-        checkForUpdatesComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        checkForUpdatesComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         checkForUpdatesComment.setBorder(JBUI.Borders.emptyLeft(24));
         checkForUpdatesPanel.add(checkForUpdatesComment, BorderLayout.CENTER);
 
@@ -44,7 +46,7 @@ public final class DdevSettingsComponent {
         watchDdevPanel.add(this.watchDdevCheckbox, BorderLayout.NORTH);
         JLabel watchDdevComment = new JLabel(DdevIntegrationBundle.message("settings.watchDdev.description"));
         watchDdevComment.setFont(JBUI.Fonts.smallFont());
-        watchDdevComment.setForeground(UIManager.getColor("Component.infoForeground"));
+        watchDdevComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         watchDdevComment.setBorder(JBUI.Borders.emptyLeft(24));
         watchDdevPanel.add(watchDdevComment, BorderLayout.CENTER);
 
@@ -85,11 +87,39 @@ public final class DdevSettingsComponent {
                         .withDescription("")
         );
 
+        final JPanel terminalPanel = new JPanel();
+        terminalPanel.setBorder(IdeBorderFactory.createTitledBorder(DdevIntegrationBundle.message("settings.terminal"), true));
+        terminalPanel.setLayout(new BoxLayout(terminalPanel, BoxLayout.Y_AXIS));
+        final JButton configureExposedCommands = new JButton(DdevIntegrationBundle.message("settings.terminal.exposedCommands"));
+        configureExposedCommands.setAlignmentX(Component.LEFT_ALIGNMENT);
+        configureExposedCommands.addActionListener(event -> new ExposeCommandsDialog(project).show());
+        terminalPanel.add(configureExposedCommands);
+        final JLabel exposedCommandsComment = new JLabel(DdevIntegrationBundle.message("settings.terminal.exposedCommands.description"));
+        exposedCommandsComment.setFont(JBUI.Fonts.smallFont());
+        exposedCommandsComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
+        exposedCommandsComment.setBorder(JBUI.Borders.emptyTop(4));
+        exposedCommandsComment.setAlignmentX(Component.LEFT_ALIGNMENT);
+        terminalPanel.add(exposedCommandsComment);
+        final List<String> missingTerminalPlugins = PluginChecker.getMissingPlugins(FeatureRequiredPlugins.TERMINAL);
+        if (!missingTerminalPlugins.isEmpty()) {
+            configureExposedCommands.setEnabled(false);
+            final JLabel terminalWarning = new JLabel(
+                    DdevIntegrationBundle.message("settings.warning.missingPlugins", String.join(", ", missingTerminalPlugins)),
+                    AllIcons.General.Warning,
+                    SwingConstants.LEFT
+            );
+            terminalWarning.setForeground(UIUtil.getErrorForeground());
+            terminalWarning.setBorder(JBUI.Borders.emptyTop(4));
+            terminalWarning.setAlignmentX(Component.LEFT_ALIGNMENT);
+            terminalPanel.add(terminalWarning);
+        }
+
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
+                .addComponent(terminalPanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
     }
