@@ -268,7 +268,7 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
     }
 
     @Test
-    void preparesWindowsAndWslLaunchersAndHandlesChmodLifecycle(@TempDir Path wslHostDir) throws Exception {
+    void preparesWindowsAndWslLaunchersAndHandlesChmodLifecycle(@TempDir Path wslHostDir) {
         final MockProcessExecutor executor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
         DdevWorkspaceSettings.getInstance(getProject()).exposedCommands = new ArrayList<>(List.of("wp"));
         final State state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
