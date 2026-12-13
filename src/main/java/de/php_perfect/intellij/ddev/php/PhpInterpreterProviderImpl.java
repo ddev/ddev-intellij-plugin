@@ -75,7 +75,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         final ResolvedInterpreter resolved = this.resolveInterpreter(interpretersManager, indexed, name);
         PhpInterpreter interpreter = resolved.interpreter();
 
-        final String previousName = interpreter != null ? interpreter.getName() : null;
+        final String previousName = resolvesTo(interpretersManager, interpreter) ? interpreter.getName() : null;
         final boolean isFirstTimeSetup = indexEntry == null && interpreter == null && !resolved.ambiguous();
 
         final boolean isNew = interpreter == null;
@@ -209,13 +209,16 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && this.matchesLegacyComposePath(composePaths.get(0), requireProjectOwnership);
     }
 
+    private static boolean resolvesTo(PhpInterpretersManagerImpl manager, @Nullable PhpInterpreter interpreter) {
+        if (interpreter == null) {
+            return false;
+        }
+        final PhpInterpreter resolvedByName = manager.findInterpreter(interpreter.getName());
+        return resolvedByName != null && interpreter.getId().equals(resolvedByName.getId());
+    }
+
     private static List<String> extractComposeFilePaths(Element saved) {
         final List<String> paths = new ArrayList<>();
-        final String singlePath = saved.getAttributeValue("DOCKER_COMPOSE_FILE_PATH");
-        if (!StringUtil.isEmptyOrSpaces(singlePath)) {
-            paths.add(singlePath);
-            return paths;
-        }
         final Element pathsElement = saved.getChild("dockerComposeConfigurationPaths");
         if (pathsElement != null) {
             for (Element item : pathsElement.getChildren("item")) {
@@ -223,6 +226,12 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 if (!StringUtil.isEmptyOrSpaces(value)) {
                     paths.add(value);
                 }
+            }
+        }
+        if (paths.isEmpty()) {
+            final String singlePath = saved.getAttributeValue("DOCKER_COMPOSE_FILE_PATH");
+            if (!StringUtil.isEmptyOrSpaces(singlePath)) {
+                paths.add(singlePath);
             }
         }
         return paths;
@@ -238,6 +247,9 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         }
         if (normalized.equals(LEGACY_COMPOSE_PATH) || normalized.equals(PROJECT_DIR_COMPOSE_PATH)) {
             return true;
+        }
+        if (!normalized.isAbsolute()) {
+            return false;
         }
         final String basePath = this.project.getBasePath();
         if (StringUtil.isEmptyOrSpaces(basePath)) {
