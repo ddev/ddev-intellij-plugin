@@ -2,8 +2,7 @@ package de.php_perfect.intellij.ddev.php;
 
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.SystemInfo;
-import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.remote.RemoteMappingsManager;
 import com.intellij.util.PathMappingSettings;
 import com.intellij.util.PathUtil;
@@ -31,6 +30,7 @@ import org.jdom.Element;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -42,8 +42,8 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     private static final String LEGACY_INTERPRETER_NAME = "DDEV";
     private static final String DEFAULT_COMPOSER_PATH = "composer";
     private static final String DOCKER_COMPOSE_PREFIX = "docker-compose://";
-    private static final String LEGACY_COMPOSE_RELATIVE_PATH = ".ddev/.ddev-docker-compose-full.yaml";
-    private static final String PROJECT_DIR_MACRO_PREFIX = "$PROJECT_DIR$/";
+    private static final Path LEGACY_COMPOSE_PATH = Path.of(".ddev", ".ddev-docker-compose-full.yaml");
+    private static final Path PROJECT_DIR_COMPOSE_PATH = Path.of("$PROJECT_DIR$").resolve(LEGACY_COMPOSE_PATH);
     private static final Pattern GENERATED_DDEV_SUFFIX = Pattern.compile(" \\(DDEV\\)(?: [2-9]\\d*| 1\\d+)?$");
     private static final @NotNull Logger LOG = Logger.getInstance(PhpInterpreterProviderImpl.class);
     private final @NotNull Project project;
@@ -111,10 +111,10 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
     private record ResolvedInterpreter(@Nullable PhpInterpreter interpreter, boolean ambiguous) {
     }
 
-    private @NotNull ResolvedInterpreter resolveInterpreter(
-            @NotNull PhpInterpretersManagerImpl manager,
+    private ResolvedInterpreter resolveInterpreter(
+            PhpInterpretersManagerImpl manager,
             @Nullable PhpInterpreter indexed,
-            @NotNull String projectName
+            String projectName
     ) {
         if (indexed != null && this.canManageIndexed(indexed)) {
             return new ResolvedInterpreter(indexed, false);
@@ -146,9 +146,9 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         );
     }
 
-    private static @NotNull ResolvedInterpreter findUniqueMatch(
-            @NotNull List<PhpInterpreter> interpreters,
-            @NotNull Predicate<PhpInterpreter> predicate
+    private static ResolvedInterpreter findUniqueMatch(
+            List<PhpInterpreter> interpreters,
+            Predicate<PhpInterpreter> predicate
     ) {
         PhpInterpreter match = null;
         for (PhpInterpreter candidate : interpreters) {
@@ -163,33 +163,29 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         return new ResolvedInterpreter(match, false);
     }
 
-    private boolean canManageIndexed(@NotNull PhpInterpreter interpreter) {
+    private boolean canManageIndexed(PhpInterpreter interpreter) {
         return isDdevCredentials(interpreter)
                 || this.isLegacyDdevDockerCompose(interpreter, false)
                 || isEmptyPlaceholder(interpreter);
     }
 
     // Only repair an empty placeholder. A local executable can reuse either the name or the ID.
-    private static boolean isEmptyPlaceholder(@NotNull PhpInterpreter interpreter) {
-        final String home = interpreter.getHomePath();
+    private static boolean isEmptyPlaceholder(PhpInterpreter interpreter) {
         return !(interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData)
-                && (home == null || home.isBlank());
+                && StringUtil.isEmptyOrSpaces(interpreter.getHomePath());
     }
 
-    private static boolean matchesDdevCredentials(@NotNull PhpInterpreter interpreter, @NotNull String projectName) {
+    private static boolean matchesDdevCredentials(PhpInterpreter interpreter, String projectName) {
         return interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData remoteData
                 && remoteData.getRemoteConnectionType() instanceof DdevCredentialsType
                 && new DdevCredentialsHolder(projectName).equals(remoteData.connectionCredentials().getCredentials());
     }
 
-    private boolean isLegacyDdevDockerCompose(@NotNull PhpInterpreter interpreter, boolean requireProjectOwnership) {
+    private boolean isLegacyDdevDockerCompose(PhpInterpreter interpreter, boolean requireProjectOwnership) {
         if (!interpreter.isProjectLevel()) {
             return false;
         }
         if (!(interpreter.getPhpSdkAdditionalData() instanceof PhpRemoteSdkAdditionalData remoteData)) {
-            return false;
-        }
-        if (remoteData.getRemoteConnectionType() instanceof DdevCredentialsType) {
             return false;
         }
         final String sdkId = remoteData.getSdkId();
@@ -208,10 +204,10 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
                 && this.matchesLegacyComposePath(composePaths.get(0), requireProjectOwnership);
     }
 
-    private static @NotNull List<String> extractComposeFilePaths(@NotNull Element saved) {
+    private static List<String> extractComposeFilePaths(Element saved) {
         final List<String> paths = new ArrayList<>();
         final String singlePath = saved.getAttributeValue("DOCKER_COMPOSE_FILE_PATH");
-        if (singlePath != null && !singlePath.isBlank()) {
+        if (!StringUtil.isEmptyOrSpaces(singlePath)) {
             paths.add(singlePath);
             return paths;
         }
@@ -219,7 +215,7 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         if (pathsElement != null) {
             for (Element item : pathsElement.getChildren("item")) {
                 final String value = item.getAttributeValue("value");
-                if (value != null && !value.isBlank()) {
+                if (!StringUtil.isEmptyOrSpaces(value)) {
                     paths.add(value);
                 }
             }
@@ -227,41 +223,30 @@ public final class PhpInterpreterProviderImpl implements PhpInterpreterProvider 
         return paths;
     }
 
-    private boolean matchesLegacyComposePath(@NotNull String rawPath, boolean requireProjectOwnership) {
-        final String normalized = normalizePath(rawPath);
-        final boolean isExactFilename = normalized.equals(LEGACY_COMPOSE_RELATIVE_PATH)
-                || normalized.endsWith("/" + LEGACY_COMPOSE_RELATIVE_PATH);
-        if (!isExactFilename) {
+    private boolean matchesLegacyComposePath(String rawPath, boolean requireProjectOwnership) {
+        final Path normalized = Path.of(PathUtil.toSystemIndependentName(rawPath.trim())).normalize();
+        if (!normalized.endsWith(LEGACY_COMPOSE_PATH)) {
             return false;
         }
         if (!requireProjectOwnership) {
             return true;
         }
-        if (normalized.equals(LEGACY_COMPOSE_RELATIVE_PATH)
-                || normalized.equals(PROJECT_DIR_MACRO_PREFIX + LEGACY_COMPOSE_RELATIVE_PATH)) {
+        if (normalized.equals(LEGACY_COMPOSE_PATH) || normalized.equals(PROJECT_DIR_COMPOSE_PATH)) {
             return true;
         }
         final String basePath = this.project.getBasePath();
-        if (basePath == null || basePath.isBlank()) {
+        if (StringUtil.isEmptyOrSpaces(basePath)) {
             return true;
         }
-        final String normalizedBase = normalizePath(basePath);
-        final String expected = "/".equals(normalizedBase)
-                ? "/" + LEGACY_COMPOSE_RELATIVE_PATH
-                : normalizedBase + "/" + LEGACY_COMPOSE_RELATIVE_PATH;
-        return SystemInfo.isFileSystemCaseSensitive
-                ? expected.equals(normalized)
-                : expected.equalsIgnoreCase(normalized);
-    }
-
-    private static @NotNull String normalizePath(@NotNull String rawPath) {
-        return FileUtil.toCanonicalPath(PathUtil.toSystemIndependentName(rawPath.trim()), '/', false);
+        final Path expected = Path.of(PathUtil.toSystemIndependentName(basePath.trim()))
+                .normalize()
+                .resolve(LEGACY_COMPOSE_PATH);
+        return expected.equals(normalized);
     }
 
     // Both the project interpreter and Composer resolve by display name. Credentials must
     // retain the actual DDEV project name, even when a local or global interpreter has it.
-    private static @NotNull String displayName(@NotNull PhpInterpretersManagerImpl manager,
-                                                @NotNull PhpInterpreter managed, @NotNull String preferred) {
+    private static String displayName(PhpInterpretersManagerImpl manager, PhpInterpreter managed, String preferred) {
         final Set<String> occupied = new HashSet<>();
         for (PhpInterpreter other : manager.getInterpreters()) {
             if (!managed.getId().equals(other.getId())) {
