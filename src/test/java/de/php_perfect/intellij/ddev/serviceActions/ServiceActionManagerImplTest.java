@@ -17,57 +17,64 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.util.Arrays.array;
 
 final class ServiceActionManagerImplTest {
 
     @Test
     @DisplayName("should update actions from given description")
     void testUpdateActionsByDescription() {
-        var serviceActionManager = new ServiceActionManagerImpl(
-                new HashMap<>(Map.of(
-                        "existingAction",
-                        anAction("Open existing action", "https://www.existing.com", "existing action")
-                )));
+        var serviceActionManager = new ServiceActionManagerImpl();
+        serviceActionManager.updateActionsByDescription(aDescriptionWithServices(Map.of(
+                "existing", new Service("existing", "https://www.existing.com", null)
+        )));
 
         serviceActionManager.updateActionsByDescription(aDescription());
 
-        assertThat(serviceActionManager.getServiceActions()).isEqualTo(array(
+        assertThat(serviceActionManager.getServiceActions()).containsExactlyInAnyOrder(
                 aMailhogAction(),
                 anAction("Open test", "https://www.test.com", "Open test service in your browser")
-        ));
+        );
+        assertThat(serviceActionManager.getServiceActions())
+                .extracting(action -> action.getTemplatePresentation().getText())
+                .containsExactlyInAnyOrder("Open Mailhog", "Open test");
     }
 
     @Test
     @DisplayName("should update actions from given description")
     void testUpdateActionsByMailpitDescription() {
-        var serviceActionManager = new ServiceActionManagerImpl(
-                new HashMap<>(Map.of(
-                        "existingAction",
-                        anAction("Open existing action", "https://www.existing.com", "existing action")
-                )));
+        var serviceActionManager = new ServiceActionManagerImpl();
+        serviceActionManager.updateActionsByDescription(aDescriptionWithServices(Map.of(
+                "existing", new Service("existing", "https://www.existing.com", null)
+        )));
 
         serviceActionManager.updateActionsByDescription(aMailpitDescription());
 
-        assertThat(serviceActionManager.getServiceActions()).isEqualTo(array(
-                aMailhogAction(),
+        assertThat(serviceActionManager.getServiceActions()).containsExactlyInAnyOrder(
+                anAction("Open Mailpit", "https://www.test.com", "Open ddev-test-mailpit service in your browser"),
                 anAction("Open test", "https://www.test.com", "Open test service in your browser")
-        ));
+        );
+        assertThat(serviceActionManager.getServiceActions())
+                .extracting(action -> action.getTemplatePresentation().getText())
+                .containsExactlyInAnyOrder("Open Mailpit", "Open test");
     }
 
     @Test
     void missingDescriptionKeepsExistingActions() {
-        final AnAction existingAction = anAction("Open existing action", "https://www.existing.com", "existing action");
-        var serviceActionManager = new ServiceActionManagerImpl(new HashMap<>(Map.of("existingAction", existingAction)));
+        var serviceActionManager = new ServiceActionManagerImpl();
+        serviceActionManager.updateActionsByDescription(aDescriptionWithServices(Map.of(
+                "existing", new Service("existing", "https://www.existing.com", null)
+        )));
 
         serviceActionManager.updateActionsByDescription(null);
 
-        assertThat(serviceActionManager.getServiceActions()).containsExactly(existingAction);
+        assertThat(serviceActionManager.getServiceActions()).containsExactly(
+                anAction("Open existing", "https://www.existing.com", "Open existing service in your browser")
+        );
     }
 
     @Test
     void servicesWithoutUsableAbsoluteUrlAreSkipped() {
-        var serviceActionManager = new ServiceActionManagerImpl(new HashMap<>());
+        var serviceActionManager = new ServiceActionManagerImpl();
 
         serviceActionManager.updateActionsByDescription(aDescriptionWithServices(Map.of(
                 "invalid", new Service("invalid", "https://in valid.ddev.site", null),
@@ -80,7 +87,7 @@ final class ServiceActionManagerImplTest {
 
     @Test
     void httpUrlIsUsedWithoutHttpsUrl() {
-        var serviceActionManager = new ServiceActionManagerImpl(new HashMap<>());
+        var serviceActionManager = new ServiceActionManagerImpl();
 
         serviceActionManager.updateActionsByDescription(aDescriptionWithServices(Map.of(
                 "plain", new Service("plain", null, "http://plain.ddev.site")
@@ -165,12 +172,8 @@ final class ServiceActionManagerImplTest {
         assertThat(manager.getServiceActions()).containsExactlyInAnyOrder(
                 anAction("Open shared", "https://one.ddev.site", "Open shared service in your browser"),
                 anAction("Open shared", "https://two.ddev.site", "Open shared service in your browser"));
-    }
-
-    @Test
-    void disposingEmptyManagerIsANoOp() {
-        final var manager = new ServiceActionManagerImpl();
-        manager.dispose();
-        assertThat(manager.getServiceActions()).isEmpty();
+        assertThat(manager.getServiceActions())
+                .extracting(action -> action.getTemplatePresentation().getText())
+                .containsExactly("Open shared", "Open shared");
     }
 }

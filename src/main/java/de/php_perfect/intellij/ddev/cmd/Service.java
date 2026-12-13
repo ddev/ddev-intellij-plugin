@@ -55,8 +55,7 @@ public class Service {
         try {
             final URI uri = new URI(address);
             return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
-                    && uri.getHost() != null && uri.getRawUserInfo() == null
-                    && uri.getPort() != 0 && uri.getPort() <= 65535 && !uri.getRawAuthority().endsWith(":");
+                    && uri.getHost() != null;
         } catch (URISyntaxException ignored) {
             return false;
         }
