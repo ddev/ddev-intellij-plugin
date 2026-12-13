@@ -15,7 +15,6 @@ import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -55,7 +54,7 @@ public final class ExposedLaunchers {
         if (!com.intellij.ide.impl.TrustedProjects.isTrusted(project)) {
             return null;
         }
-        final String projectRoot = DdevProjectRoot.of(project);
+        final String projectRoot = project.getBasePath();
         if (projectRoot == null) {
             return null;
         }
@@ -208,8 +207,9 @@ public final class ExposedLaunchers {
         }
         if ((value.startsWith("\"") || value.startsWith("'")) && value.length() >= 2) {
             final int end = value.indexOf(value.charAt(0), 1);
-            if (end > 1) {
-                return value.substring(1, end).trim();
+            if (end >= 1) {
+                final String unquoted = value.substring(1, end).trim();
+                return unquoted.isEmpty() ? null : unquoted;
             }
         }
         final int commentIndex = value.indexOf('#');

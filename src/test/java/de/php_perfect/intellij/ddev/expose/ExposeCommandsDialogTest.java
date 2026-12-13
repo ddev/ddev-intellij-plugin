@@ -45,15 +45,20 @@ final class ExposeCommandsDialogTest extends BasePlatformTestCase {
 
             assertThat(dialog.getPreferredFocusedComponent()).isSameAs(dialog.commands);
 
-            // Invalid custom entry keeps text and does not add to list.
+            // Invalid custom entry keeps text, marks the field as invalid, and clearing the field clears the error.
             dialog.custom.setText("bad command!");
             dialog.addCustom();
             assertThat(dialog.custom.getText()).isEqualTo("bad command!");
+            assertThat(dialog.custom.getClientProperty("JComponent.outline")).isEqualTo("error");
 
-            // Valid custom entry is added and checked in project scope.
+            dialog.custom.setText("");
+            assertThat(dialog.custom.getClientProperty("JComponent.outline")).isNull();
+
+            // Pressing Enter in the custom field adds the valid entry without closing the dialog.
             dialog.custom.setText("/usr/bin/sqlite3");
-            dialog.addCustom();
+            dialog.custom.postActionEvent();
             assertThat(dialog.custom.getText()).isEmpty();
+            assertThat(dialog.isDisposed()).isFalse();
 
             // Switch to global scope, add a global command, and save.
             dialog.scope.setSelectedIndex(1);

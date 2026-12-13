@@ -37,7 +37,7 @@ public final class ExposedCommands {
     // the host binaries on PATH and cause infinite recursion.
     private static final @NotNull Set<String> RESERVED_COMMANDS = Set.of(
             "bash", "sh", "env", "grep", "mktemp", "cp", "cmp", "rm", "pwd", "cd", "printf", "echo",
-            "ddev", "powershell", "powershell.exe", "cmd", "cmd.exe"
+            "ddev", "ddev.exe", "powershell", "powershell.exe", "cmd", "cmd.exe", LauncherScripts.POWERSHELL_LAUNCHER
     );
 
     public record Launcher(@NotNull String name, @NotNull String command) {

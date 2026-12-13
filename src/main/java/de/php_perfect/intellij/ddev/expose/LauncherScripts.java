@@ -64,40 +64,51 @@ final class LauncherScripts {
               exit 1
             fi
 
+            mutagen_enabled=0
             is_running() {
-              local active active_root
+              local active status_line active_root
               [ -n "$project" ] || return 1
               active=$(DDEV_NONINTERACTIVE=true "$ddev" list --active-only --json-output 2>/dev/null) || return 1
-              # Avoid recursing into a user-exposed jq or python3 launcher.
+              # Avoid recursing into a user-exposed jq or python3 launcher, even with adjacent duplicate PATH entries.
               local launcher_dir=${BASH_SOURCE[0]%/*}
               local PATH=":$PATH:"
-              PATH=${PATH//":$launcher_dir:"/:}
+              while [[ "$PATH" == *":$launcher_dir:"* ]]; do
+                PATH=${PATH//":$launcher_dir:"/:}
+              done
               PATH=${PATH#:}
               PATH=${PATH%:}
               # Read name and status from the same project, never from nested services or another row.
+              # On Windows Git Bash (approot_windows set), skip python3 before powershell.exe so the
+              # Microsoft Store python3.exe alias stub cannot hijack status detection.
               if command -v jq >/dev/null 2>&1; then
-                active_root=$(jq -ers --arg name "$project" '
-                  [.[] | .raw[]? | select(.name == $name and .status == "running") | .approot]
-                  | select(length == 1) | .[0] | select(type == "string" and length > 0)' <<<"$active") || return 1
-              elif command -v python3 >/dev/null 2>&1; then
-                active_root=$(python3 -I -c '
+                status_line=$(jq -ers --arg name "$project" '
+                  [.[] | objects | (.raw | arrays[]) | objects | select(.name == $name and .status == "running")]
+                  | select(length == 1) | .[0]
+                  | select(.approot | type == "string" and length > 0)
+                  | (if .mutagen_enabled == true then "1" else "0" end) + "|" + .approot' <<<"$active") || return 1
+              elif [ -z "$approot_windows" ] && command -v python3 >/dev/null 2>&1; then
+                status_line=$(python3 -I -c '
             import json, sys
-            rows = [json.loads(line).get("raw") for line in sys.stdin if line.strip()]
-            roots = [p.get("approot") for row in rows if isinstance(row, list) for p in row
+            rows = [obj.get("raw") for line in sys.stdin if line.strip() for obj in [json.loads(line)] if isinstance(obj, dict)]
+            found = [p for row in rows if isinstance(row, list) for p in row
                      if isinstance(p, dict) and p.get("name") == sys.argv[1] and p.get("status") == "running"]
-            if len(roots) != 1 or not isinstance(roots[0], str): sys.exit(1)
-            print(roots[0])' "$project" <<<"$active") || return 1
+            if len(found) != 1 or not isinstance(found[0].get("approot"), str) or not found[0]["approot"]: sys.exit(1)
+            print(("1|" if found[0].get("mutagen_enabled") is True else "0|") + found[0]["approot"])' "$project" <<<"$active") || return 1
               elif command -v powershell.exe >/dev/null 2>&1; then
-                active_root=$(DDEV_EXPECTED_PROJECT="$project" powershell.exe -NoProfile -NonInteractive -Command '
+                status_line=$(DDEV_EXPECTED_PROJECT="$project" powershell.exe -NoProfile -NonInteractive -Command '
                   $entries = $input | ForEach-Object { ($_ | ConvertFrom-Json -ErrorAction Stop).raw }
-                  $matches = @($entries | Where-Object { $_.name -ceq $env:DDEV_EXPECTED_PROJECT -and $_.status -eq "running" })
-                  if ($matches.Count -ne 1) { exit 1 }
-                  [Console]::Write($matches[0].approot)
+                  $running = @($entries | Where-Object { $_.name -ceq $env:DDEV_EXPECTED_PROJECT -and $_.status -eq "running" })
+                  if ($running.Count -ne 1 -or -not $running[0].approot) { exit 1 }
+                  $m = if ($running[0].mutagen_enabled -eq $true) { "1" } else { "0" }
+                  [Console]::Write("$m|" + $running[0].approot)
                 ' <<<"$active") || return 1
               else
                 echo "Cannot read DDEV project status. Install jq or Python 3 to use exposed commands." >&2
                 return 1
               fi
+              status_line=${status_line%$'\\r'}
+              mutagen_enabled=${status_line%%|*}
+              active_root=${status_line#*|}
               [ -n "$active_root" ] && [ "$active_root" -ef "$approot" ]
             }
             if ! is_running; then
@@ -107,9 +118,19 @@ final class LauncherScripts {
 
             tmpdir=""
             originals=""
+            executed=""
             copies=()
             cleanup() {
               local status=$? i copy host baseline keep=""
+              if [ -n "$executed" ] && [ "$mutagen_enabled" = "1" ] && [ "${#copies[@]}" -gt 0 ]; then
+                if ! (cd "$approot" && DDEV_NONINTERACTIVE=true "$ddev" mutagen sync >/dev/null 2>&1); then
+                  echo "Could not sync staged files with Mutagen after running $command. Staged files were preserved in $tmpdir" >&2
+                  keep=yes
+                  if [ "$status" -eq 0 ]; then status=1; fi
+                  if [ -n "$originals" ]; then rm -rf "$originals"; fi
+                  exit "$status"
+                fi
+              fi
               for ((i = 0; i < ${#copies[@]}; i += 2)); do
                 copy=${copies[i]}
                 host=${copies[i+1]}
@@ -190,6 +211,13 @@ final class LauncherScripts {
             done
 
             cd "$approot" || exit 1
+            if [ "$mutagen_enabled" = "1" ] && [ "${#copies[@]}" -gt 0 ]; then
+              if ! DDEV_NONINTERACTIVE=true "$ddev" mutagen sync >/dev/null 2>&1; then
+                echo "Could not sync staged files with Mutagen before running $command." >&2
+                exit 1
+              fi
+            fi
+            executed=yes
             MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$ddev" exec@QUIET@ --raw --dir "$dir" -- "$command" "${args[@]}"
             status=$?
             exit "$status"
@@ -227,6 +255,7 @@ final class LauncherScripts {
             $previousNonInteractive = $env:DDEV_NONINTERACTIVE
             $env:DDEV_NONINTERACTIVE = 'true'
             $active = $null
+            $mutagenEnabled = $false
             try {
                 $listOutput = & $ddev list --active-only --json-output 2>$null
                 if ($project -and $LASTEXITCODE -eq 0 -and $listOutput) {
@@ -234,6 +263,9 @@ final class LauncherScripts {
                     $running = @($entries | Where-Object { $_.name -ceq $project -and $_.status -eq 'running' })
                     $active = $running.Count -eq 1 -and $running[0].approot -and
                         ([IO.Path]::GetFullPath($running[0].approot).TrimEnd('\\') -eq [IO.Path]::GetFullPath($approot).TrimEnd('\\'))
+                    if ($active) {
+                        $mutagenEnabled = [bool]$running[0].mutagen_enabled
+                    }
                 }
             } catch {
                 $active = $null
@@ -249,12 +281,30 @@ final class LauncherScripts {
                 exit 1
             }
 
+            function Sync-Mutagen {
+                $prev = $env:DDEV_NONINTERACTIVE
+                $env:DDEV_NONINTERACTIVE = 'true'
+                try {
+                    & $ddev mutagen sync *> $null
+                    return ($LASTEXITCODE -eq 0)
+                } catch {
+                    return $false
+                } finally {
+                    if ($null -eq $prev) {
+                        Remove-Item Env:DDEV_NONINTERACTIVE -ErrorAction SilentlyContinue
+                    } else {
+                        $env:DDEV_NONINTERACTIVE = $prev
+                    }
+                }
+            }
+
             $tmp = $null
             $copies = @()
             $stagedPaths = @{}
             $translated = @()
             $status = 1
             $pushed = $false
+            $executed = $false
             try {
                 foreach ($argument in $arguments) {
                     $prefix = ''
@@ -265,7 +315,7 @@ final class LauncherScripts {
                         $value = $argument.Substring($eqIndex + 1)
                     }
                     if ($value -match '[\\\\/]' -and (Test-Path -LiteralPath $value -PathType Leaf -ErrorAction SilentlyContinue)) {
-                        $resolved = (Get-Item -LiteralPath $value -ErrorAction Stop).FullName
+                        $resolved = (Get-Item -LiteralPath $value -Force -ErrorAction Stop).FullName
                         if ([IO.Path]::IsPathRooted($value) -or -not (ConvertTo-ContainerPath $resolved)) {
                             $value = $resolved
                         }
@@ -291,7 +341,7 @@ final class LauncherScripts {
                             New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
                         }
                         $copy = Join-Path $tmp ("$($copies.Count)-" + [IO.Path]::GetFileName($value))
-                        Copy-Item -LiteralPath $value -Destination $copy -ErrorAction Stop
+                        Copy-Item -LiteralPath $value -Destination $copy -Force -ErrorAction Stop
                         $baseline = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
                         $copies += ,@($copy, $value, $baseline)
                         $stagedPaths[$value] = ConvertTo-ContainerPath $copy
@@ -305,28 +355,43 @@ final class LauncherScripts {
                 $execArguments = @('exec'@QUIET_PS@, '--raw', '--dir', $dir, '--', $command) + $translated
                 Push-Location -LiteralPath $approot -ErrorAction Stop
                 $pushed = $true
-                & $ddev @execArguments
-                $status = $LASTEXITCODE
+                if ($mutagenEnabled -and $copies.Count -gt 0 -and -not (Sync-Mutagen)) {
+                    [Console]::Error.WriteLine("Could not sync staged files with Mutagen before running $command.")
+                    $status = 1
+                } else {
+                    $executed = $true
+                    & $ddev @execArguments
+                    $status = $LASTEXITCODE
+                }
             } finally {
-                if ($pushed) { Pop-Location }
                 $keep = $false
-                foreach ($pair in $copies) {
-                    $copy, $original, $baseline = $pair
-                    if (-not (Test-Path -LiteralPath $copy -PathType Leaf)) { continue }
-                    try {
-                        if ((Get-Item -LiteralPath $copy -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                            throw "Staged file was replaced by a link"
+                $syncOk = $true
+                if ($executed -and $mutagenEnabled -and $copies.Count -gt 0 -and -not (Sync-Mutagen)) {
+                    [Console]::Error.WriteLine("Could not sync staged files with Mutagen after running $command. Staged files were preserved in $tmp")
+                    $keep = $true
+                    $syncOk = $false
+                    if ($status -eq 0) { $status = 1 }
+                }
+                if ($pushed) { Pop-Location }
+                if ($syncOk) {
+                    foreach ($pair in $copies) {
+                        $copy, $original, $baseline = $pair
+                        if (-not (Test-Path -LiteralPath $copy -PathType Leaf)) { continue }
+                        try {
+                            if ((Get-Item -LiteralPath $copy -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                                throw "Staged file was replaced by a link"
+                            }
+                            $staged = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
+                            if ($staged -eq $baseline) { continue }
+                            $current = (Get-FileHash -LiteralPath $original -ErrorAction Stop).Hash
+                            if ($current -eq $staged) { continue }
+                            if ($current -ne $baseline) { throw "Host file changed" }
+                            Copy-Item -LiteralPath $copy -Destination $original -Force -ErrorAction Stop
+                        } catch {
+                            [Console]::Error.WriteLine("Could not safely update $original. The container version is saved at $copy")
+                            $keep = $true
+                            if ($status -eq 0) { $status = 1 }
                         }
-                        $staged = (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash
-                        if ($staged -eq $baseline) { continue }
-                        $current = (Get-FileHash -LiteralPath $original -ErrorAction Stop).Hash
-                        if ($current -eq $staged) { continue }
-                        if ($current -ne $baseline) { throw "Host file changed" }
-                        Copy-Item -LiteralPath $copy -Destination $original -Force -ErrorAction Stop
-                    } catch {
-                        [Console]::Error.WriteLine("Could not safely update $original. The container version is saved at $copy")
-                        $keep = $true
-                        if ($status -eq 0) { $status = 1 }
                     }
                 }
                 if ($tmp -and -not $keep) {

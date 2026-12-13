@@ -3,10 +3,12 @@ package de.php_perfect.intellij.ddev.expose;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.ui.CheckBoxList;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
@@ -15,11 +17,11 @@ import com.intellij.util.ui.JBUI;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
 import java.awt.*;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -56,6 +58,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
         this.showScope(0);
         this.loadVendorBinariesAsync();
         this.scope.addActionListener(event -> {
+            this.setErrorInfoAll(List.of());
             this.entries(this.shownScope).clear();
             this.entries(this.shownScope).addAll(this.checked());
             this.showScope(this.scope.getSelectedIndex());
@@ -67,6 +70,17 @@ public final class ExposeCommandsDialog extends DialogWrapper {
         final JButton add = new JButton(DdevIntegrationBundle.message("expose.add"));
         add.addActionListener(event -> this.addCustom());
         this.custom.getEmptyText().setText(DdevIntegrationBundle.message("expose.custom.empty"));
+        this.custom.addActionListener(event -> {
+            if (!this.custom.getText().isBlank()) {
+                this.addCustom();
+            }
+        });
+        this.custom.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                setErrorInfoAll(List.of());
+            }
+        });
         final JPanel customRow = new JPanel(new BorderLayout(JBUI.scale(4), 0));
         customRow.add(this.custom, BorderLayout.CENTER);
         customRow.add(add, BorderLayout.EAST);
@@ -86,10 +100,18 @@ public final class ExposeCommandsDialog extends DialogWrapper {
     protected void doOKAction() {
         this.entries(this.shownScope).clear();
         this.entries(this.shownScope).addAll(this.checked());
+        final DdevApplicationSettings appSettings = DdevApplicationSettings.getInstance();
+        final boolean globalChanged = !appSettings.exposedCommands.equals(this.globalEntries);
         DdevWorkspaceSettings.getInstance(this.project).exposedCommands = new ArrayList<>(this.projectEntries);
-        DdevApplicationSettings.getInstance().exposedCommands = new ArrayList<>(this.globalEntries);
+        appSettings.exposedCommands = new ArrayList<>(this.globalEntries);
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            if (!this.project.isDisposed()) {
+            if (globalChanged) {
+                for (Project openProject : ProjectManager.getInstance().getOpenProjects()) {
+                    if (!openProject.isDisposed()) {
+                        ExposedLaunchers.prepare(openProject);
+                    }
+                }
+            } else if (!this.project.isDisposed()) {
                 ExposedLaunchers.prepare(this.project);
             }
         });
@@ -125,7 +147,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
     }
 
     private void loadVendorBinariesAsync() {
-        final String basePath = DdevProjectRoot.of(this.project);
+        final String basePath = this.project.getBasePath();
         if (basePath == null) {
             return;
         }
@@ -162,7 +184,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
      * The project's Composer binaries, which are on the web container's PATH.
      */
     @NotNull List<String> vendorBinaries() {
-        return vendorBinaries(DdevProjectRoot.of(this.project));
+        return vendorBinaries(this.project.getBasePath());
     }
 
     static @NotNull List<String> vendorBinaries(@Nullable String root) {

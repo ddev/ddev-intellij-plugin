@@ -221,7 +221,10 @@ final class LauncherScriptsTest {
     @Test
     void bashDisablesMsysPathConversionAndPowershellIncludesBomAndSafePathCheck() {
         final String bash = LauncherScripts.bash("site", "/c/Users/me/site", "ddev.exe", "wp", true);
-        assertThat(bash).contains("MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'");
+        assertThat(bash)
+                .contains("MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'")
+                .contains("status_line=${status_line%$'\\r'}")
+                .contains("[ -z \"$approot_windows\" ] && command -v python3");
 
         final String ps = LauncherScripts.powershell("site", "C:\\Users\\mü\\site", "ddev.exe", true);
         assertThat(ps)
@@ -229,6 +232,8 @@ final class LauncherScriptsTest {
                 .contains("try {\r\n            $isOutsideFile = [IO.Path]::IsPathRooted($value)")
                 .contains("$stagedPaths[$value] = ConvertTo-ContainerPath $copy")
                 .contains("$value -match '[\\\\/]'", "Test-Path -LiteralPath $argument")
+                .contains("Get-Item -LiteralPath $value -Force -ErrorAction Stop")
+                .contains("function Sync-Mutagen", "$mutagenEnabled = [bool]$running[0].mutagen_enabled")
                 .contains("outside the DDEV project root");
     }
 
@@ -360,5 +365,136 @@ final class LauncherScriptsTest {
         final Path external = Files.writeString(folder.resolve("file"), "original ");
         this.run(this.projectRoot, 0, "../with=equals/file");
         assertThat(external).hasContent("original edited");
+    }
+
+    @Test
+    void stripsAdjacentDuplicateLauncherDirsFromPathBeforeStatusCheck() throws Exception {
+        final Path launchersDir = this.temp.resolve("launchers");
+        LauncherWriter.write(launchersDir, LauncherWriter.Target.UNIX, "site", this.projectRoot.toString(),
+                this.bin.resolve("ddev").toString(),
+                List.of(new ExposedCommands.Launcher("jq", "jq"), new ExposedCommands.Launcher("python3", "python3")),
+                true);
+
+        final ProcessBuilder builder = new ProcessBuilder(launchersDir.resolve("jq").toString(), "--version")
+                .directory(this.projectRoot.toFile());
+        // Simulate 251 shell integration prepending the launcher directory twice adjacently.
+        builder.environment().put("PATH", launchersDir + ":" + launchersDir + ":" + this.bin + ":" + System.getenv("PATH"));
+        builder.environment().put("DDEV_LOG", this.log.toString());
+        builder.environment().put("ACTIVE_PROJECTS_FILE", this.activeProjects.toString());
+        builder.environment().put("PROJECT_ROOT", this.projectRoot.toString());
+
+        final Process process = builder.start();
+        assertThat(process.waitFor()).isZero();
+        assertThat(this.recorded()).containsSubsequence("--dir", "/var/www/html", "--", "jq", "--version");
+    }
+
+    @Test
+    void ignoresNonArrayRawObjectsInStatusOutput() throws Exception {
+        this.activeProjects("{\"level\":\"info\",\"raw\":{\"notice\":\"ok\"}}\n"
+                + "{\"raw\":[{\"name\":\"site\",\"status\":\"running\",\"approot\":"
+                + new com.google.gson.Gson().toJson(this.projectRoot.toString()) + "}]}");
+
+        this.run(this.projectRoot, 0, "status");
+        assertThat(this.recorded()).containsSubsequence("--", "wp", "status");
+    }
+
+    @Test
+    void syncsMutagenAroundStagedExternalFilesOnlyWhenNeeded() throws Exception {
+        final Path syncLog = this.temp.resolve("mutagen.log");
+        this.activeProjects("{\"raw\":[{\"name\":\"site\",\"status\":\"running\",\"mutagen_enabled\":true,\"approot\":"
+                + new com.google.gson.Gson().toJson(this.projectRoot.toString()) + "}]}");
+        executable(this.bin.resolve("ddev"), """
+                #!/usr/bin/env bash
+                if [ "$1" = "list" ]; then cat "$ACTIVE_PROJECTS_FILE"; exit 0; fi
+                if [ "$1" = "mutagen" ] && [ "$2" = "sync" ]; then
+                  echo "sync" >> "$MUTAGEN_LOG"
+                  if [ -f "$PROJECT_ROOT/../pending_target" ]; then
+                    target=$(cat "$PROJECT_ROOT/../pending_target")
+                    printf 'edited' >> "$target"
+                    rm -f "$PROJECT_ROOT/../pending_target"
+                  fi
+                  exit "${MUTAGEN_EXIT:-0}"
+                fi
+                echo "exec" >> "$MUTAGEN_LOG"
+                for arg in "$@"; do
+                  case "$arg" in
+                    /var/www/html/.ddev/.exposed-*)
+                      printf '%s' "$PROJECT_ROOT${arg#/var/www/html}" > "$PROJECT_ROOT/../pending_target"
+                      ;;
+                  esac
+                done
+                """);
+        this.writeLauncher(true);
+
+        // No external files -> no mutagen sync.
+        final ProcessBuilder noExternal = new ProcessBuilder(this.temp.resolve("launchers/wp").toString(), "status")
+                .directory(this.projectRoot.toFile());
+        noExternal.environment().put("PATH", this.bin + ":" + System.getenv("PATH"));
+        noExternal.environment().put("ACTIVE_PROJECTS_FILE", this.activeProjects.toString());
+        noExternal.environment().put("PROJECT_ROOT", this.projectRoot.toString());
+        noExternal.environment().put("MUTAGEN_LOG", syncLog.toString());
+        assertThat(noExternal.start().waitFor()).isZero();
+        assertThat(Files.readAllLines(syncLog)).containsExactly("exec");
+
+        // With an external file -> sync before exec and after exec, applying deferred container edits.
+        Files.deleteIfExists(syncLog);
+        final Path external = Files.writeString(this.temp.resolve("mutagen.txt"), "initial ");
+        final ProcessBuilder withExternal = new ProcessBuilder(this.temp.resolve("launchers/wp").toString(), external.toString())
+                .directory(this.projectRoot.toFile());
+        withExternal.environment().put("PATH", this.bin + ":" + System.getenv("PATH"));
+        withExternal.environment().put("ACTIVE_PROJECTS_FILE", this.activeProjects.toString());
+        withExternal.environment().put("PROJECT_ROOT", this.projectRoot.toString());
+        withExternal.environment().put("MUTAGEN_LOG", syncLog.toString());
+        assertThat(withExternal.start().waitFor()).isZero();
+        assertThat(Files.readAllLines(syncLog)).containsExactly("sync", "exec", "sync");
+        assertThat(external).hasContent("initial edited");
+        assertThat(this.projectRoot.resolve(".ddev")).isEmptyDirectory();
+
+        // Pre-exec sync failure -> does not execute container command and cleans up staged files.
+        Files.deleteIfExists(syncLog);
+        final ProcessBuilder preSyncFail = new ProcessBuilder(this.temp.resolve("launchers/wp").toString(), external.toString())
+                .directory(this.projectRoot.toFile());
+        preSyncFail.environment().put("PATH", this.bin + ":" + System.getenv("PATH"));
+        preSyncFail.environment().put("ACTIVE_PROJECTS_FILE", this.activeProjects.toString());
+        preSyncFail.environment().put("PROJECT_ROOT", this.projectRoot.toString());
+        preSyncFail.environment().put("MUTAGEN_LOG", syncLog.toString());
+        preSyncFail.environment().put("MUTAGEN_EXIT", "1");
+        assertThat(preSyncFail.start().waitFor()).isEqualTo(1);
+        assertThat(Files.readAllLines(syncLog)).containsExactly("sync");
+        assertThat(this.projectRoot.resolve(".ddev")).isEmptyDirectory();
+    }
+
+    @Test
+    void preservesStagedFilesWhenPostExecMutagenSyncFails() throws Exception {
+        this.activeProjects("{\"raw\":[{\"name\":\"site\",\"status\":\"running\",\"mutagen_enabled\":true,\"approot\":"
+                + new com.google.gson.Gson().toJson(this.projectRoot.toString()) + "}]}");
+        final Path syncCount = this.temp.resolve("sync.count");
+        executable(this.bin.resolve("ddev"), """
+                #!/usr/bin/env bash
+                if [ "$1" = "list" ]; then cat "$ACTIVE_PROJECTS_FILE"; exit 0; fi
+                if [ "$1" = "mutagen" ] && [ "$2" = "sync" ]; then
+                  if [ -f "$SYNC_COUNT" ]; then exit 1; fi
+                  echo 1 > "$SYNC_COUNT"
+                  exit 0
+                fi
+                exit 0
+                """);
+        this.writeLauncher(true);
+        final Path external = Files.writeString(this.temp.resolve("mutagen-fail.txt"), "keep");
+        final ProcessBuilder builder = new ProcessBuilder(this.temp.resolve("launchers/wp").toString(), external.toString())
+                .directory(this.projectRoot.toFile());
+        builder.environment().put("PATH", this.bin + ":" + System.getenv("PATH"));
+        builder.environment().put("ACTIVE_PROJECTS_FILE", this.activeProjects.toString());
+        builder.environment().put("PROJECT_ROOT", this.projectRoot.toString());
+        builder.environment().put("SYNC_COUNT", syncCount.toString());
+
+        final Process process = builder.start();
+        final String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor()).isEqualTo(1);
+        assertThat(stderr).contains("Could not sync staged files with Mutagen after running wp");
+        assertThat(external).hasContent("keep");
+        try (var files = Files.walk(this.projectRoot.resolve(".ddev"))) {
+            assertThat(files.filter(Files::isRegularFile)).hasSize(1);
+        }
     }
 }

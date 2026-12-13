@@ -3,7 +3,6 @@ package de.php_perfect.intellij.ddev.state;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,7 +21,7 @@ public final class DdevConfigLoaderImpl implements DdevConfigLoader {
 
     @Override
     public @Nullable VirtualFile load() {
-        final String basePath = DdevProjectRoot.of(this.project);
+        final String basePath = this.project.getBasePath();
 
         if (basePath == null) {
             return null;
@@ -47,7 +46,7 @@ public final class DdevConfigLoaderImpl implements DdevConfigLoader {
      */
     @Override
     public boolean exists() {
-        final String basePath = DdevProjectRoot.of(this.project);
+        final String basePath = this.project.getBasePath();
 
         if (basePath == null) {
             return false;

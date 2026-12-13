@@ -34,5 +34,8 @@ public final class DdevApplicationSettings implements PersistentStateComponent<D
     @Override
     public void loadState(@NotNull DdevApplicationSettings state) {
         XmlSerializerUtil.copyBean(state, this);
+        if (this.exposedCommands == null) {
+            this.exposedCommands = new ArrayList<>();
+        }
     }
 }

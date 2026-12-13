@@ -149,6 +149,15 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         assertThat(ExposedLaunchers.resolveProjectName(emptyState, root.toString())).isEqualTo("single-site");
         assertThat(ExposedLaunchers.resolveProjectName(emptyState, "bad\0path")).isEmpty();
 
+        final Path emptyQuotedRoot = Files.createDirectories(root.resolve("empty-quoted"));
+        final Path emptyQuotedDdev = Files.createDirectories(emptyQuotedRoot.resolve(".ddev"));
+        Files.writeString(emptyQuotedDdev.resolve("config.yaml"), "name: \"\"\n");
+        assertThat(ExposedLaunchers.readProjectNameFromConfig(emptyQuotedRoot.toString())).isNull();
+        assertThat(ExposedLaunchers.resolveProjectName(emptyState, emptyQuotedRoot.toString())).isEqualTo("empty-quoted");
+
+        Files.writeString(emptyQuotedDdev.resolve("config.yaml"), "name: ''\n");
+        assertThat(ExposedLaunchers.readProjectNameFromConfig(emptyQuotedRoot.toString())).isNull();
+
         final WSLDistribution nullHomeDist = Mockito.mock(WSLDistribution.class);
         Mockito.when(nullHomeDist.getUserHome()).thenReturn(null);
         final WslPath nullHomeWsl = Mockito.mock(WslPath.class);
@@ -227,7 +236,7 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
     }
 
     @Test
-    void applicationSettingsRoundTripsState() {
+    void applicationSettingsRoundTripsAndNormalizesNullState() {
         final DdevApplicationSettings settings = DdevApplicationSettings.getInstance();
         final DdevApplicationSettings loaded = new DdevApplicationSettings();
         loaded.exposedCommands = new ArrayList<>(List.of("wp", "drush"));
@@ -235,5 +244,11 @@ final class ExposedLaunchersTest extends BasePlatformTestCase {
         settings.loadState(loaded);
 
         assertThat(settings.getState().exposedCommands).containsExactly("wp", "drush");
+
+        final DdevApplicationSettings withNull = new DdevApplicationSettings();
+        withNull.exposedCommands = null;
+        settings.loadState(withNull);
+
+        assertThat(settings.exposedCommands).isEmpty();
     }
 }
