@@ -8,6 +8,7 @@ import com.intellij.openapi.fileChooser.FileChooserDialog;
 import com.intellij.openapi.fileChooser.FileChooserFactory;
 import com.intellij.openapi.fileChooser.FileSaverDescriptor;
 import com.intellij.openapi.fileChooser.FileSaverDialog;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
@@ -80,11 +81,19 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void excludesBlankAndOptionLikeSnapshotNames() throws Exception {
+    void excludesBlankOptionLikeAndTraversalSnapshotNames() throws Exception {
         final Snapshot blank = new Snapshot("", "2026-01-02T00:00:00Z");
+        final Snapshot dot = new Snapshot(".", "2026-01-02T00:00:00Z", ".", ".", "/repo/main");
+        final Snapshot dotDot = new Snapshot("..", "2026-01-02T00:00:00Z", "..", "..", "/repo/main");
+        final Snapshot withSlash = new Snapshot("sub/snap", "2026-01-02T00:00:00Z", "sub/snap", "sub/snap", "/repo/main");
+        final Snapshot withBackslash = new Snapshot("sub\\snap", "2026-01-02T00:00:00Z", "sub\\snap", "sub\\snap", "/repo/main");
+        final Snapshot siblingTraversal = new Snapshot("snap", "2026-01-02T00:00:00Z", "snap (feat)", "/repo/feat/.ddev/db_snapshots/..", "/repo/feat");
         final Snapshot keep = new Snapshot("keep", "2026-01-01T00:00:00Z");
-        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(blank, new Snapshot("--latest", null), keep));
-        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev")).containsExactly(keep);
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(
+                blank, new Snapshot("--latest", null), dot, dotDot, withSlash, withBackslash, siblingTraversal, keep
+        ));
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", true)).containsExactly(keep);
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", false)).containsExactly(keep);
     }
 
     @Test
@@ -96,16 +105,55 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void clearSnapshotsActionRespectsConfirmation() {
+    void clearSnapshotsActionRespectsConfirmationAndGuardsUnsafeSnapshots() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
         final DdevClearSnapshotsAction action = new DdevClearSnapshotsAction();
+
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject()))
+                .thenReturn(List.of(new Snapshot("safe-snap", "2026-01-01T00:00:00Z", "safe-snap", "safe-snap", "/repo/main")));
 
         TestDialogManager.setTestDialog(TestDialog.NO);
         action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         Mockito.verifyNoInteractions(this.runner);
 
         TestDialogManager.setTestDialog(TestDialog.YES);
         action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         Mockito.verify(this.runner).clearSnapshots(getProject());
+
+        Mockito.reset(this.runner);
+        final List<String> messages = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            messages.add(message);
+            return Messages.YES;
+        });
+
+        // Unsafe local snapshot name like '..' must block bulk cleanup because DDEV removes '.ddev'.
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(
+                new Snapshot("safe-snap", "2026-01-01T00:00:00Z", "safe-snap", "safe-snap", "/repo/main"),
+                new Snapshot("..", "2026-01-02T00:00:00Z", "..", "..", "/repo/main")
+        ));
+        action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(messages).singleElement().asString().contains("unsafe name", ".ddev/db_snapshots");
+
+        // No local snapshots shows info message and skips cleanup.
+        messages.clear();
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of());
+        action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(messages).singleElement().asString().contains("no database snapshots");
+
+        // Listing failure fails closed without invoking cleanup.
+        messages.clear();
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenThrow(new CommandFailedException("failed"));
+        action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        Mockito.verifyNoInteractions(this.runner);
+        Mockito.verify(this.notifier).notifySnapshotListFailed();
     }
 
     @Test
@@ -150,6 +198,13 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
                 .thenThrow(new CommandFailedException("failed"));
         assertThat(SnapshotChooser.loadSnapshots(getProject(), "broken")).isNull();
         Mockito.verify(this.notifier).notifySnapshotListFailed();
+
+        final Project disposedProject = Mockito.mock(Project.class);
+        Mockito.when(disposedProject.isDisposed()).thenReturn(true);
+        Mockito.when(this.ddev.listSnapshots("broken", disposedProject))
+                .thenThrow(new CommandFailedException("failed"));
+        assertThat(SnapshotChooser.listRawSnapshots(disposedProject, "broken")).isNull();
+        Mockito.verify(disposedProject, Mockito.never()).getService(DdevNotifier.class);
     }
 
     @Test
@@ -387,12 +442,75 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         final JList<Snapshot> list = new JList<>();
         rendererCaptor.getValue().getListCellRendererComponent(list, isoDate, 0, false, false);
+        rendererCaptor.getValue().getListCellRendererComponent(list, null, 0, false, false);
         assertThat(namerCaptor.getValue().fun(isoDate)).isEqualTo("iso");
         assertThat(namerCaptor.getValue().fun(new Snapshot(null, null))).isEmpty();
 
         // Invalid snapshot targets are ignored safely.
         callbackCaptor.getValue().consume(new Snapshot("--latest", null));
         Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void worktreeSnapshotsWithCollidingLabelsIncludeSourceRootInPickerAndConfirmation() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Snapshot wtA = new Snapshot(
+                "backup",
+                "2026-12-01T09:00:00Z",
+                "backup (app)",
+                "/repos/feat-a/app/.ddev/db_snapshots/backup-mariadb_11.8.zst",
+                "/repos/feat-a/app"
+        );
+        final Snapshot wtB = new Snapshot(
+                "backup",
+                "2026-12-01T09:00:00Z",
+                "backup (app)",
+                "/repos/feat-b/app/.ddev/db_snapshots/backup-mariadb_11.8.zst",
+                "/repos/feat-b/app"
+        );
+        final Snapshot distinct = new Snapshot("local-only", "2026-12-01T08:00:00Z", "local-only", "local-only", "/repos/main/app");
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(wtA, wtB, distinct));
+
+        assertThat(SnapshotChooser.findAmbiguousTargets(List.of(wtA, wtB, distinct), true)).isEmpty();
+        assertThat(SnapshotChooser.findCollidingLabels(List.of(wtA, wtB, distinct))).containsExactly("backup (app)");
+
+        final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
+        final IPopupChooserBuilder<Snapshot> builder = Mockito.mock(IPopupChooserBuilder.class);
+        final JBPopup popup = Mockito.mock(JBPopup.class);
+        final ArgumentCaptor<ListCellRenderer<? super Snapshot>> rendererCaptor = ArgumentCaptor.forClass(ListCellRenderer.class);
+        final ArgumentCaptor<Function<Snapshot, String>> namerCaptor = ArgumentCaptor.forClass(Function.class);
+        final ArgumentCaptor<Consumer<Snapshot>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        Mockito.when(popupFactory.createPopupChooserBuilder(Mockito.anyList())).thenReturn((IPopupChooserBuilder) builder);
+        Mockito.when(builder.setTitle(Mockito.anyString())).thenReturn(builder);
+        Mockito.when(builder.setRenderer(rendererCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.setNamerForFiltering(namerCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.setFilterAlwaysVisible(Mockito.anyBoolean())).thenReturn(builder);
+        Mockito.when(builder.setItemChosenCallback(callbackCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.createPopup()).thenReturn(popup);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), JBPopupFactory.class, popupFactory, getTestRootDisposable());
+
+        SnapshotChooser.restore(getProject(), "ddev");
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        final JList<Snapshot> list = new JList<>();
+        final String renderedA = ((JLabel) rendererCaptor.getValue().getListCellRendererComponent(list, wtA, 0, false, false)).getText();
+        final String renderedB = ((JLabel) rendererCaptor.getValue().getListCellRendererComponent(list, wtB, 1, false, false)).getText();
+        final String renderedLocal = ((JLabel) rendererCaptor.getValue().getListCellRendererComponent(list, distinct, 2, false, false)).getText();
+        assertThat(renderedA).startsWith("backup (app) [/repos/feat-a/app] · ");
+        assertThat(renderedB).startsWith("backup (app) [/repos/feat-b/app] · ");
+        assertThat(renderedLocal).startsWith("local-only · ");
+        assertThat(namerCaptor.getValue().fun(wtA)).isEqualTo("backup (app) [/repos/feat-a/app]");
+        assertThat(namerCaptor.getValue().fun(wtB)).isEqualTo("backup (app) [/repos/feat-b/app]");
+
+        final List<String> confirmMessages = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            confirmMessages.add(message);
+            return Messages.YES;
+        });
+        callbackCaptor.getValue().consume(wtB);
+        assertThat(confirmMessages).singleElement().asString().contains("backup (app) [/repos/feat-b/app]");
+        Mockito.verify(this.runner).restoreSnapshot(getProject(), "/repos/feat-b/app/.ddev/db_snapshots/backup-mariadb_11.8.zst");
     }
 
     @Test
@@ -425,6 +543,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
         new DdevRestoreSnapshotAction().actionPerformed(event(new DdevRestoreSnapshotAction()));
         new DdevDeleteSnapshotAction().actionPerformed(event(new DdevDeleteSnapshotAction()));
+        new DdevClearSnapshotsAction().actionPerformed(event(new DdevClearSnapshotsAction()));
+        Mockito.when(unavailableBinaryState.getDdevBinary()).thenReturn("  ");
+        new DdevRestoreSnapshotAction().actionPerformed(event(new DdevRestoreSnapshotAction()));
+        new DdevDeleteSnapshotAction().actionPerformed(event(new DdevDeleteSnapshotAction()));
+        new DdevClearSnapshotsAction().actionPerformed(event(new DdevClearSnapshotsAction()));
         Mockito.verifyNoInteractions(this.ddev);
 
         final var runningState = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();

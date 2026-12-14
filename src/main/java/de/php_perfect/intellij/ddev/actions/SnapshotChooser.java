@@ -22,8 +22,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -48,18 +50,28 @@ public final class SnapshotChooser {
         return loadSnapshots(project, binary, true);
     }
 
-    static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary, boolean restore) {
+    static @Nullable List<Snapshot> listRawSnapshots(@NotNull Project project, @NotNull String binary) {
         try {
-            return Ddev.getInstance().listSnapshots(binary, project).stream()
-                    .filter(snapshot -> snapshot != null && (restore
-                            ? snapshot.hasUsableRestoreTarget()
-                            : snapshot.isLocal() && snapshot.hasUsableName()))
-                    .sorted(SnapshotChooser::compareCreatedDescending)
-                    .toList();
+            return Ddev.getInstance().listSnapshots(binary, project);
         } catch (CommandFailedException exception) {
-            DdevNotifier.getInstance(project).notifySnapshotListFailed();
+            if (!project.isDisposed()) {
+                DdevNotifier.getInstance(project).notifySnapshotListFailed();
+            }
             return null;
         }
+    }
+
+    static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary, boolean restore) {
+        final List<Snapshot> raw = listRawSnapshots(project, binary);
+        if (raw == null) {
+            return null;
+        }
+        return raw.stream()
+                .filter(snapshot -> snapshot != null && (restore
+                        ? snapshot.hasUsableRestoreTarget()
+                        : snapshot.isLocal() && snapshot.hasUsableName()))
+                .sorted(SnapshotChooser::compareCreatedDescending)
+                .toList();
     }
 
     private static void choose(@NotNull Project project, @NotNull String binary, boolean restore) {
@@ -91,6 +103,7 @@ public final class SnapshotChooser {
         }
 
         final Set<String> ambiguousTargets = findAmbiguousTargets(snapshots, restore);
+        final Set<String> collidingLabels = findCollidingLabels(snapshots);
 
         JBPopupFactory.getInstance()
                 .createPopupChooserBuilder(snapshots)
@@ -99,12 +112,12 @@ public final class SnapshotChooser {
                     @Override
                     public void customize(@NotNull JList<? extends Snapshot> list, Snapshot snapshot, int index,
                                           boolean selected, boolean hasFocus) {
-                        this.setText(formatEntry(snapshot));
+                        this.setText(snapshot == null ? "" : formatEntry(snapshot, collidingLabels));
                     }
                 })
-                .setNamerForFiltering(snapshot -> Objects.requireNonNullElse(snapshot.displayLabel(), ""))
+                .setNamerForFiltering(snapshot -> displayLabel(snapshot, collidingLabels))
                 .setFilterAlwaysVisible(true)
-                .setItemChosenCallback(snapshot -> confirm(project, snapshot, restore, ambiguousTargets))
+                .setItemChosenCallback(snapshot -> confirm(project, snapshot, restore, ambiguousTargets, collidingLabels))
                 .createPopup()
                 .showCenteredInCurrentWindow(project);
     }
@@ -121,12 +134,37 @@ public final class SnapshotChooser {
         return ambiguous;
     }
 
+    static @NotNull Set<String> findCollidingLabels(@NotNull List<Snapshot> snapshots) {
+        final Map<String, String> sourceRootByLabel = new HashMap<>();
+        final Set<String> colliding = new HashSet<>();
+        for (final Snapshot snapshot : snapshots) {
+            final String label = snapshot.displayLabel();
+            if (label == null) {
+                continue;
+            }
+            final String root = Objects.requireNonNullElse(snapshot.sourceRoot(), "");
+            final String previousRoot = sourceRootByLabel.putIfAbsent(label, root);
+            if (previousRoot != null && !previousRoot.equals(root)) {
+                colliding.add(label);
+            }
+        }
+        return colliding;
+    }
+
+    static @NotNull String displayLabel(@NotNull Snapshot snapshot, @NotNull Set<String> collidingLabels) {
+        final String label = Objects.requireNonNullElse(snapshot.displayLabel(), "");
+        if (collidingLabels.contains(label) && snapshot.sourceRoot() != null && !snapshot.sourceRoot().isBlank()) {
+            return label + " [" + snapshot.sourceRoot() + "]";
+        }
+        return label;
+    }
+
     private static @Nullable String targetFor(@NotNull Snapshot snapshot, boolean restore) {
         return restore ? snapshot.restoreTarget() : snapshot.name();
     }
 
     private static void confirm(@NotNull Project project, @NotNull Snapshot snapshot, boolean restore,
-                                @NotNull Set<String> ambiguousTargets) {
+                                @NotNull Set<String> ambiguousTargets, @NotNull Set<String> collidingLabels) {
         final String target = targetFor(snapshot, restore);
         final boolean valid = restore
                 ? snapshot.hasUsableRestoreTarget()
@@ -134,7 +172,8 @@ public final class SnapshotChooser {
         if (!valid || target == null) {
             return;
         }
-        final String display = Objects.requireNonNullElse(snapshot.displayLabel(), target);
+        final String labeled = displayLabel(snapshot, collidingLabels);
+        final String display = labeled.isEmpty() ? target : labeled;
         final String title = DdevIntegrationBundle.message(
                 restore ? "snapshot.restore.confirm.title" : "snapshot.delete.confirm.title");
         if (ambiguousTargets.contains(target)) {
@@ -158,7 +197,11 @@ public final class SnapshotChooser {
     }
 
     static @NotNull String formatEntry(@NotNull Snapshot snapshot) {
-        final String label = Objects.requireNonNullElse(snapshot.displayLabel(), "");
+        return formatEntry(snapshot, Set.of());
+    }
+
+    static @NotNull String formatEntry(@NotNull Snapshot snapshot, @NotNull Set<String> collidingLabels) {
+        final String label = displayLabel(snapshot, collidingLabels);
         final String created = formatCreated(snapshot.created());
         return created == null ? label : label + " · " + created;
     }

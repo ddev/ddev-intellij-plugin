@@ -5,10 +5,16 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.wsl.WSLCommandLineOptions;
 import com.intellij.execution.wsl.WSLDistribution;
 import com.intellij.execution.wsl.WslPath;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.function.BinaryOperator;
+import java.util.function.Consumer;
 
 public class WslAware {
     private WslAware() {
@@ -57,6 +63,22 @@ public class WslAware {
         } catch (IllegalArgumentException ignored) {
             return null;
         }
+    }
+
+    /**
+     * Maps {@code path} off the EDT inside a progress indicator context and delivers the result on the EDT.
+     */
+    public static void mapCommandPathAsync(@NotNull String path, @Nullable String workingDirectory,
+                                           @NotNull BinaryOperator<String> pathMapper,
+                                           @NotNull Consumer<@Nullable String> callback) {
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            final String[] mappedPath = new String[1];
+            ProgressManager.getInstance().runProcess(
+                    () -> mappedPath[0] = pathMapper.apply(path, workingDirectory),
+                    new EmptyProgressIndicator()
+            );
+            ApplicationManager.getApplication().invokeLater(() -> callback.accept(mappedPath[0]), ModalityState.nonModal());
+        });
     }
 
     @NotNull

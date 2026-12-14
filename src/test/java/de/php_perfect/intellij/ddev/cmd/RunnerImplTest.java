@@ -63,42 +63,6 @@ final class RunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void runOnSuccessInvokesCallbackOnlyOnZeroExitCode() throws InterruptedException {
-        final RunContentManager contentManager = Mockito.mock(RunContentManager.class);
-        ServiceContainerUtil.replaceService(getProject(), RunContentManager.class, contentManager, getTestRootDisposable());
-
-        final GeneralCommandLine okCommand = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-version")
-                .withWorkDirectory(System.getProperty("java.io.tmpdir"));
-        final CountDownLatch succeeded = new CountDownLatch(1);
-        this.runner.runOnSuccess(okCommand, "Java OK", succeeded::countDown);
-        Assertions.assertTrue(succeeded.await(60, TimeUnit.SECONDS));
-
-        final GeneralCommandLine failCommand = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-definitely-invalid-flag")
-                .withWorkDirectory(System.getProperty("java.io.tmpdir"));
-        final CountDownLatch failedCallback = new CountDownLatch(1);
-        final CountDownLatch shown = new CountDownLatch(1);
-        Mockito.doAnswer(invocation -> {
-            shown.countDown();
-            return null;
-        }).when(contentManager).showRunContent(Mockito.any(), Mockito.any());
-        this.runner.runOnSuccess(failCommand, "Java Fail", failedCallback::countDown);
-        Assertions.assertTrue(shown.await(60, TimeUnit.SECONDS));
-
-        final ArgumentCaptor<RunContentDescriptor> descriptors = ArgumentCaptor.forClass(RunContentDescriptor.class);
-        Mockito.verify(contentManager, Mockito.times(2)).showRunContent(Mockito.any(), descriptors.capture());
-        final RunContentDescriptor failDescriptor = descriptors.getAllValues().get(1);
-        if (failDescriptor.getProcessHandler() != null) {
-            failDescriptor.getProcessHandler().waitFor(60_000);
-        }
-        ApplicationManager.getApplication().invokeAndWait(() -> {
-            for (RunContentDescriptor d : descriptors.getAllValues()) {
-                Disposer.dispose(d);
-            }
-        });
-        Assertions.assertEquals(1, failedCallback.getCount());
-    }
-
-    @Test
     void runWithoutCompletionHandlerDelegates() {
         final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start");
         final RunnerImpl spy = Mockito.spy(this.runner);

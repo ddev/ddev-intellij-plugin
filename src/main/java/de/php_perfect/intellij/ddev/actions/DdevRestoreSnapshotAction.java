@@ -9,7 +9,7 @@ public final class DdevRestoreSnapshotAction extends DdevDatabaseAction {
     protected void run(@NotNull Project project) {
         final String binary = DdevStateManager.getInstance(project).getState().getDdevBinary();
 
-        if (binary != null) {
+        if (binary != null && !binary.isBlank()) {
             SnapshotChooser.restore(project, binary);
         }
     }

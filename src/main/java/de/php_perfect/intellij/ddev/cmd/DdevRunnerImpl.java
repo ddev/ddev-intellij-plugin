@@ -3,11 +3,8 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.PtyCommandLine;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
-import com.intellij.openapi.progress.EmptyProgressIndicator;
-import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -78,7 +75,7 @@ public final class DdevRunnerImpl implements DdevRunner {
         final GeneralCommandLine commandLine = this.createCommandLine("delete", project)
                 .withParameters(FLAG_YES, snapshotFlag);
 
-        Runner.getInstance(project).runOnSuccess(commandLine, title, () -> this.updateDescription(project));
+        Runner.getInstance(project).run(commandLine, title, () -> this.updateDescription(project));
     }
 
     @Override
@@ -106,7 +103,7 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName) {
-        requireSnapshotName(snapshotName);
+        requireRestoreTarget(snapshotName);
         final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
         Runner.getInstance(project).run(
                 this.createCommandLine(CMD_SNAPSHOT, project).withParameters("restore", snapshotName),
@@ -138,7 +135,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void importDatabase(@NotNull Project project, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
         resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
-                commandPath -> Runner.getInstance(project).runOnSuccess(
+                commandPath -> Runner.getInstance(project).run(
                         this.createCommandLine("import-db", project).withParameters("--file=" + commandPath),
                         title,
                         () -> this.updateDescription(project)
@@ -156,8 +153,14 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     private static void requireSnapshotName(@NotNull String snapshotName) {
-        if (snapshotName.isBlank() || snapshotName.startsWith("-")) {
-            throw new IllegalArgumentException("Snapshot name must not be blank or start with '-': " + snapshotName);
+        if (!Snapshot.isSafeSnapshotName(snapshotName)) {
+            throw new IllegalArgumentException("Unsafe snapshot name: " + snapshotName);
+        }
+    }
+
+    private static void requireRestoreTarget(@NotNull String target) {
+        if (!Snapshot.isSafeRestoreTarget(target)) {
+            throw new IllegalArgumentException("Unsafe snapshot restore target: " + target);
         }
     }
 
@@ -169,25 +172,15 @@ public final class DdevRunnerImpl implements DdevRunner {
             onResolved.accept(filePath);
             return;
         }
-        final String basePath = project.getBasePath();
-        ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            final String[] mappedPath = new String[1];
-            ProgressManager.getInstance().runProcess(
-                    () -> mappedPath[0] = pathMapper.apply(filePath, basePath),
-                    new EmptyProgressIndicator()
-            );
+        WslAware.mapCommandPathAsync(filePath, project.getBasePath(), pathMapper, mappedPath -> {
             if (project.isDisposed()) {
                 return;
             }
-            if (mappedPath[0] == null) {
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    if (!project.isDisposed()) {
-                        Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), title);
-                    }
-                }, ModalityState.nonModal());
+            if (mappedPath == null) {
+                Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), title);
                 return;
             }
-            onResolved.accept(mappedPath[0]);
+            onResolved.accept(mappedPath);
         });
     }
 

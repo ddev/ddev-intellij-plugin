@@ -34,17 +34,6 @@ public final class RunnerImpl implements Runner, Disposable {
 
     @Override
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
-        this.run(commandLine, title, afterCompletion, false);
-    }
-
-    @Override
-    public void runOnSuccess(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                             @Nullable Runnable afterSuccessfulCompletion) {
-        this.run(commandLine, title, afterSuccessfulCompletion, true);
-    }
-
-    private void run(@NotNull GeneralCommandLine commandLine, @NotNull String title,
-                     @Nullable Runnable afterCompletion, boolean onlyOnSuccess) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (this.project.isDisposed()) {
@@ -57,7 +46,7 @@ public final class RunnerImpl implements Runner, Disposable {
 
                 // Switch back to EDT for UI operations
                 ApplicationManager.getApplication().invokeLater(
-                        () -> this.showRunContent(processHandler, title, afterCompletion, onlyOnSuccess),
+                        () -> this.showRunContent(processHandler, title, afterCompletion),
                         ModalityState.nonModal()
                 );
             } catch (ExecutionException exception) {
@@ -67,7 +56,7 @@ public final class RunnerImpl implements Runner, Disposable {
     }
 
     private void showRunContent(@NotNull ProcessHandler processHandler, @NotNull String title,
-                                @Nullable Runnable afterCompletion, boolean onlyOnSuccess) {
+                                @Nullable Runnable afterCompletion) {
         if (this.project.isDisposed()) {
             // startNotify() registers ProcessWaitFor's callback so its waiter thread terminates cleanly.
             processHandler.startNotify();
@@ -77,23 +66,10 @@ public final class RunnerImpl implements Runner, Disposable {
         final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                 .withTitle(title)
                 .withActivateToolWindow(true)
-                .withAfterCompletion(completionCallback(processHandler, afterCompletion, onlyOnSuccess))
+                .withAfterCompletion(afterCompletion)
                 .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
         Disposer.register(this, runContentExecutor);
         runContentExecutor.run();
-    }
-
-    private static @Nullable Runnable completionCallback(@NotNull ProcessHandler processHandler,
-                                                         @Nullable Runnable afterCompletion,
-                                                         boolean onlyOnSuccess) {
-        if (afterCompletion == null) {
-            return null;
-        }
-        return () -> {
-            if (!onlyOnSuccess || Integer.valueOf(0).equals(processHandler.getExitCode())) {
-                afterCompletion.run();
-            }
-        };
     }
 
     private @NotNull ProcessHandler createProcessHandler(GeneralCommandLine commandLine) throws ExecutionException {
