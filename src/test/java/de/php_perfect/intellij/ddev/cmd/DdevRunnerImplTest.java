@@ -18,6 +18,7 @@ import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -102,8 +103,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void delete() throws InterruptedException {
         this.assertRunsAndRefreshesDescription(
-                ddevRunner -> ddevRunner.delete(getProject()),
-                "ddev delete --yes --omit-snapshot=false",
+                ddevRunner -> ddevRunner.delete(getProject(), "my-site"),
+                "ddev delete --yes --omit-snapshot=false my-site",
                 "DDEV Delete"
         );
     }
@@ -113,10 +114,21 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         DdevSettingsState.getInstance(getProject()).omitSnapshotOnDelete = true;
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
 
-        new DdevRunnerImpl().delete(getProject());
+        new DdevRunnerImpl().delete(getProject(), "my-site");
 
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Delete"), Mockito.any(Runnable.class));
-        Assertions.assertEquals("ddev delete --yes --omit-snapshot", commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals("ddev delete --yes --omit-snapshot my-site", commandLine.getValue().getCommandLineString());
+    }
+
+    @Test
+    void deleteRejectsUnsafeProjectNames() {
+        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
+        final Project project = getProject();
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, ""));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, "  "));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, "--all"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, "site one"));
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @Test
@@ -172,6 +184,9 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
     @Test
     void importAndExportDatabase() throws InterruptedException {
+        final State state = this.stateManager.getState();
+        Mockito.when(state.getDdevVersion()).thenReturn(new Version("v1.25.4"));
+
         this.assertRunsAndRefreshesDescription(
                 ddevRunner -> ddevRunner.importDatabase(getProject(), "/tmp/dump.sql.gz"),
                 "ddev import-db --file=/tmp/dump.sql.gz",
@@ -180,9 +195,33 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
         Mockito.reset(this.runner);
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --gzip=false --file=/tmp/out.sql", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
         new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql.gz");
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals("ddev export-db --gzip --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
+        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
+        final Project project = getProject();
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.exportDatabase(project, "/tmp/backup.gz"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.exportDatabase(project, "/tmp/backup.sql.zst"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.importDatabase(project, "/tmp/backup.gz"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.importDatabase(project, "/tmp/backup.sql.zst"));
+        Mockito.verifyNoInteractions(this.runner);
+
+        Mockito.when(state.getDdevVersion()).thenReturn(new Version("v1.25.6"));
+        ddevRunner.exportDatabase(project, "/tmp/out.sql.zst");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --compression=zstd --file=/tmp/out.sql.zst", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
+        ddevRunner.exportDatabase(project, "/tmp/out.sql");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --compression=none --file=/tmp/out.sql", commandLine.getValue().getCommandLineString());
     }
 
     @Test

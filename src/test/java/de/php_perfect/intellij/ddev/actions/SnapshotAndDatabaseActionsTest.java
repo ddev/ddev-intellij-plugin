@@ -32,6 +32,7 @@ import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Snapshot;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -312,33 +313,54 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void exportDatabaseActionDelegatesChosenFileToRunnerAndIgnoresCancel() {
+    void exportDatabaseActionDelegatesChosenFileToRunnerAndRejectsUnsafeExtensions() {
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDdevVersion()).thenReturn(new Version("v1.25.6"));
+
         final FileChooserFactory factory = Mockito.mock(FileChooserFactory.class);
         final FileSaverDialog dialog = Mockito.mock(FileSaverDialog.class);
-        final File target = this.tempDir.resolve("export.sql.gz").toFile();
+        final File validTarget = this.tempDir.resolve("export.sql.gz").toFile();
+        final File unsafeTarget = this.tempDir.resolve("backup.gz").toFile();
         Mockito.when(factory.createSaveFileDialog(Mockito.any(FileSaverDescriptor.class), Mockito.eq(getProject())))
                 .thenReturn(dialog);
-        Mockito.when(dialog.save((Path) null, "db.sql.gz")).thenReturn(new VirtualFileWrapper(target), (VirtualFileWrapper) null);
+        Mockito.when(dialog.save((Path) null, "db.sql.gz")).thenReturn(
+                new VirtualFileWrapper(validTarget),
+                new VirtualFileWrapper(unsafeTarget),
+                (VirtualFileWrapper) null
+        );
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), FileChooserFactory.class, factory, getTestRootDisposable());
 
         final DdevExportDatabaseAction action = new DdevExportDatabaseAction();
         action.actionPerformed(event(action));
-        Mockito.verify(this.runner).exportDatabase(getProject(), target.getAbsolutePath());
+        Mockito.verify(this.runner).exportDatabase(getProject(), validTarget.getAbsolutePath());
 
         Mockito.reset(this.runner);
+        final List<String> errors = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            errors.add(message);
+            return Messages.OK;
+        });
+        action.actionPerformed(event(action));
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(errors).singleElement().asString().contains(".sql.gz");
+
         action.actionPerformed(event(action));
         Mockito.verifyNoInteractions(this.runner);
     }
 
     @Test
-    void importDatabaseActionChoosesFileAndHandlesCancel() {
+    void importDatabaseActionChoosesFileRejectsUnsafeExtensionsAndHandlesCancel() {
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(state.getDdevVersion()).thenReturn(new Version("v1.25.6"));
+
         final FileChooserFactory factory = Mockito.mock(FileChooserFactory.class);
         final FileChooserDialog dialog = Mockito.mock(FileChooserDialog.class);
         final VirtualFile dumpFile = new LightVirtualFile("dump.sql.gz", "");
+        final VirtualFile unsafeFile = new LightVirtualFile("backup.gz", "");
         Mockito.when(factory.createFileChooser(Mockito.any(FileChooserDescriptor.class), Mockito.eq(getProject()), Mockito.isNull()))
                 .thenReturn(dialog);
         Mockito.when(dialog.choose(Mockito.eq(getProject()), Mockito.any(VirtualFile[].class)))
-                .thenReturn(new VirtualFile[]{dumpFile}, VirtualFile.EMPTY_ARRAY);
+                .thenReturn(new VirtualFile[]{dumpFile}, new VirtualFile[]{unsafeFile}, VirtualFile.EMPTY_ARRAY);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), FileChooserFactory.class, factory, getTestRootDisposable());
         TestDialogManager.setTestDialog(TestDialog.YES);
 
@@ -347,6 +369,15 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         Mockito.verify(this.runner).importDatabase(getProject(), dumpFile.getPath());
 
         Mockito.reset(this.runner);
+        final List<String> errors = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            errors.add(message);
+            return Messages.YES;
+        });
+        action.actionPerformed(event(action));
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(errors).singleElement().asString().contains("not recognized by DDEV import-db");
+
         action.actionPerformed(event(action));
         Mockito.verifyNoInteractions(this.runner);
     }
@@ -553,20 +584,56 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         final var runningState = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(runningState.getDescription()).thenReturn(null);
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+        assertThat(new DdevDeleteAction().isActive(getProject())).isTrue();
+    }
 
-        TestDialogManager.setTestDialog(TestDialog.YES);
-        DdevDeleteAction.confirmAndDelete(getProject());
-        Mockito.verify(this.runner).delete(getProject());
+    @Test
+    void deleteActionResolvesCurrentProjectBeforeConfirmationAndBindsTarget() throws Exception {
+        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        // Cached state still has the stale name "project-a", while live `ddev describe` reports "project-b".
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().name("project-a").status(Description.Status.RUNNING).build());
+        Mockito.when(this.ddev.describe("ddev", getProject())).thenReturn(Description.builder().name("project-b").status(Description.Status.RUNNING).build());
 
+        final List<String> dialogMessages = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            dialogMessages.add(message);
+            return Messages.NO;
+        });
+
+        final DdevDeleteAction action = new DdevDeleteAction();
+        action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        assertThat(dialogMessages).singleElement().asString().contains("project-b").doesNotContain("project-a");
+        Mockito.verifyNoInteractions(this.runner);
+
+        dialogMessages.clear();
+        TestDialogManager.setTestDialog(message -> {
+            dialogMessages.add(message);
+            return Messages.YES;
+        });
+        action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        assertThat(dialogMessages).singleElement().asString().contains("project-b");
+        Mockito.verify(this.runner).delete(getProject(), "project-b");
+
+        // When live resolution fails or returns an unsafe name, delete aborts without calling the runner.
         Mockito.reset(this.runner);
-        Mockito.when(runningState.getDescription()).thenReturn(Description.builder().name("my-site").build());
-        DdevDeleteAction.confirmAndDelete(getProject());
-        Mockito.verify(this.runner).delete(getProject());
+        dialogMessages.clear();
+        Mockito.when(this.ddev.describe("ddev", getProject())).thenThrow(new CommandFailedException("broken config"));
+        action.actionPerformed(event(action));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(dialogMessages).singleElement().asString().contains("Could not determine the current DDEV project name");
 
-        Mockito.reset(this.runner);
-        Mockito.when(runningState.getDescription()).thenReturn(Description.builder().build());
-        DdevDeleteAction.confirmAndDelete(getProject());
-        Mockito.verify(this.runner).delete(getProject());
+        assertThat(DdevDeleteAction.resolveCurrentProjectName(getProject(), "ddev")).isNull();
+        Mockito.doReturn(Description.builder().name("--all").build()).when(this.ddev).describe("ddev", getProject());
+        assertThat(DdevDeleteAction.resolveCurrentProjectName(getProject(), "ddev")).isNull();
+        Mockito.doReturn(Description.builder().name("   ").build()).when(this.ddev).describe("ddev", getProject());
+        assertThat(DdevDeleteAction.resolveCurrentProjectName(getProject(), "ddev")).isNull();
+
+        Mockito.when(state.getDdevBinary()).thenReturn("  ");
+        action.actionPerformed(event(action));
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @Test

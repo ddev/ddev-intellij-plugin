@@ -8,8 +8,10 @@ import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.DatabaseDumpFormat;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
+import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.function.BinaryOperator;
@@ -34,6 +36,14 @@ public final class DdevImportDatabaseAction extends DdevDatabaseAction {
 
     static void confirmAndImport(@NotNull Project project, @NotNull String filePath, boolean wslProject,
                                  @NotNull BinaryOperator<String> pathMapper) {
+        if (!DatabaseDumpFormat.isSupportedImportFile(filePath, DdevStateManager.getInstance(project).getState().getDdevVersion())) {
+            Messages.showErrorDialog(
+                    project,
+                    DdevIntegrationBundle.message("database.unsupportedImportFile"),
+                    DdevIntegrationBundle.message("dialog.importDatabase.title")
+            );
+            return;
+        }
         if (!wslProject) {
             showImportConfirmation(project, filePath);
             return;

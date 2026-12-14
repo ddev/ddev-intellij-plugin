@@ -66,14 +66,15 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     @Override
-    public void delete(@NotNull Project project) {
+    public void delete(@NotNull Project project, @NotNull String projectName) {
+        requireProjectName(projectName);
         final String title = DdevIntegrationBundle.message("ddev.run.delete");
         // Override DDEV's global omit_snapshot_on_delete so the command matches the confirmation message.
         final String snapshotFlag = DdevSettingsState.getInstance(project).omitSnapshotOnDelete
                 ? FLAG_OMIT_SNAPSHOT
                 : FLAG_OMIT_SNAPSHOT + "=false";
         final GeneralCommandLine commandLine = this.createCommandLine("delete", project)
-                .withParameters(FLAG_YES, snapshotFlag);
+                .withParameters(FLAG_YES, snapshotFlag, projectName);
 
         Runner.getInstance(project).run(commandLine, title, () -> this.updateDescription(project));
     }
@@ -133,6 +134,10 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void importDatabase(@NotNull Project project, @NotNull String filePath) {
+        final State state = DdevStateManager.getInstance(project).getState();
+        if (!DatabaseDumpFormat.isSupportedImportFile(filePath, state.getDdevVersion())) {
+            throw new IllegalArgumentException("Unsupported database import file: " + filePath);
+        }
         final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
         resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
                 commandPath -> Runner.getInstance(project).run(
@@ -144,12 +149,23 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void exportDatabase(@NotNull Project project, @NotNull String filePath) {
+        final State state = DdevStateManager.getInstance(project).getState();
+        final String compressionFlag = DatabaseDumpFormat.exportCompressionFlag(filePath, state.getDdevVersion());
+        if (compressionFlag == null) {
+            throw new IllegalArgumentException("Unsupported database export file: " + filePath);
+        }
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
         resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
                 commandPath -> Runner.getInstance(project).run(
-                        this.createCommandLine("export-db", project).withParameters("--file=" + commandPath),
+                        this.createCommandLine("export-db", project).withParameters(compressionFlag, "--file=" + commandPath),
                         title
                 ));
+    }
+
+    private static void requireProjectName(@NotNull String projectName) {
+        if (projectName.isBlank() || projectName.startsWith("-") || projectName.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalArgumentException("Unsafe DDEV project name: " + projectName);
+        }
     }
 
     private static void requireSnapshotName(@NotNull String snapshotName) {
