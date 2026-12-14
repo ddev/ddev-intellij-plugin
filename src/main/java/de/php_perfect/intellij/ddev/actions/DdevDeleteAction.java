@@ -16,7 +16,7 @@ public final class DdevDeleteAction extends DdevRunAction {
         confirmAndDelete(project);
     }
 
-    public static void confirmAndDelete(@NotNull Project project) {
+    static void confirmAndDelete(@NotNull Project project) {
         final Description description = DdevStateManager.getInstance(project).getState().getDescription();
         final String name = description != null && description.getName() != null ? description.getName() : project.getName();
         final String title = DdevIntegrationBundle.message("dialog.delete.confirm.title");
@@ -25,7 +25,7 @@ public final class DdevDeleteAction extends DdevRunAction {
         }
     }
 
-    public static @NotNull String confirmMessage(@NotNull Project project, @NotNull String projectName) {
+    static @NotNull String confirmMessage(@NotNull Project project, @NotNull String projectName) {
         if (DdevSettingsState.getInstance(project).omitSnapshotOnDelete) {
             return DdevIntegrationBundle.message("dialog.delete.confirm.message.omitSnapshot", projectName);
         }
