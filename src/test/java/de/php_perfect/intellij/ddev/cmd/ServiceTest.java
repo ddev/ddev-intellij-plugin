@@ -74,4 +74,25 @@ final class ServiceTest {
             assertThat(description.getServices().get("mailpit").getPreferredUrl()).isEqualTo("http://demo.test:8025");
         }
     }
+
+    @Test
+    void terminalAvailabilityAndEqualityReflectServiceStatus() throws Exception {
+        final Description description = new JsonParserImpl().parse("""
+                {"raw":{"services":{
+                "running":{"full_name":"ddev-site-web","status":"running"},
+                "blank":{"full_name":"ddev-site-web","status":" "},
+                "omitted":{"full_name":"ddev-site-web"},
+                "stopped":{"full_name":"ddev-site-web","status":"stopped"}}}}
+                """.replace("\n", ""), Description.class);
+        final var services = description.getServices();
+
+        assertThat(services.get("running").isTerminalAvailable()).isTrue();
+        assertThat(services.get("blank").isTerminalAvailable()).isTrue();
+        assertThat(services.get("omitted").isTerminalAvailable()).isTrue();
+        assertThat(services.get("stopped").isTerminalAvailable()).isFalse();
+
+        assertThat(services.get("running")).isNotEqualTo(services.get("stopped"));
+        assertThat(services.get("omitted")).isEqualTo(new Service("ddev-site-web", null, null));
+        assertThat(services.get("omitted").hashCode()).isEqualTo(new Service("ddev-site-web", null, null).hashCode());
+    }
 }
