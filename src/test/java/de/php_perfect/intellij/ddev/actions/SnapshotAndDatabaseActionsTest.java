@@ -394,8 +394,8 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
         final List<Snapshot> loaded = SnapshotChooser.loadSnapshots(getProject(), "ddev", true);
         assertThat(loaded).hasSize(6);
-        assertThat(loaded.getFirst()).isEqualTo(isoDate);
-        assertThat(loaded.subList(4, 6)).containsExactlyInAnyOrder(nullDateA, nullDateB);
+        assertThat(loaded.subList(0, 3)).containsExactly(isoDate, rawDateNew, rawDateOld);
+        assertThat(loaded.subList(3, 6)).containsExactlyInAnyOrder(nullDateA, nullDateB, blankLabelAndPath);
 
         assertThat(SnapshotChooser.formatEntry(nullDateA)).isEqualTo("null-a");
         assertThat(SnapshotChooser.formatEntry(blankLabelAndPath)).isEqualTo("plain");
@@ -431,6 +431,24 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         // Invalid snapshot targets are ignored safely.
         callbackCaptor.getValue().consume(new Snapshot("--latest", null));
         Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void snapshotChooserSortsOffsetTimestampsAndUnparseableDatesTransitively() throws Exception {
+        final Snapshot earlierUtcHigherClock = new Snapshot("offset", "2026-01-01T10:00:00+02:00");
+        final Snapshot laterUtcLowerClock = new Snapshot("utc", "2026-01-01T09:00:00Z");
+        final Snapshot unparseableBetween = new Snapshot("raw", "2026-01-01T09:30");
+        final Snapshot blank = new Snapshot("blank", "   ");
+
+        for (List<Snapshot> input : List.of(
+                List.of(earlierUtcHigherClock, laterUtcLowerClock, unparseableBetween, blank),
+                List.of(unparseableBetween, blank, earlierUtcHigherClock, laterUtcLowerClock),
+                List.of(blank, unparseableBetween, laterUtcLowerClock, earlierUtcHigherClock)
+        )) {
+            Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(input);
+            assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", true))
+                    .containsExactly(laterUtcLowerClock, earlierUtcHigherClock, unparseableBetween, blank);
+        }
     }
 
     @Test

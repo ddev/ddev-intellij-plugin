@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.dbmanager;
 
 import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
@@ -107,7 +108,7 @@ public final class DatabaseOpener {
         }
 
         final String name = description.getName();
-        if (!offerInstall || name == null) {
+        if (service != null || !offerInstall || name == null) {
             notifyOpenFailed(project, manager);
             return;
         }
@@ -133,7 +134,7 @@ public final class DatabaseOpener {
                     runner.restart(project, () -> openAddOnInBackground(project, manager, false, urlOpener));
                 }
             });
-        });
+        }, ModalityState.nonModal());
     }
 
     private static void notifyOpenFailed(@NotNull Project project, @NotNull DatabaseManager manager) {

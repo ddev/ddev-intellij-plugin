@@ -146,8 +146,8 @@ public final class SnapshotChooser {
     }
 
     private static int compareCreatedDescending(@NotNull Snapshot first, @NotNull Snapshot second) {
-        final String a = first.created();
-        final String b = second.created();
+        final String a = normalizeCreated(first.created());
+        final String b = normalizeCreated(second.created());
         if (a == null && b == null) {
             return 0;
         }
@@ -162,7 +162,17 @@ public final class SnapshotChooser {
         if (instantA != null && instantB != null) {
             return instantB.compareTo(instantA);
         }
+        if (instantA != null) {
+            return -1;
+        }
+        if (instantB != null) {
+            return 1;
+        }
         return b.compareTo(a);
+    }
+
+    private static @Nullable String normalizeCreated(@Nullable String created) {
+        return created == null || created.isBlank() ? null : created;
     }
 
     private static @Nullable Instant parseInstant(@NotNull String value) {

@@ -223,14 +223,27 @@ final class DatabaseOpenerTest extends BasePlatformTestCase {
         DatabaseOpener.open(getProject());
         Mockito.verify(popup).showCenteredInCurrentWindow(getProject());
 
-        // Service exists without usable URL and description has no project name -> notifies failure.
+        // Service already exists without usable URL (even with project name & offerInstall=true) -> notifies failure, does not prompt to install.
+        TestDialogManager.setTestDialog(TestDialog.YES);
         Mockito.when(this.ddev.describe(Mockito.anyString(), Mockito.eq(getProject())))
                 .thenReturn(Description.builder()
+                        .name("my-site")
                         .services(Map.of("phpmyadmin", new Service("ddev-phpmyadmin", null, null)))
                         .build());
         DatabaseOpener.openAddOn(getProject(), DatabaseManager.PHPMYADMIN, true, url -> {
         });
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         Mockito.verify(this.notifier).notifyOpenDatabaseFailed(DatabaseManager.PHPMYADMIN.label());
+        Mockito.verifyNoInteractions(this.runner);
+
+        // Missing service and missing project name -> notifies failure instead of prompting to install.
+        Mockito.reset(this.notifier);
+        Mockito.when(this.ddev.describe(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(Description.builder().services(Map.of()).build());
+        DatabaseOpener.openAddOn(getProject(), DatabaseManager.PHPMYADMIN, true, url -> {
+        });
+        Mockito.verify(this.notifier).notifyOpenDatabaseFailed(DatabaseManager.PHPMYADMIN.label());
+        Mockito.verifyNoInteractions(this.runner);
 
         // Missing DDEV binary -> describe returns null and notifies failure.
         Mockito.reset(this.notifier);
