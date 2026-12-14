@@ -24,8 +24,6 @@ public interface DdevNotifier {
 
     void notifySnapshotListFailed();
 
-    void notifyDeleteDdevFolderFailed();
-
     static DdevNotifier getInstance(@NotNull Project project) {
         return project.getService(DdevNotifier.class);
     }

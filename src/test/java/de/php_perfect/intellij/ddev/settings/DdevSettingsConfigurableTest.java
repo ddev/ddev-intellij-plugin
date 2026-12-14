@@ -85,7 +85,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings.autoConfigureNodeJsInterpreter = false;
         this.settings.createSnapshotOnStop = true;
         this.settings.omitSnapshotOnDelete = true;
-        this.settings.deleteDdevFolderOnDelete = true;
 
         this.configurable.reset();
 
@@ -97,8 +96,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.checkbox("NodeJs Interpreter").isSelected());
         Assertions.assertTrue(this.checkbox("Create a database snapshot").isSelected());
         Assertions.assertTrue(this.checkbox("Skip the automatic database snapshot").isSelected());
-        Assertions.assertFalse(this.checkbox("Skip the automatic database snapshot").isEnabled());
-        Assertions.assertTrue(this.checkbox("Delete the project's .ddev").isSelected());
         Assertions.assertFalse(this.configurable.isModified());
     }
 
@@ -118,8 +115,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
                 "PHP Interpreter",
                 "NodeJs Interpreter",
                 "Create a database snapshot",
-                "Skip the automatic database snapshot",
-                "Delete the project's .ddev"
+                "Skip the automatic database snapshot"
         }) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
@@ -141,7 +137,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.checkbox("NodeJs Interpreter").setSelected(false);
         this.checkbox("Create a database snapshot").setSelected(true);
         this.checkbox("Skip the automatic database snapshot").setSelected(true);
-        this.checkbox("Delete the project's .ddev").setSelected(true);
 
         this.configurable.apply();
 
@@ -153,7 +148,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.settings.autoConfigureNodeJsInterpreter);
         Assertions.assertTrue(this.settings.createSnapshotOnStop);
         Assertions.assertTrue(this.settings.omitSnapshotOnDelete);
-        Assertions.assertTrue(this.settings.deleteDdevFolderOnDelete);
         Assertions.assertFalse(this.configurable.isModified());
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));

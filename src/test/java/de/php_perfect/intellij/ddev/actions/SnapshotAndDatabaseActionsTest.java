@@ -450,23 +450,16 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     void deleteConfirmMessageReflectsSettings() {
         final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
         final boolean origOmit = settings.omitSnapshotOnDelete;
-        final boolean origDelete = settings.deleteDdevFolderOnDelete;
         try {
             settings.omitSnapshotOnDelete = false;
-            settings.deleteDdevFolderOnDelete = false;
             assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
                     .contains("database", "snapshot is saved first");
 
             settings.omitSnapshotOnDelete = true;
             assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
                     .contains("database", "without creating a database snapshot");
-
-            settings.deleteDdevFolderOnDelete = true;
-            assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
-                    .contains("database", ".ddev folder", "all snapshots");
         } finally {
             settings.omitSnapshotOnDelete = origOmit;
-            settings.deleteDdevFolderOnDelete = origDelete;
         }
     }
 

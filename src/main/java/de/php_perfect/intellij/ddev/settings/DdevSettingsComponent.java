@@ -32,7 +32,6 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
     private final @NotNull JBCheckBox createSnapshotOnStop = new JBCheckBox(DdevIntegrationBundle.message("settings.createSnapshotOnStop"));
     private final @NotNull JBCheckBox omitSnapshotOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.omitSnapshotOnDelete"));
-    private final @NotNull JBCheckBox deleteDdevFolderOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.deleteDdevFolderOnDelete"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
@@ -120,13 +119,9 @@ public final class DdevSettingsComponent {
         final JPanel snapshotPanel = titledPanel(DdevIntegrationBundle.message("settings.snapshots"));
         this.createSnapshotOnStop.setAlignmentX(Component.LEFT_ALIGNMENT);
         this.omitSnapshotOnDelete.setAlignmentX(Component.LEFT_ALIGNMENT);
-        this.deleteDdevFolderOnDelete.setAlignmentX(Component.LEFT_ALIGNMENT);
-        this.deleteDdevFolderOnDelete.addItemListener(event -> this.updateOmitSnapshotEnabled());
         snapshotPanel.add(this.createSnapshotOnStop);
         snapshotPanel.add(Box.createVerticalStrut(5));
         snapshotPanel.add(this.omitSnapshotOnDelete);
-        snapshotPanel.add(Box.createVerticalStrut(5));
-        snapshotPanel.add(this.deleteDdevFolderOnDelete);
 
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
@@ -253,19 +248,6 @@ public final class DdevSettingsComponent {
 
     public void setOmitSnapshotOnDelete(boolean newStatus) {
         this.omitSnapshotOnDelete.setSelected(newStatus);
-    }
-
-    public boolean getDeleteDdevFolderOnDelete() {
-        return this.deleteDdevFolderOnDelete.isSelected();
-    }
-
-    public void setDeleteDdevFolderOnDelete(boolean newStatus) {
-        this.deleteDdevFolderOnDelete.setSelected(newStatus);
-        this.updateOmitSnapshotEnabled();
-    }
-
-    private void updateOmitSnapshotEnabled() {
-        this.omitSnapshotOnDelete.setEnabled(!this.deleteDdevFolderOnDelete.isSelected());
     }
 
     public @NotNull String getDdevBinary() {

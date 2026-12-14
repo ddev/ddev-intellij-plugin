@@ -151,14 +151,6 @@ public final class DdevNotifierImpl implements DdevNotifier {
         );
     }
 
-    @Override
-    public void notifyDeleteDdevFolderFailed() {
-        this.notifyWarning(
-                DdevIntegrationBundle.message("notification.DeleteDdevFolderFailed.title"),
-                DdevIntegrationBundle.message("notification.DeleteDdevFolderFailed.text")
-        );
-    }
-
     private void notifyWarning(final @NotNull String title, final @NotNull String content) {
         ApplicationManager.getApplication().invokeLater(() -> {
             if (this.project.isDisposed()) {

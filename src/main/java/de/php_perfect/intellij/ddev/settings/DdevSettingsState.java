@@ -18,7 +18,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     public boolean autoConfigureNodeJsInterpreter;
     public boolean createSnapshotOnStop;
     public boolean omitSnapshotOnDelete;
-    public boolean deleteDdevFolderOnDelete;
 
     public DdevSettingsState() {
         // Set default values for new installations
@@ -29,7 +28,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
         this.autoConfigureNodeJsInterpreter = true;
         this.createSnapshotOnStop = false;
         this.omitSnapshotOnDelete = false;
-        this.deleteDdevFolderOnDelete = false;
     }
 
     public static @NotNull DdevSettingsState getInstance(Project project) {

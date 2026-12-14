@@ -8,14 +8,12 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
-import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
-import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
@@ -24,11 +22,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -39,9 +35,6 @@ import java.util.function.Consumer;
 
 final class DdevRunnerImplTest extends BasePlatformTestCase {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
-
-    @TempDir
-    private Path tempDir;
 
     private Runner runner;
     private DdevStateManager stateManager;
@@ -134,98 +127,6 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
         Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), Mockito.any(Runnable.class));
         Assertions.assertEquals("ddev delete --yes --omit-snapshot", commandLine.getValue().getCommandLineString());
-    }
-
-    @Test
-    void deleteRemovesDdevFolderWhenConfigured() throws Exception {
-        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
-        settings.deleteDdevFolderOnDelete = true;
-        final Path ddevDir = Path.of(getProject().getBasePath()).resolve(".ddev");
-        Files.createDirectories(ddevDir);
-        Files.writeString(ddevDir.resolve("config.yaml"), "name: test\n");
-
-        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
-        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
-        final CountDownLatch updated = new CountDownLatch(1);
-        Mockito.doAnswer(invocation -> {
-            updated.countDown();
-            return null;
-        }).when(this.stateManager).updateConfiguration();
-
-        new DdevRunnerImpl().delete(getProject());
-
-        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), onSuccess.capture());
-        Assertions.assertEquals("ddev delete --yes --omit-snapshot", commandLine.getValue().getCommandLineString());
-
-        onSuccess.getValue().run();
-        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
-        Assertions.assertFalse(Files.exists(ddevDir));
-    }
-
-    @Test
-    void deleteDdevFolderHandlesMissingAndNestedDirectories() throws Exception {
-        Assertions.assertFalse(DdevRunnerImpl.deleteDdevFolder(null));
-        Assertions.assertFalse(DdevRunnerImpl.deleteDdevFolder("   "));
-        Assertions.assertFalse(DdevRunnerImpl.deleteDdevFolder(this.tempDir.toString()));
-
-        final Path nested = this.tempDir.resolve(".ddev/db_snapshots");
-        Files.createDirectories(nested);
-        Files.writeString(nested.resolve("snap.sql.gz"), "data");
-
-        Assertions.assertTrue(DdevRunnerImpl.deleteDdevFolder(this.tempDir.toString()));
-        Assertions.assertFalse(Files.exists(this.tempDir.resolve(".ddev")));
-    }
-
-    @Test
-    void deleteNotifiesWhenDdevFolderRemovalFailsAndSkipsNotificationWhenMissing() throws Exception {
-        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
-        settings.deleteDdevFolderOnDelete = true;
-        final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
-        ServiceContainerUtil.replaceService(getProject(), DdevNotifier.class, notifier, getTestRootDisposable());
-
-        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
-        final CountDownLatch missingUpdated = new CountDownLatch(1);
-        Mockito.doAnswer(invocation -> {
-            missingUpdated.countDown();
-            return null;
-        }).when(this.stateManager).updateConfiguration();
-
-        // When .ddev does not exist, delete updates configuration without showing a failure warning.
-        new DdevRunnerImpl().delete(getProject());
-        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.eq("DDEV Delete"), onSuccess.capture());
-        onSuccess.getValue().run();
-        Assertions.assertTrue(missingUpdated.await(10, TimeUnit.SECONDS));
-        Mockito.verifyNoInteractions(notifier);
-
-        if (!SystemInfo.isWindows) {
-            final Path ddevDir = Path.of(getProject().getBasePath()).resolve(".ddev");
-            Files.createDirectories(ddevDir);
-            final Path config = ddevDir.resolve("config.yaml");
-            Files.writeString(config, "name: test\n");
-            if (ddevDir.toFile().setWritable(false)) {
-                try {
-                    Mockito.reset(this.runner);
-                    final CountDownLatch failedUpdated = new CountDownLatch(1);
-                    Mockito.doAnswer(invocation -> {
-                        failedUpdated.countDown();
-                        return null;
-                    }).when(this.stateManager).updateConfiguration();
-
-                    new DdevRunnerImpl().delete(getProject());
-                    Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.eq("DDEV Delete"), onSuccess.capture());
-                    onSuccess.getValue().run();
-                    Assertions.assertTrue(failedUpdated.await(10, TimeUnit.SECONDS));
-                    Mockito.verify(notifier).notifyDeleteDdevFolderFailed();
-                } finally {
-                    ddevDir.toFile().setWritable(true);
-                    Files.deleteIfExists(config);
-                    Files.deleteIfExists(ddevDir);
-                }
-            } else {
-                Files.deleteIfExists(config);
-                Files.deleteIfExists(ddevDir);
-            }
-        }
     }
 
     @Test

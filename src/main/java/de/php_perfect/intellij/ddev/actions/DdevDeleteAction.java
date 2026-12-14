@@ -26,11 +26,7 @@ public final class DdevDeleteAction extends DdevRunAction {
     }
 
     public static @NotNull String confirmMessage(@NotNull Project project, @NotNull String projectName) {
-        final DdevSettingsState settings = DdevSettingsState.getInstance(project);
-        if (settings.deleteDdevFolderOnDelete) {
-            return DdevIntegrationBundle.message("dialog.delete.confirm.message.deleteDdev", projectName);
-        }
-        if (settings.omitSnapshotOnDelete) {
+        if (DdevSettingsState.getInstance(project).omitSnapshotOnDelete) {
             return DdevIntegrationBundle.message("dialog.delete.confirm.message.omitSnapshot", projectName);
         }
         return DdevIntegrationBundle.message("dialog.delete.confirm.message", projectName);

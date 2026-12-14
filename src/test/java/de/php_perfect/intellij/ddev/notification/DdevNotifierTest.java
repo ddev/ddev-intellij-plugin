@@ -196,20 +196,6 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertSize(1, notifications);
     }
 
-    @Test
-    void notifyDeleteDdevFolderFailed() {
-        Project project = getProject();
-
-        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
-        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
-
-        new DdevNotifierImpl(project).notifyDeleteDdevFolderFailed();
-
-        this.waitForEventQueue();
-
-        assertSize(1, notificationManager.getNotificationsOfType(Notification.class, project));
-    }
-
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }
