@@ -99,6 +99,25 @@ final class DdevImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void listSnapshotsPreservesWorktreeTargetMetadata() throws CommandFailedException {
+        final String output = "{\"level\":\"info\",\"msg\":\"\",\"raw\":{\"demo\":["
+                + "{\"Name\":\"snap\",\"Label\":\"snap\",\"Path\":\"snap\",\"SourceRoot\":\"/repo/main\",\"Created\":\"2026-07-06T08:15:32+02:00\"},"
+                + "{\"Name\":\"snap\",\"Label\":\"snap (feature)\",\"Path\":\"/repo/feature/.ddev/db_snapshots/snap-mariadb_11.8.gz\",\"SourceRoot\":\"/repo/feature\",\"Created\":\"2026-07-07T08:15:32+02:00\"}"
+                + "]}}";
+        this.executor().addProcessOutput("ddev snapshot --list --json-output", new ProcessOutput(output, "", 0, false, false));
+
+        List<Snapshot> expected = List.of(
+                new Snapshot("snap", "2026-07-06T08:15:32+02:00", "snap", "snap", "/repo/main"),
+                new Snapshot("snap", "2026-07-07T08:15:32+02:00", "snap (feature)", "/repo/feature/.ddev/db_snapshots/snap-mariadb_11.8.gz", "/repo/feature")
+        );
+
+        final List<Snapshot> snapshots = new DdevImpl().listSnapshots("ddev", getProject());
+        Assertions.assertEquals(expected, snapshots);
+        Assertions.assertTrue(snapshots.get(0).isLocal());
+        Assertions.assertFalse(snapshots.get(1).isLocal());
+    }
+
+    @Test
     void listSnapshotsEmpty() throws CommandFailedException, IOException {
         ProcessOutput processOutput = new ProcessOutput(Files.readString(Path.of("src/test/resources/ddev_snapshot_list_empty.json")), "", 0, false, false);
         this.executor().addProcessOutput("ddev snapshot --list --json-output", processOutput);

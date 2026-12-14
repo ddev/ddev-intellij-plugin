@@ -6,6 +6,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.fileChooser.FileChooserFactory;
 import com.intellij.openapi.fileChooser.FileSaverDescriptor;
 import com.intellij.openapi.fileChooser.FileSaverDialog;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.ui.popup.IPopupChooserBuilder;
@@ -26,6 +27,7 @@ import de.php_perfect.intellij.ddev.cmd.Snapshot;
 import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
+import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +37,10 @@ import org.mockito.Mockito;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,7 +57,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
-        this.originalDatabaseManager = DdevSettingsState.getInstance(getProject()).databaseManager;
+        this.originalDatabaseManager = DdevWorkspaceSettings.getInstance(getProject()).databaseManager;
         this.runner = Mockito.mock(DdevRunner.class);
         this.ddev = Mockito.mock(Ddev.class);
         this.notifier = Mockito.mock(DdevNotifier.class);
@@ -66,7 +71,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             TestDialogManager.setTestDialog(TestDialog.DEFAULT);
-            DdevSettingsState.getInstance(getProject()).databaseManager = this.originalDatabaseManager;
+            DdevWorkspaceSettings.getInstance(getProject()).databaseManager = this.originalDatabaseManager;
         } finally {
             super.tearDown();
         }
@@ -135,7 +140,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
 
     @Test
     void openDatabaseActionDelegatesToConfiguredManager() {
-        DdevSettingsState.getInstance(getProject()).databaseManager = DatabaseManager.DBEAVER.label();
+        DdevWorkspaceSettings.getInstance(getProject()).databaseManager = DatabaseManager.DBEAVER.name();
 
         final DdevOpenDatabaseAction action = new DdevOpenDatabaseAction();
         action.actionPerformed(event(action));
@@ -144,9 +149,9 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void snapshotChooserLoadsNewestFirstAndNotifiesOnFailure() throws Exception {
-        final Snapshot older = new Snapshot("older", "2025-01-01T00:00:00Z");
-        final Snapshot newer = new Snapshot("newer", "2026-01-01T00:00:00Z");
+    void snapshotChooserLoadsNewestFirstAcrossOffsetsAndNotifiesOnFailure() throws Exception {
+        final Snapshot older = new Snapshot("older", "2026-01-01T10:00:00+02:00");
+        final Snapshot newer = new Snapshot("newer", "2026-01-01T09:00:00Z");
         Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(older, newer));
 
         assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev")).containsExactly(newer, older);
@@ -155,6 +160,60 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
                 .thenThrow(new CommandFailedException("failed"));
         assertThat(SnapshotChooser.loadSnapshots(getProject(), "broken")).isNull();
         Mockito.verify(this.notifier).notifySnapshotListFailed();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void worktreeSnapshotsRestoreByPathAndAreExcludedFromDeletion() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Snapshot local = new Snapshot("same-name", "2026-01-01T08:00:00Z", "same-name", "same-name", "/repo/main");
+        final Snapshot sibling = new Snapshot(
+                "same-name",
+                "2026-01-02T08:00:00Z",
+                "same-name (feature-branch)",
+                "/repo/feature-branch/.ddev/db_snapshots/same-name-mariadb_11.8.gz",
+                "/repo/feature-branch"
+        );
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(local, sibling));
+
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", true)).containsExactly(sibling, local);
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", false)).containsExactly(local);
+        assertThat(SnapshotChooser.formatEntry(sibling)).startsWith("same-name (feature-branch) · ");
+
+        final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
+        final IPopupChooserBuilder<Snapshot> builder = Mockito.mock(IPopupChooserBuilder.class);
+        final JBPopup popup = Mockito.mock(JBPopup.class);
+        Mockito.when(popupFactory.createPopupChooserBuilder(Mockito.anyList())).thenReturn((IPopupChooserBuilder) builder);
+        Mockito.when(builder.setTitle(Mockito.anyString())).thenReturn(builder);
+        Mockito.when(builder.setRenderer(Mockito.any())).thenReturn(builder);
+        Mockito.when(builder.setNamerForFiltering(Mockito.any())).thenReturn(builder);
+        Mockito.when(builder.setFilterAlwaysVisible(Mockito.anyBoolean())).thenReturn(builder);
+        final ArgumentCaptor<Consumer<Snapshot>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        Mockito.when(builder.setItemChosenCallback(callbackCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.createPopup()).thenReturn(popup);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), JBPopupFactory.class, popupFactory, getTestRootDisposable());
+
+        final DdevRestoreSnapshotAction restoreAction = new DdevRestoreSnapshotAction();
+        restoreAction.actionPerformed(event(restoreAction));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        callbackCaptor.getValue().consume(sibling);
+        Mockito.verify(this.runner).restoreSnapshot(
+                getProject(),
+                "/repo/feature-branch/.ddev/db_snapshots/same-name-mariadb_11.8.gz"
+        );
+
+        final DdevDeleteSnapshotAction deleteAction = new DdevDeleteSnapshotAction();
+        deleteAction.actionPerformed(event(deleteAction));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        // Even if invoked with a sibling snapshot directly, delete refuses to target the local project.
+        callbackCaptor.getValue().consume(sibling);
+        Mockito.verify(this.runner, Mockito.never()).deleteSnapshot(Mockito.any(), Mockito.anyString());
+
+        callbackCaptor.getValue().consume(local);
+        Mockito.verify(this.runner).deleteSnapshot(getProject(), "same-name");
     }
 
     @Test
@@ -253,6 +312,28 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         TestDialogManager.setTestDialog(TestDialog.YES);
         DdevImportDatabaseAction.confirmAndImport(getProject(), "/tmp/dump.sql.gz");
         Mockito.verify(this.runner).importDatabase(getProject(), "/tmp/dump.sql.gz");
+    }
+
+    @Test
+    void importDatabaseRejectsUnmappedWslFileBeforeConfirmation() {
+        final List<String> dialogMessages = new ArrayList<>();
+        final CountDownLatch dialogShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            dialogMessages.add(message);
+            dialogShown.countDown();
+            return Messages.OK;
+        });
+
+        DdevImportDatabaseAction.confirmAndImport(getProject(), "Z:\\unmapped.sql", true, (path, workDir) -> null);
+
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (dialogShown.getCount() > 0 && System.nanoTime() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        }
+        assertThat(dialogShown.getCount()).isZero();
+        assertThat(dialogMessages).hasSize(1);
+        assertThat(dialogMessages.getFirst()).contains("WSL");
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @Test

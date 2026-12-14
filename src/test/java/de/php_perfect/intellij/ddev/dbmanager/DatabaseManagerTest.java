@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.dbmanager;
 
 import com.intellij.execution.wsl.WslPath;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -8,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 final class DatabaseManagerTest {
     @Test
-    void exposesMetadataAndLookupByLabel() {
+    void exposesMetadataAndLookupByNameOrLabel() {
         assertThat(DatabaseManager.IDE.kind()).isEqualTo(DatabaseManager.Kind.IDE);
         assertThat(DatabaseManager.IDE.command()).isNull();
         assertThat(DatabaseManager.IDE.addOn()).isNull();
@@ -22,9 +23,33 @@ final class DatabaseManagerTest {
         assertThat(DatabaseManager.DBEAVER.command()).isEqualTo("dbeaver");
         assertThat(DatabaseManager.DBEAVER.addOn()).isNull();
 
+        assertThat(DatabaseManager.fromValue("PHPMYADMIN")).isEqualTo(DatabaseManager.PHPMYADMIN);
         assertThat(DatabaseManager.fromValue("phpMyAdmin")).isEqualTo(DatabaseManager.PHPMYADMIN);
         assertThat(DatabaseManager.fromValue("Unknown")).isNull();
+        assertThat(DatabaseManager.fromValue("")).isNull();
         assertThat(DatabaseManager.fromValue(null)).isNull();
+    }
+
+    @Test
+    void excludesMysqlOnlyManagersForPostgreSql() {
+        assertThat(DatabaseManager.PHPMYADMIN.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isFalse();
+        assertThat(DatabaseManager.SEQUEL_ACE.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isFalse();
+        assertThat(DatabaseManager.QUERIOUS.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isFalse();
+
+        assertThat(DatabaseManager.IDE.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isTrue();
+        assertThat(DatabaseManager.ADMINER.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isTrue();
+        assertThat(DatabaseManager.DBEAVER.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isTrue();
+        assertThat(DatabaseManager.TABLEPLUS.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isTrue();
+        assertThat(DatabaseManager.TABLEPRO.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isTrue();
+        assertThat(DatabaseManager.HEIDISQL.supportsDatabase(DatabaseInfo.Type.POSTGRESQL)).isTrue();
+
+        assertThat(DatabaseManager.PHPMYADMIN.supportsDatabase(DatabaseInfo.Type.MYSQL)).isTrue();
+        assertThat(DatabaseManager.PHPMYADMIN.supportsDatabase(DatabaseInfo.Type.MARIADB)).isTrue();
+        assertThat(DatabaseManager.PHPMYADMIN.supportsDatabase(null)).isTrue();
+
+        assertThat(DatabaseManager.available(null, DatabaseInfo.Type.POSTGRESQL))
+                .contains(DatabaseManager.IDE, DatabaseManager.ADMINER, DatabaseManager.DBEAVER)
+                .doesNotContain(DatabaseManager.PHPMYADMIN, DatabaseManager.SEQUEL_ACE, DatabaseManager.QUERIOUS);
     }
 
     @Test

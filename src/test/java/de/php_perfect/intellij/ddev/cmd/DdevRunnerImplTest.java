@@ -5,14 +5,15 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
-import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
@@ -23,7 +24,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
-import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.nio.file.Files;
@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 final class DdevRunnerImplTest extends BasePlatformTestCase {
@@ -231,14 +232,52 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void importAndExportAbortWhenWslPathCannotBeMapped() {
-        TestDialogManager.setTestDialog(TestDialog.OK);
-        try (MockedStatic<WslAware> wsl = Mockito.mockStatic(WslAware.class)) {
-            wsl.when(() -> WslAware.toCommandPath(Mockito.anyString(), Mockito.any())).thenReturn(null);
-            new DdevRunnerImpl().importDatabase(getProject(), "Z:\\unmapped.sql");
-            new DdevRunnerImpl().exportDatabase(getProject(), "Z:\\unmapped.sql");
+    void resolveDatabaseFileMapsWslPathsOffEdtAndAbortsWhenUnmapped() throws InterruptedException {
+        final CountDownLatch mappedLatch = new CountDownLatch(1);
+        final AtomicReference<String> resolved = new AtomicReference<>();
+        final AtomicBoolean mappedOnEdt = new AtomicBoolean(true);
+
+        DdevRunnerImpl.resolveDatabaseFile(
+                getProject(),
+                "C:\\dumps\\db.sql",
+                "DDEV Import Database",
+                true,
+                (path, workDir) -> {
+                    mappedOnEdt.set(ApplicationManager.getApplication().isDispatchThread());
+                    return "/mnt/c/dumps/db.sql";
+                },
+                commandPath -> {
+                    resolved.set(commandPath);
+                    mappedLatch.countDown();
+                }
+        );
+
+        Assertions.assertTrue(mappedLatch.await(10, TimeUnit.SECONDS));
+        Assertions.assertFalse(mappedOnEdt.get());
+        Assertions.assertEquals("/mnt/c/dumps/db.sql", resolved.get());
+
+        final CountDownLatch dialogShown = new CountDownLatch(1);
+        final AtomicBoolean callbackCalled = new AtomicBoolean(false);
+        TestDialogManager.setTestDialog(message -> {
+            dialogShown.countDown();
+            return Messages.OK;
+        });
+
+        DdevRunnerImpl.resolveDatabaseFile(
+                getProject(),
+                "Z:\\unmapped.sql",
+                "DDEV Import Database",
+                true,
+                (path, workDir) -> null,
+                commandPath -> callbackCalled.set(true)
+        );
+
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (dialogShown.getCount() > 0 && System.nanoTime() < deadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         }
-        Mockito.verifyNoInteractions(this.runner);
+        Assertions.assertEquals(0, dialogShown.getCount());
+        Assertions.assertFalse(callbackCalled.get());
     }
 
     @Test

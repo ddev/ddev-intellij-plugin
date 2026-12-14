@@ -196,6 +196,36 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertSize(1, notifications);
     }
 
+    @Test
+    void notifyDeleteDdevFolderFailed() {
+        Project project = getProject();
+
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifyDeleteDdevFolderFailed();
+
+        this.waitForEventQueue();
+
+        assertSize(1, notificationManager.getNotificationsOfType(Notification.class, project));
+    }
+
+    @Test
+    void notifyOpenDatabaseFailed() {
+        Project project = getProject();
+
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        assertEmpty(notificationManager.getNotificationsOfType(Notification.class, project));
+
+        new DdevNotifierImpl(project).notifyOpenDatabaseFailed("phpMyAdmin");
+
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("phpMyAdmin"));
+    }
+
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }

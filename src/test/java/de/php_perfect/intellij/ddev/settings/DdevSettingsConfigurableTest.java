@@ -10,6 +10,8 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
+import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
@@ -88,7 +90,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings.createSnapshotOnStop = true;
         this.settings.omitSnapshotOnDelete = true;
         this.settings.deleteDdevFolderOnDelete = true;
-        this.settings.databaseManager = DatabaseManager.DBEAVER.label();
+        this.workspaceSettings.databaseManager = DatabaseManager.DBEAVER.name();
 
         this.configurable.reset();
 
@@ -100,6 +102,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.checkbox("NodeJs Interpreter").isSelected());
         Assertions.assertTrue(this.checkbox("Create a database snapshot").isSelected());
         Assertions.assertTrue(this.checkbox("Skip the automatic database snapshot").isSelected());
+        Assertions.assertFalse(this.checkbox("Skip the automatic database snapshot").isEnabled());
         Assertions.assertTrue(this.checkbox("Delete the project's .ddev").isSelected());
         Assertions.assertEquals(DatabaseManager.DBEAVER.label(), this.databaseManagerBox().getSelectedItem());
         Assertions.assertFalse(this.configurable.isModified());
@@ -163,10 +166,35 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertTrue(this.settings.createSnapshotOnStop);
         Assertions.assertTrue(this.settings.omitSnapshotOnDelete);
         Assertions.assertTrue(this.settings.deleteDdevFolderOnDelete);
-        Assertions.assertEquals(DatabaseManager.DBEAVER.label(), this.settings.databaseManager);
+        Assertions.assertEquals(DatabaseManager.DBEAVER.name(), this.workspaceSettings.databaseManager);
         Assertions.assertFalse(this.configurable.isModified());
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void unsupportedSavedDatabaseManagerDoesNotMarkFormModifiedAndIsPreservedOnUnrelatedApply() throws Exception {
+        final State postgresState = Mockito.mock(State.class);
+        Mockito.when(postgresState.getDescription()).thenReturn(Description.builder()
+                .status(Description.Status.RUNNING)
+                .databaseInfo(new DatabaseInfo(DatabaseInfo.Type.POSTGRESQL, "16", 5432, "db", "db", "db", "db", 54320))
+                .build());
+        Mockito.when(this.stateManager.getState()).thenReturn(postgresState);
+
+        this.configurable.disposeUIResources();
+        this.panel = this.configurable.createComponent();
+
+        this.workspaceSettings.databaseManager = DatabaseManager.PHPMYADMIN.name();
+        this.configurable.reset();
+
+        Assertions.assertEquals("Ask every time", this.databaseManagerBox().getSelectedItem());
+        Assertions.assertFalse(this.configurable.isModified());
+
+        this.checkbox("Watch DDEV state").setSelected(!this.settings.watchDdev);
+        this.configurable.apply();
+
+        Assertions.assertEquals(DatabaseManager.PHPMYADMIN.name(), this.workspaceSettings.databaseManager);
+        Assertions.assertFalse(this.configurable.isModified());
     }
 
     @Test

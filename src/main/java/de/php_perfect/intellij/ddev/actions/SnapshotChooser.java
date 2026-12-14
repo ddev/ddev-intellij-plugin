@@ -17,13 +17,20 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
-import java.util.Comparator;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Lets the user pick one of the project's database snapshots to restore or delete.
  */
 public final class SnapshotChooser {
+    private static final DateTimeFormatter DISPLAY_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
     private SnapshotChooser() {
     }
 
@@ -36,10 +43,16 @@ public final class SnapshotChooser {
     }
 
     static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary) {
+        return loadSnapshots(project, binary, true);
+    }
+
+    static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary, boolean restore) {
         try {
             return Ddev.getInstance().listSnapshots(binary, project).stream()
-                    .filter(snapshot -> snapshot != null && snapshot.hasUsableName())
-                    .sorted(Comparator.comparing(Snapshot::created, Comparator.nullsLast(Comparator.reverseOrder())))
+                    .filter(snapshot -> snapshot != null && (restore
+                            ? snapshot.hasUsableRestoreTarget()
+                            : snapshot.isLocal() && snapshot.hasUsableName()))
+                    .sorted(SnapshotChooser::compareCreatedDescending)
                     .toList();
         } catch (CommandFailedException exception) {
             DdevNotifier.getInstance(project).notifySnapshotListFailed();
@@ -55,7 +68,7 @@ public final class SnapshotChooser {
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                this.snapshots = loadSnapshots(project, binary);
+                this.snapshots = loadSnapshots(project, binary, restore);
             }
 
             @Override
@@ -82,10 +95,10 @@ public final class SnapshotChooser {
                     @Override
                     public void customize(@NotNull JList<? extends Snapshot> list, Snapshot snapshot, int index,
                                           boolean selected, boolean hasFocus) {
-                        this.setText(snapshot.name() + (snapshot.created() == null ? "" : " · " + snapshot.created()));
+                        this.setText(formatEntry(snapshot));
                     }
                 })
-                .setNamerForFiltering(Snapshot::name)
+                .setNamerForFiltering(snapshot -> Objects.requireNonNullElse(snapshot.displayLabel(), ""))
                 .setFilterAlwaysVisible(true)
                 .setItemChosenCallback(snapshot -> confirm(project, snapshot, restore))
                 .createPopup()
@@ -93,21 +106,70 @@ public final class SnapshotChooser {
     }
 
     private static void confirm(@NotNull Project project, @NotNull Snapshot snapshot, boolean restore) {
-        final String name = snapshot.name();
-        if (!snapshot.hasUsableName() || name == null) {
+        final String target = restore ? snapshot.restoreTarget() : snapshot.name();
+        final boolean valid = restore
+                ? snapshot.hasUsableRestoreTarget()
+                : snapshot.isLocal() && snapshot.hasUsableName();
+        if (!valid || target == null) {
             return;
         }
+        final String display = Objects.requireNonNullElse(snapshot.displayLabel(), target);
         final String title = DdevIntegrationBundle.message(
                 restore ? "snapshot.restore.confirm.title" : "snapshot.delete.confirm.title");
         final String message = DdevIntegrationBundle.message(
-                restore ? "snapshot.restore.confirm.message" : "snapshot.delete.confirm.message", name);
+                restore ? "snapshot.restore.confirm.message" : "snapshot.delete.confirm.message", display);
         if (!MessageDialogBuilder.yesNo(title, message).ask(project)) {
             return;
         }
         if (restore) {
-            DdevRunner.getInstance().restoreSnapshot(project, name);
+            DdevRunner.getInstance().restoreSnapshot(project, target);
         } else {
-            DdevRunner.getInstance().deleteSnapshot(project, name);
+            DdevRunner.getInstance().deleteSnapshot(project, target);
+        }
+    }
+
+    static @NotNull String formatEntry(@NotNull Snapshot snapshot) {
+        final String label = Objects.requireNonNullElse(snapshot.displayLabel(), "");
+        final String created = formatCreated(snapshot.created());
+        return created == null ? label : label + " · " + created;
+    }
+
+    private static @Nullable String formatCreated(@Nullable String created) {
+        if (created == null || created.isBlank()) {
+            return null;
+        }
+        final Instant instant = parseInstant(created);
+        if (instant == null) {
+            return created;
+        }
+        return DISPLAY_DATE_FORMAT.format(instant.atZone(ZoneId.systemDefault()));
+    }
+
+    private static int compareCreatedDescending(@NotNull Snapshot first, @NotNull Snapshot second) {
+        final String a = first.created();
+        final String b = second.created();
+        if (a == null && b == null) {
+            return 0;
+        }
+        if (a == null) {
+            return 1;
+        }
+        if (b == null) {
+            return -1;
+        }
+        final Instant instantA = parseInstant(a);
+        final Instant instantB = parseInstant(b);
+        if (instantA != null && instantB != null) {
+            return instantB.compareTo(instantA);
+        }
+        return b.compareTo(a);
+    }
+
+    private static @Nullable Instant parseInstant(@NotNull String value) {
+        try {
+            return OffsetDateTime.parse(value).toInstant();
+        } catch (DateTimeParseException ignored) {
+            return null;
         }
     }
 }

@@ -3,9 +3,12 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.PtyCommandLine;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -13,6 +16,7 @@ import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
+import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
@@ -29,6 +33,8 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 public final class DdevRunnerImpl implements DdevRunner {
@@ -58,6 +64,9 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void restart(@NotNull Project project, @Nullable Runnable afterSuccess) {
         final String title = DdevIntegrationBundle.message("ddev.run.restart");
         Runner.getInstance(project).runOnSuccess(this.createCommandLine(CMD_RESTART, project), title, () -> {
+            if (project.isDisposed()) {
+                return;
+            }
             this.updateDescription(project);
             if (afterSuccess != null) {
                 afterSuccess.run();
@@ -100,7 +109,10 @@ public final class DdevRunnerImpl implements DdevRunner {
         Runner.getInstance(project).runOnSuccess(commandLine, title, () ->
                 ApplicationManager.getApplication().executeOnPooledThread(() -> {
                     if (deleteDdevFolder) {
-                        deleteDdevFolder(project.getBasePath());
+                        final String basePath = project.getBasePath();
+                        if (hasDdevFolder(basePath) && !deleteDdevFolder(basePath) && !project.isDisposed()) {
+                            DdevNotifier.getInstance(project).notifyDeleteDdevFolderFailed();
+                        }
                         if (!project.isDisposed()) {
                             DdevStateManager.getInstance(project).updateConfiguration();
                         }
@@ -166,26 +178,22 @@ public final class DdevRunnerImpl implements DdevRunner {
     @Override
     public void importDatabase(@NotNull Project project, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
-        final String commandPath = resolveDatabaseFile(project, filePath, title);
-        if (commandPath != null) {
-            Runner.getInstance(project).runOnSuccess(
-                    this.createCommandLine("import-db", project).withParameters("--file=" + commandPath),
-                    title,
-                    () -> this.updateDescription(project)
-            );
-        }
+        resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
+                commandPath -> Runner.getInstance(project).runOnSuccess(
+                        this.createCommandLine("import-db", project).withParameters("--file=" + commandPath),
+                        title,
+                        () -> this.updateDescription(project)
+                ));
     }
 
     @Override
     public void exportDatabase(@NotNull Project project, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
-        final String commandPath = resolveDatabaseFile(project, filePath, title);
-        if (commandPath != null) {
-            Runner.getInstance(project).run(
-                    this.createCommandLine("export-db", project).withParameters("--file=" + commandPath),
-                    title
-            );
-        }
+        resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
+                commandPath -> Runner.getInstance(project).run(
+                        this.createCommandLine("export-db", project).withParameters("--file=" + commandPath),
+                        title
+                ));
     }
 
     @Override
@@ -201,6 +209,9 @@ public final class DdevRunnerImpl implements DdevRunner {
                 this.createCommandLine("add-on", project).withParameters("get", addOnName),
                 title,
                 () -> {
+                    if (project.isDisposed()) {
+                        return;
+                    }
                     this.updateDescription(project);
                     if (afterSuccess != null) {
                         afterSuccess.run();
@@ -215,20 +226,48 @@ public final class DdevRunnerImpl implements DdevRunner {
         }
     }
 
-    private static @Nullable String resolveDatabaseFile(@NotNull Project project, @NotNull String filePath, @NotNull String title) {
-        final String path = WslAware.toCommandPath(filePath, project.getBasePath());
-        if (path == null) {
-            Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), title);
+    static void resolveDatabaseFile(@NotNull Project project, @NotNull String filePath,
+                                    @NotNull String title, boolean wslProject,
+                                    @NotNull BiFunction<String, String, @Nullable String> pathMapper,
+                                    @NotNull Consumer<String> onResolved) {
+        if (!wslProject) {
+            onResolved.accept(filePath);
+            return;
         }
-        return path;
+        final String basePath = project.getBasePath();
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            final String[] mappedPath = new String[1];
+            ProgressManager.getInstance().runProcess(
+                    () -> mappedPath[0] = pathMapper.apply(filePath, basePath),
+                    new EmptyProgressIndicator()
+            );
+            if (project.isDisposed()) {
+                return;
+            }
+            if (mappedPath[0] == null) {
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (!project.isDisposed()) {
+                        Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), title);
+                    }
+                }, ModalityState.nonModal());
+                return;
+            }
+            onResolved.accept(mappedPath[0]);
+        });
+    }
+
+    private static boolean hasDdevFolder(@Nullable String basePath) {
+        if (basePath == null || basePath.isBlank()) {
+            return false;
+        }
+        return Files.isDirectory(Path.of(basePath).resolve(".ddev"), LinkOption.NOFOLLOW_LINKS);
     }
 
     static boolean deleteDdevFolder(@Nullable String basePath) {
         if (basePath == null || basePath.isBlank()) {
             return false;
         }
-        final Path root = Path.of(basePath);
-        final Path ddevDirectory = root.resolve(".ddev");
+        final Path ddevDirectory = Path.of(basePath).resolve(".ddev");
         if (!Files.isDirectory(ddevDirectory, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
@@ -236,11 +275,12 @@ public final class DdevRunnerImpl implements DdevRunner {
             for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
                 Files.delete(path);
             }
-            LocalFileSystem.getInstance().refreshAndFindFileByNioFile(root);
             return true;
         } catch (IOException exception) {
             LOG.warn("Unable to delete .ddev directory in " + basePath, exception);
             return false;
+        } finally {
+            LocalFileSystem.getInstance().refreshNioFiles(List.of(ddevDirectory), true, true, null);
         }
     }
 
@@ -253,11 +293,19 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     private void updateDescription(Project project) {
-        ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).updateDescription());
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (!project.isDisposed()) {
+                DdevStateManager.getInstance(project).updateDescription();
+            }
+        });
     }
 
     private void updateConfiguration(Project project) {
-        ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).updateConfiguration());
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (!project.isDisposed()) {
+                DdevStateManager.getInstance(project).updateConfiguration();
+            }
+        });
     }
 
     private @NotNull GeneralCommandLine buildConfigCommandLine(@NotNull Project project) {

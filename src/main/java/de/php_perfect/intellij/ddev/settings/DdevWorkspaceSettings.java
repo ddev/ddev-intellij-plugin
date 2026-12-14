@@ -14,14 +14,16 @@ import java.util.List;
 
 /**
  * Project-local settings stored in {@code workspace.xml} (never shared via VCS).
- * Security-sensitive settings such as a custom DDEV executable path and terminal-exposed commands
- * live here so a repository cannot shadow a teammate's host binaries.
+ * Machine-local and security-sensitive settings such as a custom DDEV executable path,
+ * terminal-exposed commands, and preferred database manager live here so a repository
+ * cannot shadow a teammate's host binaries or OS-specific tools.
  */
 @State(name = "de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings", storages = @Storage(StoragePathMacros.WORKSPACE_FILE))
 @Service(Service.Level.PROJECT)
 public final class DdevWorkspaceSettings implements PersistentStateComponent<DdevWorkspaceSettings> {
     public @NotNull String ddevBinary = "";
     public @NotNull List<String> exposedCommands = new ArrayList<>();
+    public @NotNull String databaseManager = "";
 
     public static @NotNull DdevWorkspaceSettings getInstance(@NotNull Project project) {
         return project.getService(DdevWorkspaceSettings.class);
@@ -40,6 +42,9 @@ public final class DdevWorkspaceSettings implements PersistentStateComponent<Dde
         }
         if (this.exposedCommands == null) {
             this.exposedCommands = new ArrayList<>();
+        }
+        if (this.databaseManager == null) {
+            this.databaseManager = "";
         }
     }
 }

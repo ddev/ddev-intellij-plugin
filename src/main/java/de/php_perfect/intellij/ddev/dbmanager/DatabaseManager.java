@@ -2,6 +2,7 @@ package de.php_perfect.intellij.ddev.dbmanager;
 
 import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.util.SystemInfo;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -65,7 +66,24 @@ public enum DatabaseManager {
         return this.label;
     }
 
+    public boolean supportsDatabase(@Nullable DatabaseInfo.Type databaseType) {
+        if (databaseType == null) {
+            return true;
+        }
+        return switch (this) {
+            case PHPMYADMIN, SEQUEL_ACE, QUERIOUS -> databaseType != DatabaseInfo.Type.POSTGRESQL;
+            default -> true;
+        };
+    }
+
     public boolean isSupported(@Nullable String workingDirectory) {
+        return isSupported(workingDirectory, null);
+    }
+
+    public boolean isSupported(@Nullable String workingDirectory, @Nullable DatabaseInfo.Type databaseType) {
+        if (!supportsDatabase(databaseType)) {
+            return false;
+        }
         return switch (this) {
             case TABLEPRO, SEQUEL_ACE, QUERIOUS -> SystemInfo.isMac;
             case TABLEPLUS -> supportsTablePlus(SystemInfo.isMac, workingDirectory,
@@ -81,13 +99,24 @@ public enum DatabaseManager {
     }
 
     public static @NotNull List<DatabaseManager> available(@Nullable String workingDirectory) {
-        return Arrays.stream(values()).filter(manager -> manager.isSupported(workingDirectory)).toList();
+        return available(workingDirectory, null);
+    }
+
+    public static @NotNull List<DatabaseManager> available(@Nullable String workingDirectory,
+                                                           @Nullable DatabaseInfo.Type databaseType) {
+        return Arrays.stream(values()).filter(manager -> manager.isSupported(workingDirectory, databaseType)).toList();
     }
 
     /**
-     * Returns the manager stored under {@code value}, or {@code null} when none is configured.
+     * Returns the manager stored under {@code value} (enum name or display label), or {@code null} when none is configured.
      */
     public static @Nullable DatabaseManager fromValue(@Nullable String value) {
-        return Arrays.stream(values()).filter(manager -> manager.label.equals(value)).findFirst().orElse(null);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return Arrays.stream(values())
+                .filter(manager -> manager.name().equals(value) || manager.label.equals(value))
+                .findFirst()
+                .orElse(null);
     }
 }

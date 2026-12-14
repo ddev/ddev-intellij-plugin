@@ -19,7 +19,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     public boolean createSnapshotOnStop;
     public boolean omitSnapshotOnDelete;
     public boolean deleteDdevFolderOnDelete;
-    public @NotNull String databaseManager;
 
     public DdevSettingsState() {
         // Set default values for new installations
@@ -31,7 +30,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
         this.createSnapshotOnStop = false;
         this.omitSnapshotOnDelete = false;
         this.deleteDdevFolderOnDelete = false;
-        this.databaseManager = "";
     }
 
     public static @NotNull DdevSettingsState getInstance(Project project) {

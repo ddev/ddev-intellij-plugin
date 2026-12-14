@@ -145,13 +145,37 @@ public final class DdevNotifierImpl implements DdevNotifier {
 
     @Override
     public void notifySnapshotListFailed() {
-        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
-                .getNotificationGroup(NON_STICKY)
-                .createNotification(
-                        DdevIntegrationBundle.message("notification.SnapshotListFailed.title"),
-                        DdevIntegrationBundle.message("notification.SnapshotListFailed.text"),
-                        NotificationType.WARNING
-                )
-                .notify(this.project), ModalityState.nonModal());
+        this.notifyWarning(
+                DdevIntegrationBundle.message("notification.SnapshotListFailed.title"),
+                DdevIntegrationBundle.message("notification.SnapshotListFailed.text")
+        );
+    }
+
+    @Override
+    public void notifyDeleteDdevFolderFailed() {
+        this.notifyWarning(
+                DdevIntegrationBundle.message("notification.DeleteDdevFolderFailed.title"),
+                DdevIntegrationBundle.message("notification.DeleteDdevFolderFailed.text")
+        );
+    }
+
+    @Override
+    public void notifyOpenDatabaseFailed(final @NotNull String managerName) {
+        this.notifyWarning(
+                DdevIntegrationBundle.message("notification.OpenDatabaseFailed.title", managerName),
+                DdevIntegrationBundle.message("notification.OpenDatabaseFailed.text", managerName)
+        );
+    }
+
+    private void notifyWarning(final @NotNull String title, final @NotNull String content) {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
+            NotificationGroupManager.getInstance()
+                    .getNotificationGroup(NON_STICKY)
+                    .createNotification(title, content, NotificationType.WARNING)
+                    .notify(this.project);
+        }, ModalityState.nonModal());
     }
 }

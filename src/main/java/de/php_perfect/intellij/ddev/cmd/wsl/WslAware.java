@@ -35,15 +35,21 @@ public class WslAware {
         }
     }
 
+    public static boolean isWslPath(@Nullable String path) {
+        return path != null && WslPath.parseWindowsUncPath(path) != null;
+    }
+
     /**
      * Maps a host file path into the WSL distribution of {@code workingDirectory} when needed.
      * Returns {@code null} if the project is inside WSL and the path cannot be addressed from that distribution.
      */
     public static @Nullable String toCommandPath(@NotNull String path, @Nullable String workingDirectory) {
-        final WSLDistribution distribution = workingDirectory == null ? null
-                : WslPath.getDistributionByWindowsUncPath(workingDirectory);
+        if (!isWslPath(workingDirectory)) {
+            return path;
+        }
+        final WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(workingDirectory);
         if (distribution == null) {
-            return workingDirectory != null && WslPath.parseWindowsUncPath(workingDirectory) != null ? null : path;
+            return null;
         }
         try {
             final String wslPath = distribution.getWslPath(Path.of(path));

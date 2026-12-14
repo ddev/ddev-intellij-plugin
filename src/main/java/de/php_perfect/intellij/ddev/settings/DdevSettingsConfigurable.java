@@ -60,7 +60,8 @@ public final class DdevSettingsConfigurable implements Configurable {
         modified |= this.ddevSettingsComponent.getCreateSnapshotOnStop() != settings.createSnapshotOnStop;
         modified |= this.ddevSettingsComponent.getOmitSnapshotOnDelete() != settings.omitSnapshotOnDelete;
         modified |= this.ddevSettingsComponent.getDeleteDdevFolderOnDelete() != settings.deleteDdevFolderOnDelete;
-        modified |= !this.ddevSettingsComponent.getDatabaseManager().equals(settings.databaseManager);
+        modified |= !this.ddevSettingsComponent.getDatabaseManager().equals(
+                this.ddevSettingsComponent.normalizeDatabaseManager(workspaceSettings.databaseManager));
 
         return modified;
     }
@@ -90,7 +91,11 @@ public final class DdevSettingsConfigurable implements Configurable {
         settings.createSnapshotOnStop = this.ddevSettingsComponent.getCreateSnapshotOnStop();
         settings.omitSnapshotOnDelete = this.ddevSettingsComponent.getOmitSnapshotOnDelete();
         settings.deleteDdevFolderOnDelete = this.ddevSettingsComponent.getDeleteDdevFolderOnDelete();
-        settings.databaseManager = this.ddevSettingsComponent.getDatabaseManager();
+        final String selectedDatabaseManager = this.ddevSettingsComponent.getDatabaseManager();
+        if (!selectedDatabaseManager.equals(
+                this.ddevSettingsComponent.normalizeDatabaseManager(workspaceSettings.databaseManager))) {
+            workspaceSettings.databaseManager = selectedDatabaseManager;
+        }
 
         StateWatcher.getInstance(this.project).stopWatching();
         ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(this.project).reinitialize());
@@ -127,7 +132,7 @@ public final class DdevSettingsConfigurable implements Configurable {
         this.ddevSettingsComponent.setCreateSnapshotOnStop(settings.createSnapshotOnStop);
         this.ddevSettingsComponent.setOmitSnapshotOnDelete(settings.omitSnapshotOnDelete);
         this.ddevSettingsComponent.setDeleteDdevFolderOnDelete(settings.deleteDdevFolderOnDelete);
-        this.ddevSettingsComponent.setDatabaseManager(settings.databaseManager);
+        this.ddevSettingsComponent.setDatabaseManager(workspaceSettings.databaseManager);
     }
 
     @Override
