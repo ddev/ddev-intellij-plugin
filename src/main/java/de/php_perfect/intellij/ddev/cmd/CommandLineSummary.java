@@ -17,6 +17,8 @@ public final class CommandLineSummary {
             "poweroff", "delete", "share", "config"
     );
 
+    private static final Set<String> WINDOWS_EXTENSIONS = Set.of(".exe", ".cmd", ".bat", ".com");
+
     private CommandLineSummary() {
     }
 
@@ -31,6 +33,11 @@ public final class CommandLineSummary {
     private static @NotNull String baseCommandName(@NotNull String path) {
         final int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
         final String name = (slash >= 0 ? path.substring(slash + 1) : path).toLowerCase(Locale.ROOT);
-        return name.endsWith(".exe") ? name.substring(0, name.length() - 4) : name;
+        for (String extension : WINDOWS_EXTENSIONS) {
+            if (name.endsWith(extension)) {
+                return name.substring(0, name.length() - extension.length());
+            }
+        }
+        return name;
     }
 }

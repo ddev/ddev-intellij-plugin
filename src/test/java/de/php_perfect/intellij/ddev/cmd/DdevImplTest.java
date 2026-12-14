@@ -1,7 +1,6 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.ExecutionException;
-import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -191,6 +190,7 @@ final class DdevImplTest extends BasePlatformTestCase {
         Assertions.assertTrue(exception.getMessage().contains("Failed to parse output"));
         Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
         Assertions.assertNotNull(exception.getCause());
+        Assertions.assertFalse(exception.getCause().getMessage().contains("leaked-secret"));
     }
 
     @Test
@@ -224,17 +224,6 @@ final class DdevImplTest extends BasePlatformTestCase {
         Assertions.assertTrue(exception.getMessage().contains("ddev describe (argCount=2)"), exception.getMessage());
         Assertions.assertFalse(exception.getMessage().contains("wsl.exe"), exception.getMessage());
         Assertions.assertFalse(exception.getMessage().contains("Ubuntu"), exception.getMessage());
-    }
-
-    @Test
-    void describeWithInvalidJsonDoesNotLeakPayloadInCause() {
-        this.executor().addProcessOutput("ddev describe --json-output",
-                new ProcessOutput("not-json {\"password\":\"leaked-secret\"}", "", 0, false, false));
-
-        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
-        Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
-        Assertions.assertNotNull(exception.getCause());
-        Assertions.assertFalse(exception.getCause().getMessage().contains("leaked-secret"));
     }
 
     private MockProcessExecutor executor() {

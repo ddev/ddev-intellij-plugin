@@ -17,6 +17,12 @@ final class CommandLineSummaryTest {
         assertThat(opaque.getCommandLineString()).isEqualTo(before);
         assertThat(CommandLineSummary.format(new GeneralCommandLine("C:\\Program Files\\ddev\\ddev.exe", "poweroff")))
                 .isEqualTo("ddev poweroff (argCount=1)");
+        assertThat(CommandLineSummary.format(new GeneralCommandLine("C:\\shims\\ddev.cmd", "start")))
+                .isEqualTo("ddev start (argCount=1)");
+        assertThat(CommandLineSummary.format(new GeneralCommandLine("C:\\shims\\DDEV.BAT", "stop")))
+                .isEqualTo("ddev stop (argCount=1)");
+        assertThat(CommandLineSummary.format(new GeneralCommandLine("C:\\shims\\ddev.com", "restart")))
+                .isEqualTo("ddev restart (argCount=1)");
         assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev")))
                 .isEqualTo("external command (argCount=0)");
         assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev", "custom-PRIVATE", "PRIVATE")))

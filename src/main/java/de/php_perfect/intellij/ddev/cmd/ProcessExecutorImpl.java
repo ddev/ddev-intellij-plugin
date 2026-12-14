@@ -15,6 +15,16 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ProcessExecutorImpl implements ProcessExecutor {
     public static final Logger LOG = Logger.getInstance(ProcessExecutorImpl.class);
 
+    private final @NotNull Logger log;
+
+    public ProcessExecutorImpl() {
+        this(LOG);
+    }
+
+    ProcessExecutorImpl(@NotNull Logger log) {
+        this.log = log;
+    }
+
     public @NotNull ProcessOutput executeCommandLine(GeneralCommandLine commandLine, int timeout, boolean loginShell) throws ExecutionException {
         final AtomicReference<ProcessOutput> outputReference = new AtomicReference<>();
         final AtomicReference<ExecutionException> exceptionReference = new AtomicReference<>();
@@ -22,14 +32,14 @@ public class ProcessExecutorImpl implements ProcessExecutor {
         ProgressManager.getInstance().runProcess(() -> {
             try {
                 // Capture before WSL patching, which mutates GeneralCommandLine in place.
-                final String commandSummary = LOG.isDebugEnabled() ? CommandLineSummary.format(commandLine) : null;
+                final String commandSummary = this.log.isDebugEnabled() ? CommandLineSummary.format(commandLine) : null;
                 final GeneralCommandLine patchedCommandLine = WslAware.patchCommandLine(commandLine, loginShell);
                 CapturingProcessHandler processHandler = new CapturingProcessHandler(patchedCommandLine);
                 ProcessOutput output = processHandler.runProcess(timeout);
                 outputReference.set(output);
 
                 if (commandSummary != null) {
-                    LOG.debug("command: " + commandSummary + " exited with code " + output.getExitCode());
+                    this.log.debug("command: " + commandSummary + " exited with code " + output.getExitCode());
                 }
             } catch (ExecutionException e) {
                 exceptionReference.set(e);

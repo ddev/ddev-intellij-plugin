@@ -361,11 +361,12 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull String executable,
             @NotNull List<String> arguments
     ) {
+        final String effectiveService = service.isBlank() ? DdevCredentialsHolder.DEFAULT_SERVICE : service;
         final List<String> envNames = environment.keySet().stream()
                 .filter(name -> name != null && SAFE_ENV_NAME_PATTERN.matcher(name).matches())
                 .sorted()
                 .toList();
-        return "service=" + (SAFE_SERVICE_PATTERN.matcher(service).matches() ? service : CUSTOM_VALUE)
+        return "service=" + (SAFE_SERVICE_PATTERN.matcher(effectiveService).matches() ? effectiveService : CUSTOM_VALUE)
                 + ", executable=" + (SAFE_EXECUTABLE_PATTERN.matcher(executable).matches() ? executable : CUSTOM_VALUE)
                 + ", envKeys=" + envNames
                 + ", argCount=" + arguments.size();

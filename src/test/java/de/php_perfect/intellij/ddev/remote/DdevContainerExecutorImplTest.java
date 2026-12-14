@@ -249,6 +249,10 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
                 "bash -c PRIVATE", List.of("PRIVATE"));
         Assertions.assertEquals("service=<custom>, executable=<custom>, envKeys=[], argCount=1", custom);
         Assertions.assertFalse(custom.contains("PRIVATE"), custom);
+
+        final String defaulted = DdevContainerExecutorImpl.describeExecSummary(
+                "  ", Map.of(), "/usr/bin/php", List.of("-v"));
+        Assertions.assertEquals("service=web, executable=<custom>, envKeys=[], argCount=1", defaulted);
     }
 
     @Test

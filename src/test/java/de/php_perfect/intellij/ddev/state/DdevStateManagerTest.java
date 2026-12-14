@@ -216,7 +216,7 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
 
             Assertions.assertEquals("Failed to execute ddev --version (argCount=1) (ProcessNotCreatedException)", warningMessage.get());
             Assertions.assertNull(warningCause.get(), "ProcessNotCreatedException causes can include unredacted command lines");
-            Mockito.verify(notifier).notifyDdevCommandFailed(Mockito.eq("--version"), Mockito.eq("Failed to execute ddev --version (argCount=1)"));
+            Mockito.verify(notifier).notifyDdevCommandFailed("--version", "Failed to execute ddev --version (argCount=1)");
         } finally {
             settings.ddevBinary = "";
         }

@@ -191,7 +191,7 @@ public final class DdevStateManagerImpl implements DdevStateManager {
         }
 
         LOG.warn(diagnostic);
-        final String reason = Objects.requireNonNullElse(exception.getDdevMessage(), exception.getMessage());
+        final String reason = Objects.requireNonNullElse(exception.getDdevMessage(), baseMessage);
         DdevNotifier.getInstance(this.project).notifyDdevCommandFailed(command, reason);
     }
 }
