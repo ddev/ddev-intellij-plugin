@@ -94,17 +94,13 @@ public final class DatabaseOpener {
             return;
         }
         final Description description = describe(project);
-
         if (description == null) {
-            if (!project.isDisposed()) {
-                DdevNotifier.getInstance(project).notifyOpenDatabaseFailed(manager.label());
-            }
+            notifyOpenFailed(project, manager);
             return;
         }
 
         final Service service = description.getServices().get(manager.command());
         final String url = service == null ? null : service.getPreferredUrl();
-
         if (url != null) {
             urlOpener.accept(url);
             return;
@@ -112,30 +108,38 @@ public final class DatabaseOpener {
 
         final String name = description.getName();
         if (!offerInstall || name == null) {
-            if (!project.isDisposed()) {
-                DdevNotifier.getInstance(project).notifyOpenDatabaseFailed(manager.label());
-            }
+            notifyOpenFailed(project, manager);
             return;
         }
 
+        promptAndInstallAddOn(project, manager, name, urlOpener);
+    }
+
+    private static void promptAndInstallAddOn(@NotNull Project project, @NotNull DatabaseManager manager,
+                                              @NotNull String projectName, @NotNull Consumer<String> urlOpener) {
         ApplicationManager.getApplication().invokeLater(() -> {
             if (project.isDisposed()) {
                 return;
             }
             final String title = DdevIntegrationBundle.message("database.addOn.install.title", manager.label());
-            final String message = DdevIntegrationBundle.message("database.addOn.install.message", manager.label(), name);
+            final String message = DdevIntegrationBundle.message("database.addOn.install.message", manager.label(), projectName);
             if (!MessageDialogBuilder.yesNo(title, message).ask(project)) {
                 return;
             }
 
             final DdevRunner runner = DdevRunner.getInstance();
             runner.installAddOn(project, Objects.requireNonNull(manager.addOn()), () -> {
-                if (project.isDisposed()) {
-                    return;
+                if (!project.isDisposed()) {
+                    runner.restart(project, () -> openAddOnInBackground(project, manager, false, urlOpener));
                 }
-                runner.restart(project, () -> openAddOnInBackground(project, manager, false, urlOpener));
             });
         });
+    }
+
+    private static void notifyOpenFailed(@NotNull Project project, @NotNull DatabaseManager manager) {
+        if (!project.isDisposed()) {
+            DdevNotifier.getInstance(project).notifyOpenDatabaseFailed(manager.label());
+        }
     }
 
     private static @Nullable DatabaseInfo.Type currentDatabaseType(@NotNull Project project) {

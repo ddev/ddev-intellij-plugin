@@ -61,6 +61,7 @@ final class DatabaseManagerTest {
             assertThat(DatabaseManager.supportsTablePlus(false, "C:/sites/shop", false)).isFalse();
             assertThat(DatabaseManager.supportsTablePlus(false, root, false)).isTrue();
         }
+        assertThat(DatabaseManager.supportsTablePlus(false, null, false)).isFalse();
         assertThat(DatabaseManager.supportsTablePlus(false, "/home/shop", true)).isTrue();
         assertThat(DatabaseManager.supportsTablePlus(false, "/home/shop", false)).isFalse();
         assertThat(DatabaseManager.supportsTablePlus(true, "/Users/site", false)).isTrue();
@@ -70,5 +71,8 @@ final class DatabaseManagerTest {
     void availableAlwaysIncludesCrossPlatformManagers() {
         assertThat(DatabaseManager.available(null))
                 .contains(DatabaseManager.IDE, DatabaseManager.PHPMYADMIN, DatabaseManager.ADMINER, DatabaseManager.DBEAVER);
+        for (DatabaseManager manager : DatabaseManager.values()) {
+            assertThat(manager.isSupported(null)).isEqualTo(manager.isSupported(null, null));
+        }
     }
 }

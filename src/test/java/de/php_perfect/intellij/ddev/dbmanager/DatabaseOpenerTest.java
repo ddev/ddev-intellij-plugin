@@ -206,4 +206,38 @@ final class DatabaseOpenerTest extends BasePlatformTestCase {
         assertThat(opened).isEmpty();
         Mockito.verify(this.notifier).notifyOpenDatabaseFailed(DatabaseManager.ADMINER.label());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void openFallsBackToChooserWhenUnconfiguredAndHandlesAddOnEdgeCases() throws Exception {
+        DdevWorkspaceSettings.getInstance(getProject()).databaseManager = "";
+        final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
+        final IPopupChooserBuilder<DatabaseManager> builder = Mockito.mock(IPopupChooserBuilder.class);
+        final JBPopup popup = Mockito.mock(JBPopup.class);
+        Mockito.when(popupFactory.createPopupChooserBuilder(Mockito.anyList())).thenReturn((IPopupChooserBuilder) builder);
+        Mockito.when(builder.setTitle(Mockito.anyString())).thenReturn(builder);
+        Mockito.when(builder.setItemChosenCallback(Mockito.any())).thenReturn(builder);
+        Mockito.when(builder.createPopup()).thenReturn(popup);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), JBPopupFactory.class, popupFactory, getTestRootDisposable());
+
+        DatabaseOpener.open(getProject());
+        Mockito.verify(popup).showCenteredInCurrentWindow(getProject());
+
+        // Service exists without usable URL and description has no project name -> notifies failure.
+        Mockito.when(this.ddev.describe(Mockito.anyString(), Mockito.eq(getProject())))
+                .thenReturn(Description.builder()
+                        .services(Map.of("phpmyadmin", new Service("ddev-phpmyadmin", null, null)))
+                        .build());
+        DatabaseOpener.openAddOn(getProject(), DatabaseManager.PHPMYADMIN, true, url -> {
+        });
+        Mockito.verify(this.notifier).notifyOpenDatabaseFailed(DatabaseManager.PHPMYADMIN.label());
+
+        // Missing DDEV binary -> describe returns null and notifies failure.
+        Mockito.reset(this.notifier);
+        final var state = DdevStateManager.getInstance(getProject()).getState();
+        Mockito.when(state.getDdevBinary()).thenReturn(null);
+        DatabaseOpener.open(getProject(), DatabaseManager.ADMINER);
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        Mockito.verify(this.notifier).notifyOpenDatabaseFailed(DatabaseManager.ADMINER.label());
+    }
 }

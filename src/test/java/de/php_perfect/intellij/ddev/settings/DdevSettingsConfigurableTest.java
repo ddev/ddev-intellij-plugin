@@ -198,6 +198,21 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     }
 
     @Test
+    void workspaceSettingsLoadStateNormalizesNullFields() {
+        final DdevWorkspaceSettings state = new DdevWorkspaceSettings();
+        final DdevWorkspaceSettings corrupted = new DdevWorkspaceSettings();
+        corrupted.ddevBinary = null;
+        corrupted.exposedCommands = null;
+        corrupted.databaseManager = null;
+
+        state.loadState(corrupted);
+
+        Assertions.assertEquals("", state.ddevBinary);
+        Assertions.assertTrue(state.exposedCommands.isEmpty());
+        Assertions.assertEquals("", state.databaseManager);
+    }
+
+    @Test
     void applyStoresVerifiedBinary() throws Exception {
         this.processExecutor().addProcessOutput("/opt/ddev/bin/ddev --version",
                 new ProcessOutput("ddev version v1.23.0", "", 0, false, false));

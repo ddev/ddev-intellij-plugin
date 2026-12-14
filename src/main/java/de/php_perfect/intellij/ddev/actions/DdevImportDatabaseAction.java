@@ -15,9 +15,8 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
-import java.util.function.BiFunction;
+import java.util.function.BinaryOperator;
 
 public final class DdevImportDatabaseAction extends DdevDatabaseAction {
     @Override
@@ -38,7 +37,7 @@ public final class DdevImportDatabaseAction extends DdevDatabaseAction {
     }
 
     static void confirmAndImport(@NotNull Project project, @NotNull String filePath, boolean wslProject,
-                                 @NotNull BiFunction<String, String, @Nullable String> pathMapper) {
+                                 @NotNull BinaryOperator<String> pathMapper) {
         if (!wslProject) {
             showImportConfirmation(project, filePath);
             return;

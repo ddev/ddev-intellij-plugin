@@ -3,6 +3,8 @@ package de.php_perfect.intellij.ddev.actions;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.fileChooser.FileChooserDescriptor;
+import com.intellij.openapi.fileChooser.FileChooserDialog;
 import com.intellij.openapi.fileChooser.FileChooserFactory;
 import com.intellij.openapi.fileChooser.FileSaverDescriptor;
 import com.intellij.openapi.fileChooser.FileSaverDialog;
@@ -12,12 +14,15 @@ import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.ui.popup.IPopupChooserBuilder;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileWrapper;
+import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.Consumer;
+import com.intellij.util.Function;
 import de.php_perfect.intellij.ddev.cmd.CommandFailedException;
 import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
@@ -35,9 +40,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
+import javax.swing.*;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -288,19 +295,43 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void exportDatabaseActionDelegatesChosenFileToRunner() {
+    void exportDatabaseActionDelegatesChosenFileToRunnerAndIgnoresCancel() {
         final FileChooserFactory factory = Mockito.mock(FileChooserFactory.class);
         final FileSaverDialog dialog = Mockito.mock(FileSaverDialog.class);
         final File target = this.tempDir.resolve("export.sql.gz").toFile();
         Mockito.when(factory.createSaveFileDialog(Mockito.any(FileSaverDescriptor.class), Mockito.eq(getProject())))
                 .thenReturn(dialog);
-        Mockito.when(dialog.save((Path) null, "db.sql.gz")).thenReturn(new VirtualFileWrapper(target));
+        Mockito.when(dialog.save((Path) null, "db.sql.gz")).thenReturn(new VirtualFileWrapper(target), (VirtualFileWrapper) null);
         ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), FileChooserFactory.class, factory, getTestRootDisposable());
 
         final DdevExportDatabaseAction action = new DdevExportDatabaseAction();
         action.actionPerformed(event(action));
-
         Mockito.verify(this.runner).exportDatabase(getProject(), target.getAbsolutePath());
+
+        Mockito.reset(this.runner);
+        action.actionPerformed(event(action));
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void importDatabaseActionChoosesFileAndHandlesCancel() {
+        final FileChooserFactory factory = Mockito.mock(FileChooserFactory.class);
+        final FileChooserDialog dialog = Mockito.mock(FileChooserDialog.class);
+        final VirtualFile dumpFile = new LightVirtualFile("dump.sql.gz", "");
+        Mockito.when(factory.createFileChooser(Mockito.any(FileChooserDescriptor.class), Mockito.eq(getProject()), Mockito.isNull()))
+                .thenReturn(dialog);
+        Mockito.when(dialog.choose(Mockito.eq(getProject()), Mockito.any(VirtualFile[].class)))
+                .thenReturn(new VirtualFile[]{dumpFile}, VirtualFile.EMPTY_ARRAY);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), FileChooserFactory.class, factory, getTestRootDisposable());
+        TestDialogManager.setTestDialog(TestDialog.YES);
+
+        final DdevImportDatabaseAction action = new DdevImportDatabaseAction();
+        action.actionPerformed(event(action));
+        Mockito.verify(this.runner).importDatabase(getProject(), dumpFile.getPath());
+
+        Mockito.reset(this.runner);
+        action.actionPerformed(event(action));
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @Test
@@ -315,25 +346,124 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void importDatabaseRejectsUnmappedWslFileBeforeConfirmation() {
+    void importDatabaseConfirmsMappedWslFileAndRejectsUnmappedBeforeConfirmation() {
         final List<String> dialogMessages = new ArrayList<>();
-        final CountDownLatch dialogShown = new CountDownLatch(1);
+        final CountDownLatch errorShown = new CountDownLatch(1);
         TestDialogManager.setTestDialog(message -> {
             dialogMessages.add(message);
-            dialogShown.countDown();
+            errorShown.countDown();
             return Messages.OK;
         });
 
         DdevImportDatabaseAction.confirmAndImport(getProject(), "Z:\\unmapped.sql", true, (path, workDir) -> null);
 
         final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (dialogShown.getCount() > 0 && System.nanoTime() < deadline) {
+        while (errorShown.getCount() > 0 && System.nanoTime() < deadline) {
             ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         }
-        assertThat(dialogShown.getCount()).isZero();
+        assertThat(errorShown.getCount()).isZero();
         assertThat(dialogMessages).hasSize(1);
         assertThat(dialogMessages.getFirst()).contains("WSL");
         Mockito.verifyNoInteractions(this.runner);
+
+        final CountDownLatch confirmShown = new CountDownLatch(1);
+        TestDialogManager.setTestDialog(message -> {
+            confirmShown.countDown();
+            return Messages.YES;
+        });
+        DdevImportDatabaseAction.confirmAndImport(getProject(), "C:\\dumps\\db.sql", true, (path, workDir) -> "/mnt/c/dumps/db.sql");
+        final long confirmDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (confirmShown.getCount() > 0 && System.nanoTime() < confirmDeadline) {
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        }
+        assertThat(confirmShown.getCount()).isZero();
+        Mockito.verify(this.runner).importDatabase(getProject(), "C:\\dumps\\db.sql");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void snapshotChooserHandlesNullDatesNonIsoFallbackRendererFilterAndInvalidTargets() throws Exception {
+        final Snapshot nullDateA = new Snapshot("null-a", null);
+        final Snapshot nullDateB = new Snapshot("null-b", null);
+        final Snapshot rawDateOld = new Snapshot("raw-old", "2024/01/01");
+        final Snapshot rawDateNew = new Snapshot("raw-new", "2025/01/01");
+        final Snapshot isoDate = new Snapshot("iso", "2026-01-01T00:00:00Z");
+        final Snapshot blankLabelAndPath = new Snapshot("plain", "", "  ", "  ", null);
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject()))
+                .thenReturn(Arrays.asList(null, nullDateA, rawDateOld, isoDate, nullDateB, rawDateNew, blankLabelAndPath));
+
+        final List<Snapshot> loaded = SnapshotChooser.loadSnapshots(getProject(), "ddev", true);
+        assertThat(loaded).hasSize(6);
+        assertThat(loaded.getFirst()).isEqualTo(isoDate);
+        assertThat(loaded.subList(4, 6)).containsExactlyInAnyOrder(nullDateA, nullDateB);
+
+        assertThat(SnapshotChooser.formatEntry(nullDateA)).isEqualTo("null-a");
+        assertThat(SnapshotChooser.formatEntry(blankLabelAndPath)).isEqualTo("plain");
+        assertThat(SnapshotChooser.formatEntry(rawDateNew)).isEqualTo("raw-new · 2025/01/01");
+        assertThat(blankLabelAndPath.isLocal()).isTrue();
+        assertThat(blankLabelAndPath.displayLabel()).isEqualTo("plain");
+        assertThat(blankLabelAndPath.restoreTarget()).isEqualTo("plain");
+        assertThat(new Snapshot(null, null).hasUsableName()).isFalse();
+
+        final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
+        final IPopupChooserBuilder<Snapshot> builder = Mockito.mock(IPopupChooserBuilder.class);
+        final JBPopup popup = Mockito.mock(JBPopup.class);
+        final ArgumentCaptor<ListCellRenderer<? super Snapshot>> rendererCaptor = ArgumentCaptor.forClass(ListCellRenderer.class);
+        final ArgumentCaptor<Function<Snapshot, String>> namerCaptor = ArgumentCaptor.forClass(Function.class);
+        final ArgumentCaptor<Consumer<Snapshot>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        Mockito.when(popupFactory.createPopupChooserBuilder(Mockito.anyList())).thenReturn((IPopupChooserBuilder) builder);
+        Mockito.when(builder.setTitle(Mockito.anyString())).thenReturn(builder);
+        Mockito.when(builder.setRenderer(rendererCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.setNamerForFiltering(namerCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.setFilterAlwaysVisible(Mockito.anyBoolean())).thenReturn(builder);
+        Mockito.when(builder.setItemChosenCallback(callbackCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.createPopup()).thenReturn(popup);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), JBPopupFactory.class, popupFactory, getTestRootDisposable());
+
+        SnapshotChooser.restore(getProject(), "ddev");
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        final JList<Snapshot> list = new JList<>();
+        rendererCaptor.getValue().getListCellRendererComponent(list, isoDate, 0, false, false);
+        assertThat(namerCaptor.getValue().fun(isoDate)).isEqualTo("iso");
+        assertThat(namerCaptor.getValue().fun(new Snapshot(null, null))).isEmpty();
+
+        // Invalid snapshot targets are ignored safely.
+        callbackCaptor.getValue().consume(new Snapshot("--latest", null));
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void actionsHandleUnavailableStateMissingBinaryAndDeleteNameFallbacks() {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
+        assertThat(new DdevDeleteSnapshotAction().isActive(getProject())).isFalse();
+        assertThat(new DdevClearSnapshotsAction().isActive(getProject())).isFalse();
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+
+        final var unavailableBinaryState = DdevStateStub.install(getProject(), getTestRootDisposable(), true, false, null).getState();
+        Mockito.when(unavailableBinaryState.getDdevBinary()).thenReturn(null);
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+        new DdevRestoreSnapshotAction().actionPerformed(event(new DdevRestoreSnapshotAction()));
+        new DdevDeleteSnapshotAction().actionPerformed(event(new DdevDeleteSnapshotAction()));
+        Mockito.verifyNoInteractions(this.ddev);
+
+        final var runningState = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
+        Mockito.when(runningState.getDescription()).thenReturn(null);
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+
+        TestDialogManager.setTestDialog(TestDialog.YES);
+        DdevDeleteAction.confirmAndDelete(getProject());
+        Mockito.verify(this.runner).delete(getProject());
+
+        Mockito.reset(this.runner);
+        Mockito.when(runningState.getDescription()).thenReturn(Description.builder().name("my-site").build());
+        DdevDeleteAction.confirmAndDelete(getProject());
+        Mockito.verify(this.runner).delete(getProject());
+
+        Mockito.reset(this.runner);
+        Mockito.when(runningState.getDescription()).thenReturn(Description.builder().build());
+        DdevDeleteAction.confirmAndDelete(getProject());
+        Mockito.verify(this.runner).delete(getProject());
     }
 
     @Test

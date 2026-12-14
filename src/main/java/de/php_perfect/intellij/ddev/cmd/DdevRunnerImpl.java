@@ -33,7 +33,7 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.BiFunction;
+import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -228,7 +228,7 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     static void resolveDatabaseFile(@NotNull Project project, @NotNull String filePath,
                                     @NotNull String title, boolean wslProject,
-                                    @NotNull BiFunction<String, String, @Nullable String> pathMapper,
+                                    @NotNull BinaryOperator<String> pathMapper,
                                     @NotNull Consumer<String> onResolved) {
         if (!wslProject) {
             onResolved.accept(filePath);
