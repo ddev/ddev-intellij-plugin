@@ -3,18 +3,14 @@ package de.php_perfect.intellij.ddev.settings;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.ConfigurationException;
-import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
-import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
-import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
-import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.state.StateWatcher;
@@ -90,7 +86,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings.createSnapshotOnStop = true;
         this.settings.omitSnapshotOnDelete = true;
         this.settings.deleteDdevFolderOnDelete = true;
-        this.workspaceSettings.databaseManager = DatabaseManager.DBEAVER.name();
 
         this.configurable.reset();
 
@@ -104,7 +99,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertTrue(this.checkbox("Skip the automatic database snapshot").isSelected());
         Assertions.assertFalse(this.checkbox("Skip the automatic database snapshot").isEnabled());
         Assertions.assertTrue(this.checkbox("Delete the project's .ddev").isSelected());
-        Assertions.assertEquals(DatabaseManager.DBEAVER.label(), this.databaseManagerBox().getSelectedItem());
         Assertions.assertFalse(this.configurable.isModified());
     }
 
@@ -134,11 +128,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
             this.configurable.reset();
             Assertions.assertFalse(this.configurable.isModified(), label);
         }
-
-        this.databaseManagerBox().setSelectedItem(DatabaseManager.DBEAVER.label());
-        Assertions.assertTrue(this.configurable.isModified());
-        this.configurable.reset();
-        Assertions.assertFalse(this.configurable.isModified());
     }
 
     @Test
@@ -153,7 +142,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.checkbox("Create a database snapshot").setSelected(true);
         this.checkbox("Skip the automatic database snapshot").setSelected(true);
         this.checkbox("Delete the project's .ddev").setSelected(true);
-        this.databaseManagerBox().setSelectedItem(DatabaseManager.DBEAVER.label());
 
         this.configurable.apply();
 
@@ -166,50 +154,9 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertTrue(this.settings.createSnapshotOnStop);
         Assertions.assertTrue(this.settings.omitSnapshotOnDelete);
         Assertions.assertTrue(this.settings.deleteDdevFolderOnDelete);
-        Assertions.assertEquals(DatabaseManager.DBEAVER.name(), this.workspaceSettings.databaseManager);
         Assertions.assertFalse(this.configurable.isModified());
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
-    }
-
-    @Test
-    void unsupportedSavedDatabaseManagerDoesNotMarkFormModifiedAndIsPreservedOnUnrelatedApply() throws Exception {
-        final State postgresState = Mockito.mock(State.class);
-        Mockito.when(postgresState.getDescription()).thenReturn(Description.builder()
-                .status(Description.Status.RUNNING)
-                .databaseInfo(new DatabaseInfo(DatabaseInfo.Type.POSTGRESQL, "16", 5432, "db", "db", "db", "db", 54320))
-                .build());
-        Mockito.when(this.stateManager.getState()).thenReturn(postgresState);
-
-        this.configurable.disposeUIResources();
-        this.panel = this.configurable.createComponent();
-
-        this.workspaceSettings.databaseManager = DatabaseManager.PHPMYADMIN.name();
-        this.configurable.reset();
-
-        Assertions.assertEquals("Ask every time", this.databaseManagerBox().getSelectedItem());
-        Assertions.assertFalse(this.configurable.isModified());
-
-        this.checkbox("Watch DDEV state").setSelected(!this.settings.watchDdev);
-        this.configurable.apply();
-
-        Assertions.assertEquals(DatabaseManager.PHPMYADMIN.name(), this.workspaceSettings.databaseManager);
-        Assertions.assertFalse(this.configurable.isModified());
-    }
-
-    @Test
-    void workspaceSettingsLoadStateNormalizesNullFields() {
-        final DdevWorkspaceSettings state = new DdevWorkspaceSettings();
-        final DdevWorkspaceSettings corrupted = new DdevWorkspaceSettings();
-        corrupted.ddevBinary = null;
-        corrupted.exposedCommands = null;
-        corrupted.databaseManager = null;
-
-        state.loadState(corrupted);
-
-        Assertions.assertEquals("", state.ddevBinary);
-        Assertions.assertTrue(state.exposedCommands.isEmpty());
-        Assertions.assertEquals("", state.databaseManager);
     }
 
     @Test
@@ -315,11 +262,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
     private TextFieldWithBrowseButton binaryField() {
         return UIUtil.findComponentOfType(this.panel, TextFieldWithBrowseButton.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private ComboBox<String> databaseManagerBox() {
-        return UIUtil.findComponentOfType(this.panel, ComboBox.class);
     }
 
     private MockProcessExecutor processExecutor() {

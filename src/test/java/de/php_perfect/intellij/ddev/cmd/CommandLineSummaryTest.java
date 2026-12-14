@@ -29,10 +29,6 @@ final class CommandLineSummaryTest {
                 .isEqualTo("ddev import-db (argCount=2)");
         assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev", "export-db", "--file=/tmp/PRIVATE.sql.gz")))
                 .isEqualTo("ddev export-db (argCount=2)");
-        assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev", "add-on", "get", "ddev/ddev-adminer")))
-                .isEqualTo("ddev add-on (argCount=3)");
-        assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev", "dbeaver")))
-                .isEqualTo("ddev dbeaver (argCount=1)");
         assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev")))
                 .isEqualTo("external command (argCount=0)");
         assertThat(CommandLineSummary.format(new GeneralCommandLine("ddev", "custom-PRIVATE", "PRIVATE")))

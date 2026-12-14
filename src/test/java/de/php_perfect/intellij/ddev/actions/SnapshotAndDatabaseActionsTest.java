@@ -29,10 +29,8 @@ import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Snapshot;
-import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
-import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,13 +56,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     private DdevRunner runner;
     private Ddev ddev;
     private DdevNotifier notifier;
-    private String originalDatabaseManager;
 
     @Override
     @BeforeEach
     protected void setUp() throws Exception {
         super.setUp();
-        this.originalDatabaseManager = DdevWorkspaceSettings.getInstance(getProject()).databaseManager;
         this.runner = Mockito.mock(DdevRunner.class);
         this.ddev = Mockito.mock(Ddev.class);
         this.notifier = Mockito.mock(DdevNotifier.class);
@@ -78,7 +74,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     protected void tearDown() throws Exception {
         try {
             TestDialogManager.setTestDialog(TestDialog.DEFAULT);
-            DdevWorkspaceSettings.getInstance(getProject()).databaseManager = this.originalDatabaseManager;
         } finally {
             super.tearDown();
         }
@@ -128,7 +123,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     void databaseActionsActiveOnlyWhenRunningWithDatabase() {
         final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         assertThat(new DdevImportDatabaseAction().isActive(getProject())).isFalse();
-        assertThat(new DdevOpenDatabaseAction().isActive(getProject())).isFalse();
+        assertThat(new DdevExportDatabaseAction().isActive(getProject())).isFalse();
 
         Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
                 .databaseInfo(new DatabaseInfo(DatabaseInfo.Type.MARIADB, "11.8", 3306, "db", "db", "db", "db", 33060))
@@ -137,22 +132,10 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         assertThat(new DdevRestoreSnapshotAction().isActive(getProject())).isTrue();
         assertThat(new DdevImportDatabaseAction().isActive(getProject())).isTrue();
         assertThat(new DdevExportDatabaseAction().isActive(getProject())).isTrue();
-        assertThat(new DdevOpenDatabaseAction().isActive(getProject())).isTrue();
-        assertThat(new DdevOpenDatabaseWithAction().isActive(getProject())).isTrue();
 
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
-        assertThat(new DdevOpenDatabaseAction().isActive(getProject())).isFalse();
-    }
-
-    @Test
-    void openDatabaseActionDelegatesToConfiguredManager() {
-        DdevWorkspaceSettings.getInstance(getProject()).databaseManager = DatabaseManager.DBEAVER.name();
-
-        final DdevOpenDatabaseAction action = new DdevOpenDatabaseAction();
-        action.actionPerformed(event(action));
-
-        Mockito.verify(this.runner).runHostCommand(getProject(), "dbeaver");
+        assertThat(new DdevImportDatabaseAction().isActive(getProject())).isFalse();
     }
 
     @Test
@@ -271,27 +254,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         TestDialogManager.setTestDialog(TestDialog.OK);
         SnapshotChooser.restore(getProject(), "ddev");
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void openDatabaseWithActionShowsPopupAndRunsSelectedManager() {
-        final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
-        final IPopupChooserBuilder<DatabaseManager> builder = Mockito.mock(IPopupChooserBuilder.class);
-        final JBPopup popup = Mockito.mock(JBPopup.class);
-        Mockito.when(popupFactory.createPopupChooserBuilder(Mockito.anyList())).thenReturn((IPopupChooserBuilder) builder);
-        Mockito.when(builder.setTitle(Mockito.anyString())).thenReturn(builder);
-        final ArgumentCaptor<Consumer<DatabaseManager>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
-        Mockito.when(builder.setItemChosenCallback(callbackCaptor.capture())).thenReturn(builder);
-        Mockito.when(builder.createPopup()).thenReturn(popup);
-        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), JBPopupFactory.class, popupFactory, getTestRootDisposable());
-
-        final DdevOpenDatabaseWithAction action = new DdevOpenDatabaseWithAction();
-        action.actionPerformed(event(action));
-
-        Mockito.verify(popup).showCenteredInCurrentWindow(getProject());
-        callbackCaptor.getValue().consume(DatabaseManager.DBEAVER);
-        Mockito.verify(this.runner).runHostCommand(getProject(), "dbeaver");
     }
 
     @Test

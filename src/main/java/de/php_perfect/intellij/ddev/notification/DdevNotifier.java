@@ -26,8 +26,6 @@ public interface DdevNotifier {
 
     void notifyDeleteDdevFolderFailed();
 
-    void notifyOpenDatabaseFailed(@NotNull String managerName);
-
     static DdevNotifier getInstance(@NotNull Project project) {
         return project.getService(DdevNotifier.class);
     }

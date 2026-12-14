@@ -41,7 +41,6 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final Logger LOG = Logger.getInstance(DdevRunnerImpl.class);
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
     private static final String CMD_SNAPSHOT = "snapshot";
-    private static final String CMD_RESTART = "restart";
     private static final String FLAG_YES = "--yes";
     private static final String FLAG_CLEANUP = "--cleanup";
     private static final String FLAG_OMIT_SNAPSHOT = "--omit-snapshot";
@@ -57,21 +56,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void restart(@NotNull Project project) {
         final String title = DdevIntegrationBundle.message("ddev.run.restart");
         final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine(CMD_RESTART, project), title, () -> this.updateDescription(project));
-    }
-
-    @Override
-    public void restart(@NotNull Project project, @Nullable Runnable afterSuccess) {
-        final String title = DdevIntegrationBundle.message("ddev.run.restart");
-        Runner.getInstance(project).runOnSuccess(this.createCommandLine(CMD_RESTART, project), title, () -> {
-            if (project.isDisposed()) {
-                return;
-            }
-            this.updateDescription(project);
-            if (afterSuccess != null) {
-                afterSuccess.run();
-            }
-        });
+        runner.run(this.createCommandLine("restart", project), title, () -> this.updateDescription(project));
     }
 
     @Override
@@ -194,30 +179,6 @@ public final class DdevRunnerImpl implements DdevRunner {
                         this.createCommandLine("export-db", project).withParameters("--file=" + commandPath),
                         title
                 ));
-    }
-
-    @Override
-    public void runHostCommand(@NotNull Project project, @NotNull String command) {
-        final String title = DdevIntegrationBundle.message("ddev.run.hostCommand", command);
-        Runner.getInstance(project).run(this.createCommandLine(command, project), title);
-    }
-
-    @Override
-    public void installAddOn(@NotNull Project project, @NotNull String addOnName, @Nullable Runnable afterSuccess) {
-        final String title = DdevIntegrationBundle.message("ddev.run.installAddOn", addOnName);
-        Runner.getInstance(project).runOnSuccess(
-                this.createCommandLine("add-on", project).withParameters("get", addOnName),
-                title,
-                () -> {
-                    if (project.isDisposed()) {
-                        return;
-                    }
-                    this.updateDescription(project);
-                    if (afterSuccess != null) {
-                        afterSuccess.run();
-                    }
-                }
-        );
     }
 
     private static void requireSnapshotName(@NotNull String snapshotName) {

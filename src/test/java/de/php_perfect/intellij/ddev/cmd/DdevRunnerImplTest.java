@@ -337,55 +337,6 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void runHostCommandInstallAddOnAndRestartWithCallback() throws InterruptedException {
-        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
-        new DdevRunnerImpl().runHostCommand(getProject(), "dbeaver");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV dbeaver"));
-        Assertions.assertEquals("ddev dbeaver", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
-        final AtomicBoolean callbackRan = new AtomicBoolean(false);
-        final CountDownLatch updated = new CountDownLatch(2);
-        Mockito.doAnswer(invocation -> {
-            updated.countDown();
-            return null;
-        }).when(this.stateManager).updateDescription();
-
-        new DdevRunnerImpl().installAddOn(getProject(), "ddev/ddev-adminer", () -> callbackRan.set(true));
-        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-adminer"), onSuccess.capture());
-        Assertions.assertEquals("ddev add-on get ddev/ddev-adminer", commandLine.getValue().getCommandLineString());
-        onSuccess.getValue().run();
-        Assertions.assertTrue(callbackRan.get());
-
-        Mockito.reset(this.runner);
-        callbackRan.set(false);
-        new DdevRunnerImpl().restart(getProject(), () -> callbackRan.set(true));
-        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Restart"), onSuccess.capture());
-        Assertions.assertEquals("ddev restart", commandLine.getValue().getCommandLineString());
-        onSuccess.getValue().run();
-        Assertions.assertTrue(callbackRan.get());
-        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
-
-        Mockito.reset(this.runner);
-        final CountDownLatch nullCallbacksUpdated = new CountDownLatch(2);
-        Mockito.doAnswer(invocation -> {
-            nullCallbacksUpdated.countDown();
-            return null;
-        }).when(this.stateManager).updateDescription();
-
-        new DdevRunnerImpl().installAddOn(getProject(), "ddev/ddev-adminer", null);
-        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.eq("DDEV Install Add-On ddev/ddev-adminer"), onSuccess.capture());
-        onSuccess.getValue().run();
-
-        Mockito.reset(this.runner);
-        new DdevRunnerImpl().restart(getProject(), null);
-        Mockito.verify(this.runner).runOnSuccess(Mockito.any(), Mockito.eq("DDEV Restart"), onSuccess.capture());
-        onSuccess.getValue().run();
-        Assertions.assertTrue(nullCallbacksUpdated.await(10, TimeUnit.SECONDS));
-    }
-
-    @Test
     void share() {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
 

@@ -159,14 +159,6 @@ public final class DdevNotifierImpl implements DdevNotifier {
         );
     }
 
-    @Override
-    public void notifyOpenDatabaseFailed(final @NotNull String managerName) {
-        this.notifyWarning(
-                DdevIntegrationBundle.message("notification.OpenDatabaseFailed.title", managerName),
-                DdevIntegrationBundle.message("notification.OpenDatabaseFailed.text", managerName)
-        );
-    }
-
     private void notifyWarning(final @NotNull String title, final @NotNull String content) {
         ApplicationManager.getApplication().invokeLater(() -> {
             if (this.project.isDisposed()) {
