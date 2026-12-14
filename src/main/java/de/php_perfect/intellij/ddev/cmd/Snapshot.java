@@ -32,9 +32,4 @@ public record Snapshot(
     public @Nullable String restoreTarget() {
         return this.path != null && !this.path.isBlank() ? this.path : this.name;
     }
-
-    public boolean hasUsableRestoreTarget() {
-        final String target = this.restoreTarget();
-        return target != null && !target.isBlank();
-    }
 }

@@ -32,9 +32,10 @@ import java.util.Objects;
 public final class SnapshotChooser {
     private static final DateTimeFormatter DISPLAY_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    private static final Comparator<Snapshot> NEWEST_FIRST = Comparator
-            .comparing((Snapshot s) -> parseInstant(s.created()), Comparator.nullsLast(Comparator.reverseOrder()))
-            .thenComparing(s -> normalizeCreated(s.created()), Comparator.nullsLast(Comparator.reverseOrder()));
+    private static final Comparator<Snapshot> NEWEST_FIRST = Comparator.comparing(
+            (Snapshot s) -> parseInstant(s.created()),
+            Comparator.nullsLast(Comparator.reverseOrder())
+    );
 
     private SnapshotChooser() {
     }
@@ -70,7 +71,7 @@ public final class SnapshotChooser {
             return null;
         }
         return raw.stream()
-                .filter(snapshot -> snapshot != null && snapshot.hasUsableRestoreTarget())
+                .filter(snapshot -> snapshot.restoreTarget() != null && !snapshot.restoreTarget().isBlank())
                 .sorted(NEWEST_FIRST)
                 .toList();
     }
@@ -100,7 +101,7 @@ public final class SnapshotChooser {
 
     private static void confirmRestore(@NotNull Project project, @NotNull Snapshot snapshot) {
         final String target = snapshot.restoreTarget();
-        if (!snapshot.hasUsableRestoreTarget() || target == null) {
+        if (target == null) {
             return;
         }
         final String display = Objects.requireNonNullElse(snapshot.displayLabel(), target);
@@ -113,30 +114,19 @@ public final class SnapshotChooser {
 
     static @NotNull String formatEntry(@NotNull Snapshot snapshot) {
         final String label = Objects.requireNonNullElse(snapshot.displayLabel(), "");
-        final String created = formatCreated(snapshot.created());
-        return created == null ? label : label + " · " + created;
-    }
-
-    private static @Nullable String formatCreated(@Nullable String created) {
-        final String normalized = normalizeCreated(created);
-        if (normalized == null) {
-            return null;
+        final Instant created = parseInstant(snapshot.created());
+        if (created == null) {
+            return label;
         }
-        final Instant instant = parseInstant(normalized);
-        return instant == null ? normalized : DISPLAY_DATE_FORMAT.format(instant.atZone(ZoneId.systemDefault()));
-    }
-
-    private static @Nullable String normalizeCreated(@Nullable String created) {
-        return created == null || created.isBlank() ? null : created;
+        return label + " · " + DISPLAY_DATE_FORMAT.format(created.atZone(ZoneId.systemDefault()));
     }
 
     private static @Nullable Instant parseInstant(@Nullable String value) {
-        final String normalized = normalizeCreated(value);
-        if (normalized == null) {
+        if (value == null || value.isBlank()) {
             return null;
         }
         try {
-            return OffsetDateTime.parse(normalized).toInstant();
+            return OffsetDateTime.parse(value).toInstant();
         } catch (DateTimeParseException ignored) {
             return null;
         }

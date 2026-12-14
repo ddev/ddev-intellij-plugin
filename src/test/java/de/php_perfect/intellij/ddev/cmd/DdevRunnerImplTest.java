@@ -126,39 +126,11 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
                 "DDEV Import Database"
         );
 
-        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
-        final Project project = getProject();
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
-
         Mockito.reset(this.runner);
-        ddevRunner.exportDatabase(project, "/tmp/out.sql");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --gzip=false --file=/tmp/out.sql", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        ddevRunner.exportDatabase(project, "/tmp/OUT.MYSQL");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --gzip=false --file=/tmp/OUT.MYSQL", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        ddevRunner.exportDatabase(project, "/tmp/out.sql.bz2");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --bzip2 --file=/tmp/out.sql.bz2", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        ddevRunner.exportDatabase(project, "/tmp/out.sql.xz");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --xz --file=/tmp/out.sql.xz", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        ddevRunner.exportDatabase(project, "/tmp/out.sql.gz");
+        new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql.gz");
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
         Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        ddevRunner.exportDatabase(project, "/tmp/out.sql.zst");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.zst", commandLine.getValue().getCommandLineString());
     }
 
     @Test

@@ -9,8 +9,8 @@ import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
 
 /**
@@ -19,51 +19,51 @@ import java.util.function.Consumer;
 abstract class DdevDatabaseAction extends DdevRunAction {
     @Override
     protected boolean isActive(@NotNull Project project) {
+        return runningDatabaseInfo(project) != null;
+    }
+
+    static @Nullable DatabaseInfo runningDatabaseInfo(@NotNull Project project) {
         final State state = DdevStateManager.getInstance(project).getState();
 
         if (!state.isAvailable() || !state.isConfigured()) {
-            return false;
+            return null;
         }
 
         final Description description = state.getDescription();
         if (description == null || description.getStatus() != Description.Status.RUNNING) {
-            return false;
+            return null;
         }
 
         final var services = description.getServices();
         final var db = services.get("db");
         if (services.containsKey("db") && (db == null || !db.isTerminalAvailable())) {
-            return false;
+            return null;
         }
 
         final DatabaseInfo databaseInfo = description.getDatabaseInfo();
-        return databaseInfo != null && databaseInfo.type() != null;
+        return databaseInfo != null && databaseInfo.type() != null ? databaseInfo : null;
     }
 
     static void resolveCommandPath(@NotNull Project project, @NotNull String filePath,
                                    @NotNull String errorTitle, @NotNull Consumer<String> onResolved) {
         final String basePath = project.getBasePath();
-        resolveCommandPath(project, filePath, basePath, errorTitle, WslAware.isWslPath(basePath),
-                WslAware::toCommandPath, onResolved);
-    }
-
-    static void resolveCommandPath(@NotNull Project project, @NotNull String filePath, String projectRoot,
-                                   @NotNull String errorTitle, boolean wslProject,
-                                   @NotNull BinaryOperator<String> pathMapper,
-                                   @NotNull Consumer<String> onResolved) {
-        if (!wslProject) {
+        if (!WslAware.isWslPath(basePath)) {
             onResolved.accept(filePath);
             return;
         }
-        WslAware.mapCommandPathAsync(filePath, projectRoot, pathMapper, mappedPath -> {
-            if (project.isDisposed()) {
-                return;
-            }
-            if (mappedPath == null) {
-                Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), errorTitle);
-                return;
-            }
-            onResolved.accept(mappedPath);
-        });
+        WslAware.mapCommandPathAsync(filePath, basePath,
+                mappedPath -> deliverCommandPath(project, mappedPath, errorTitle, onResolved));
+    }
+
+    static void deliverCommandPath(@NotNull Project project, @Nullable String mappedPath,
+                                   @NotNull String errorTitle, @NotNull Consumer<String> onResolved) {
+        if (project.isDisposed()) {
+            return;
+        }
+        if (mappedPath == null) {
+            Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), errorTitle);
+            return;
+        }
+        onResolved.accept(mappedPath);
     }
 }

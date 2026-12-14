@@ -14,11 +14,9 @@ import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 
 public final class DdevRunnerImpl implements DdevRunner {
@@ -115,27 +113,10 @@ public final class DdevRunnerImpl implements DdevRunner {
     @Override
     public void exportDatabase(@NotNull Project project, @NotNull String filePath) {
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
-        final GeneralCommandLine commandLine = this.createCommandLine("export-db", project);
-        final String compressionFlag = exportCompressionFlag(filePath);
-        if (compressionFlag != null) {
-            commandLine.addParameters(compressionFlag);
-        }
-        commandLine.addParameters("--file=" + filePath);
-        Runner.getInstance(project).run(commandLine, title);
-    }
-
-    private static @Nullable String exportCompressionFlag(@NotNull String filePath) {
-        final String lower = filePath.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".sql") || lower.endsWith(".mysql")) {
-            return "--gzip=false";
-        }
-        if (lower.endsWith(".bz2")) {
-            return "--bzip2";
-        }
-        if (lower.endsWith(".xz")) {
-            return "--xz";
-        }
-        return null;
+        Runner.getInstance(project).run(
+                this.createCommandLine("export-db", project).withParameters("--file=" + filePath),
+                title
+        );
     }
 
     private void openConfig(@NotNull Project project) {

@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.actions;
 
+import com.intellij.execution.wsl.WslPath;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
@@ -37,19 +38,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import javax.swing.*;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -264,7 +265,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void exportDatabaseActionDelegatesChosenFileAndHandlesCancelAndWslMapping() {
+    void exportDatabaseActionDelegatesChosenFileAndHandlesCancel() {
         final FileChooserFactory factory = Mockito.mock(FileChooserFactory.class);
         final FileSaverDialog dialog = Mockito.mock(FileSaverDialog.class);
         final File target = this.tempDir.resolve("export.sql.gz").toFile();
@@ -283,16 +284,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         Mockito.reset(this.runner);
         action.actionPerformed(event(action));
         Mockito.verifyNoInteractions(this.runner);
-
-        final CountDownLatch exported = new CountDownLatch(1);
-        Mockito.doAnswer(invocation -> {
-            exported.countDown();
-            return null;
-        }).when(this.runner).exportDatabase(getProject(), "/mnt/c/dumps/out.sql");
-
-        DdevExportDatabaseAction.exportSelectedFile(getProject(), "C:\\dumps\\out.sql", true, (path, workDir) -> "/mnt/c/dumps/out.sql");
-        awaitLatchDispatchingEdt(exported);
-        Mockito.verify(this.runner).exportDatabase(getProject(), "/mnt/c/dumps/out.sql");
     }
 
     @Test
@@ -328,59 +319,55 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void importDatabaseMapsWslPathOnceOffEdtAndRejectsUnmappedBeforeConfirmation() {
+    void resolveCommandPathDispatchesWslProjectsAsyncAndRejectsUnmappedPaths() {
         final List<String> dialogMessages = new ArrayList<>();
-        final CountDownLatch errorShown = new CountDownLatch(1);
         TestDialogManager.setTestDialog(message -> {
             dialogMessages.add(message);
-            errorShown.countDown();
             return Messages.OK;
         });
 
-        DdevImportDatabaseAction.confirmAndImport(getProject(), "Z:\\unmapped.sql", true, (path, workDir) -> null);
-
-        awaitLatchDispatchingEdt(errorShown);
+        final AtomicReference<String> resolved = new AtomicReference<>();
+        DdevDatabaseAction.deliverCommandPath(getProject(), null, "Import Database", resolved::set);
         assertThat(dialogMessages).singleElement().asString().contains("WSL");
-        Mockito.verifyNoInteractions(this.runner);
+        assertThat(resolved.get()).isNull();
 
-        final AtomicBoolean mappedOnEdt = new AtomicBoolean(true);
-        final CountDownLatch confirmShown = new CountDownLatch(1);
-        TestDialogManager.setTestDialog(message -> {
-            confirmShown.countDown();
-            return Messages.YES;
-        });
-        DdevImportDatabaseAction.confirmAndImport(getProject(), "C:\\dumps\\db.sql", true, (path, workDir) -> {
-            mappedOnEdt.set(ApplicationManager.getApplication().isDispatchThread());
-            return "/mnt/c/dumps/db.sql";
-        });
-        awaitLatchDispatchingEdt(confirmShown);
-        assertThat(mappedOnEdt.get()).isFalse();
-        Mockito.verify(this.runner).importDatabase(getProject(), "/mnt/c/dumps/db.sql");
+        final Project disposed = Mockito.mock(Project.class);
+        Mockito.when(disposed.isDisposed()).thenReturn(true);
+        DdevDatabaseAction.deliverCommandPath(disposed, "/mnt/c/db.sql", "Import Database", resolved::set);
+        assertThat(resolved.get()).isNull();
+
+        final CountDownLatch delivered = new CountDownLatch(1);
+        final String basePath = getProject().getBasePath();
+        try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
+            wslPath.when(() -> WslPath.parseWindowsUncPath(basePath))
+                    .thenReturn(new WslPath("\\\\wsl$\\", "Ubuntu", "/home/user/project"));
+            DdevDatabaseAction.resolveCommandPath(getProject(), "/tmp/db.sql", "Export Database", path -> {
+                resolved.set(path);
+                delivered.countDown();
+            });
+        }
+        awaitLatchDispatchingEdt(delivered);
+        assertThat(resolved.get()).isEqualTo("/tmp/db.sql");
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void snapshotChooserHandlesNullDatesNonIsoFallbackRendererFilterAndBlankTargets() throws Exception {
-        final Snapshot nullDateA = new Snapshot("null-a", null);
-        final Snapshot nullDateB = new Snapshot("null-b", null);
-        final Snapshot rawDateOld = new Snapshot("raw-old", "2024/01/01");
-        final Snapshot rawDateNew = new Snapshot("raw-new", "2025/01/01");
+    void snapshotChooserHandlesMissingDatesRendererAndFilter() throws Exception {
+        final Snapshot nullDate = new Snapshot("null-date", null);
         final Snapshot isoDate = new Snapshot("iso", "2026-01-01T00:00:00Z");
-        final Snapshot blankLabelAndPath = new Snapshot("plain", "", "  ", "  ");
+        final Snapshot blankLabelAndPath = new Snapshot("plain", "not-a-date", "  ", "  ");
         Mockito.when(this.ddev.listSnapshots("ddev", getProject()))
-                .thenReturn(Arrays.asList(null, nullDateA, rawDateOld, isoDate, nullDateB, rawDateNew, blankLabelAndPath));
+                .thenReturn(List.of(nullDate, isoDate, blankLabelAndPath));
 
         final List<Snapshot> loaded = SnapshotChooser.loadSnapshots(getProject(), "ddev");
-        assertThat(loaded).hasSize(6);
-        assertThat(loaded.subList(0, 3)).containsExactly(isoDate, rawDateNew, rawDateOld);
-        assertThat(loaded.subList(3, 6)).containsExactlyInAnyOrder(nullDateA, nullDateB, blankLabelAndPath);
+        assertThat(loaded).hasSize(3);
+        assertThat(loaded.getFirst()).isEqualTo(isoDate);
+        assertThat(loaded.subList(1, 3)).containsExactlyInAnyOrder(nullDate, blankLabelAndPath);
 
-        assertThat(SnapshotChooser.formatEntry(nullDateA)).isEqualTo("null-a");
+        assertThat(SnapshotChooser.formatEntry(nullDate)).isEqualTo("null-date");
         assertThat(SnapshotChooser.formatEntry(blankLabelAndPath)).isEqualTo("plain");
-        assertThat(SnapshotChooser.formatEntry(rawDateNew)).isEqualTo("raw-new · 2025/01/01");
         assertThat(blankLabelAndPath.displayLabel()).isEqualTo("plain");
         assertThat(blankLabelAndPath.restoreTarget()).isEqualTo("plain");
-        assertThat(new Snapshot(null, null).hasUsableRestoreTarget()).isFalse();
 
         final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
         final IPopupChooserBuilder<Snapshot> builder = Mockito.mock(IPopupChooserBuilder.class);
@@ -406,26 +393,8 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         assertThat(namerCaptor.getValue().fun(isoDate)).isEqualTo("iso");
         assertThat(namerCaptor.getValue().fun(new Snapshot(null, null))).isEmpty();
 
-        callbackCaptor.getValue().consume(new Snapshot("  ", null));
+        callbackCaptor.getValue().consume(new Snapshot(null, null));
         Mockito.verifyNoInteractions(this.runner);
-    }
-
-    @Test
-    void snapshotChooserSortsOffsetTimestampsAndUnparseableDatesTransitively() throws Exception {
-        final Snapshot earlierUtcHigherClock = new Snapshot("offset", "2026-01-01T10:00:00+02:00");
-        final Snapshot laterUtcLowerClock = new Snapshot("utc", "2026-01-01T09:00:00Z");
-        final Snapshot unparseableBetween = new Snapshot("raw", "2026-01-01T09:30");
-        final Snapshot blank = new Snapshot("blank", "   ");
-
-        for (List<Snapshot> input : List.of(
-                List.of(earlierUtcHigherClock, laterUtcLowerClock, unparseableBetween, blank),
-                List.of(unparseableBetween, blank, earlierUtcHigherClock, laterUtcLowerClock),
-                List.of(blank, unparseableBetween, laterUtcLowerClock, earlierUtcHigherClock)
-        )) {
-            Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(input);
-            assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev"))
-                    .containsExactly(laterUtcLowerClock, earlierUtcHigherClock, unparseableBetween, blank);
-        }
     }
 
     @Test

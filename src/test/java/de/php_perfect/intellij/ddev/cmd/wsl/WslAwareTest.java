@@ -72,8 +72,6 @@ final class WslAwareTest {
         final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
         Mockito.when(distribution.getWslPath(Path.of("C:\\dumps\\db.sql"))).thenReturn("/mnt/c/dumps/db.sql");
         Mockito.when(distribution.getWslPath(Path.of("Z:\\unmapped\\db.sql"))).thenReturn(null);
-        Mockito.when(distribution.getWslPath(Path.of("D:\\relative"))).thenReturn("relative/path");
-        Mockito.when(distribution.getWslPath(Path.of("D:\\unc"))).thenReturn("//server/share/db.sql");
         Mockito.when(distribution.getWslPath(Path.of("invalid"))).thenThrow(new IllegalArgumentException("unmappable"));
 
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
@@ -83,8 +81,6 @@ final class WslAwareTest {
 
             Assertions.assertEquals("/mnt/c/dumps/db.sql", WslAware.toCommandPath("C:\\dumps\\db.sql", WSL_PATH));
             Assertions.assertNull(WslAware.toCommandPath("Z:\\unmapped\\db.sql", WSL_PATH));
-            Assertions.assertNull(WslAware.toCommandPath("D:\\relative", WSL_PATH));
-            Assertions.assertNull(WslAware.toCommandPath("D:\\unc", WSL_PATH));
             Assertions.assertNull(WslAware.toCommandPath("invalid", WSL_PATH));
 
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PATH)).thenReturn(null);

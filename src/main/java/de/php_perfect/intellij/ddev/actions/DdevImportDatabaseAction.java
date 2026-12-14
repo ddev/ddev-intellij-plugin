@@ -10,8 +10,6 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.function.BinaryOperator;
-
 public final class DdevImportDatabaseAction extends DdevDatabaseAction {
     @Override
     protected void run(@NotNull Project project) {
@@ -28,13 +26,6 @@ public final class DdevImportDatabaseAction extends DdevDatabaseAction {
 
     static void confirmAndImport(@NotNull Project project, @NotNull String filePath) {
         resolveCommandPath(project, filePath, dialogTitle(),
-                commandPath -> showImportConfirmation(project, filePath, commandPath));
-    }
-
-    static void confirmAndImport(@NotNull Project project, @NotNull String filePath, boolean wslProject,
-                                 @NotNull BinaryOperator<String> pathMapper) {
-        resolveCommandPath(project, filePath, project.getBasePath(),
-                dialogTitle(), wslProject, pathMapper,
                 commandPath -> showImportConfirmation(project, filePath, commandPath));
     }
 

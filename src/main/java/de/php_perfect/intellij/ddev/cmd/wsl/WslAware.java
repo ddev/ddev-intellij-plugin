@@ -13,7 +13,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
-import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
 
 public class WslAware {
@@ -58,8 +57,7 @@ public class WslAware {
             return null;
         }
         try {
-            final String wslPath = distribution.getWslPath(Path.of(path));
-            return wslPath != null && wslPath.startsWith("/") && !wslPath.startsWith("//") ? wslPath : null;
+            return distribution.getWslPath(Path.of(path));
         } catch (IllegalArgumentException ignored) {
             return null;
         }
@@ -69,12 +67,11 @@ public class WslAware {
      * Maps {@code path} off the EDT inside a progress indicator context and delivers the result on the EDT.
      */
     public static void mapCommandPathAsync(@NotNull String path, @Nullable String workingDirectory,
-                                           @NotNull BinaryOperator<String> pathMapper,
                                            @NotNull Consumer<@Nullable String> callback) {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             final String[] mappedPath = new String[1];
             ProgressManager.getInstance().runProcess(
-                    () -> mappedPath[0] = pathMapper.apply(path, workingDirectory),
+                    () -> mappedPath[0] = toCommandPath(path, workingDirectory),
                     new EmptyProgressIndicator()
             );
             ApplicationManager.getApplication().invokeLater(() -> callback.accept(mappedPath[0]), ModalityState.nonModal());

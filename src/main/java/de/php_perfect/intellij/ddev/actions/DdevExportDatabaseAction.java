@@ -9,7 +9,6 @@ import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Path;
-import java.util.function.BinaryOperator;
 
 public final class DdevExportDatabaseAction extends DdevDatabaseAction {
     @Override
@@ -24,20 +23,9 @@ public final class DdevExportDatabaseAction extends DdevDatabaseAction {
                 .save((Path) null, "db.sql.gz");
 
         if (fileWrapper != null) {
-            exportSelectedFile(project, fileWrapper.getFile().getAbsolutePath());
+            resolveCommandPath(project, fileWrapper.getFile().getAbsolutePath(), dialogTitle(),
+                    commandPath -> DdevRunner.getInstance().exportDatabase(project, commandPath));
         }
-    }
-
-    static void exportSelectedFile(@NotNull Project project, @NotNull String filePath) {
-        resolveCommandPath(project, filePath, dialogTitle(),
-                commandPath -> DdevRunner.getInstance().exportDatabase(project, commandPath));
-    }
-
-    static void exportSelectedFile(@NotNull Project project, @NotNull String filePath, boolean wslProject,
-                                   @NotNull BinaryOperator<String> pathMapper) {
-        resolveCommandPath(project, filePath, project.getBasePath(),
-                dialogTitle(), wslProject, pathMapper,
-                commandPath -> DdevRunner.getInstance().exportDatabase(project, commandPath));
     }
 
     private static @NotNull String dialogTitle() {
