@@ -16,7 +16,7 @@ public final class DdevImportDatabaseAction extends DdevDatabaseAction {
     @Override
     protected void run(@NotNull Project project) {
         final FileChooserDescriptor descriptor = FileChooserDescriptorFactory.singleFile()
-                .withTitle(DdevIntegrationBundle.message("dialog.importDatabase.title"))
+                .withTitle(dialogTitle())
                 .withDescription(DdevIntegrationBundle.message("dialog.importDatabase.description"));
 
         final VirtualFile file = FileChooser.chooseFile(descriptor, project, null);
@@ -27,15 +27,19 @@ public final class DdevImportDatabaseAction extends DdevDatabaseAction {
     }
 
     static void confirmAndImport(@NotNull Project project, @NotNull String filePath) {
-        resolveCommandPath(project, filePath, DdevIntegrationBundle.message("dialog.importDatabase.title"),
+        resolveCommandPath(project, filePath, dialogTitle(),
                 commandPath -> showImportConfirmation(project, filePath, commandPath));
     }
 
     static void confirmAndImport(@NotNull Project project, @NotNull String filePath, boolean wslProject,
                                  @NotNull BinaryOperator<String> pathMapper) {
         resolveCommandPath(project, filePath, project.getBasePath(),
-                DdevIntegrationBundle.message("dialog.importDatabase.title"), wslProject, pathMapper,
+                dialogTitle(), wslProject, pathMapper,
                 commandPath -> showImportConfirmation(project, filePath, commandPath));
+    }
+
+    private static @NotNull String dialogTitle() {
+        return DdevIntegrationBundle.message("dialog.importDatabase.title");
     }
 
     private static void showImportConfirmation(@NotNull Project project, @NotNull String displayPath,

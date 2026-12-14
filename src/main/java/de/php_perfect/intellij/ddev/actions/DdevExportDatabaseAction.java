@@ -15,7 +15,7 @@ public final class DdevExportDatabaseAction extends DdevDatabaseAction {
     @Override
     protected void run(@NotNull Project project) {
         final FileSaverDescriptor descriptor = new FileSaverDescriptor(
-                DdevIntegrationBundle.message("dialog.exportDatabase.title"),
+                dialogTitle(),
                 DdevIntegrationBundle.message("dialog.exportDatabase.description")
         );
 
@@ -29,14 +29,18 @@ public final class DdevExportDatabaseAction extends DdevDatabaseAction {
     }
 
     static void exportSelectedFile(@NotNull Project project, @NotNull String filePath) {
-        resolveCommandPath(project, filePath, DdevIntegrationBundle.message("dialog.exportDatabase.title"),
+        resolveCommandPath(project, filePath, dialogTitle(),
                 commandPath -> DdevRunner.getInstance().exportDatabase(project, commandPath));
     }
 
     static void exportSelectedFile(@NotNull Project project, @NotNull String filePath, boolean wslProject,
                                    @NotNull BinaryOperator<String> pathMapper) {
         resolveCommandPath(project, filePath, project.getBasePath(),
-                DdevIntegrationBundle.message("dialog.exportDatabase.title"), wslProject, pathMapper,
+                dialogTitle(), wslProject, pathMapper,
                 commandPath -> DdevRunner.getInstance().exportDatabase(project, commandPath));
+    }
+
+    private static @NotNull String dialogTitle() {
+        return DdevIntegrationBundle.message("dialog.exportDatabase.title");
     }
 }
