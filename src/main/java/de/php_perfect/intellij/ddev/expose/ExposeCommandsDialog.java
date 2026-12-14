@@ -17,6 +17,7 @@ import com.intellij.util.ui.JBUI;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.settings.DdevApplicationSettings;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -152,7 +153,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
             return;
         }
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            final List<String> binaries = vendorBinaries(basePath);
+            final List<String> binaries = vendorBinaries(DdevProjectRoot.find(basePath));
             if (binaries.isEmpty()) {
                 return;
             }
@@ -184,7 +185,7 @@ public final class ExposeCommandsDialog extends DialogWrapper {
      * The project's Composer binaries, which are on the web container's PATH.
      */
     @NotNull List<String> vendorBinaries() {
-        return vendorBinaries(this.project.getBasePath());
+        return vendorBinaries(DdevProjectRoot.of(this.project));
     }
 
     static @NotNull List<String> vendorBinaries(@Nullable String root) {
