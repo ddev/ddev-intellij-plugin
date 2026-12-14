@@ -51,6 +51,25 @@ final class DdevTerminalRunnerTest extends BasePlatformTestCase {
     }
 
     @Test
+    void customArgumentsAndTitle() throws ExecutionException {
+        stubDdevBinary("/usr/local/bin/ddev");
+        final DdevTerminalRunner runner = new DdevTerminalRunner(
+                getProject(), List.of("ssh", "-s", "solr"), "DDEV solr");
+
+        Assertions.assertEquals(List.of("/usr/local/bin/ddev", "ssh", "-s", "solr"), runner.createSessionCommand());
+        Assertions.assertEquals("DDEV solr", runner.getDefaultTabTitle());
+    }
+
+    @Test
+    void sessionCommandFailsWithMissingOrBlankBinary() {
+        stubDdevBinary(null);
+        Assertions.assertThrows(ExecutionException.class, new DdevTerminalRunner(getProject())::createSessionCommand);
+
+        stubDdevBinary(" ");
+        Assertions.assertThrows(ExecutionException.class, new DdevTerminalRunner(getProject())::createSessionCommand);
+    }
+
+    @Test
     void terminalIsNotPersistent() {
         Project project = getProject();
         DdevTerminalRunner ddevTerminalRunner = new DdevTerminalRunner(project);
