@@ -181,13 +181,17 @@ public final class DdevStateManagerImpl implements DdevStateManager {
      * notification instead of being logged as IDE errors.
      */
     private void reportFailure(@NotNull String command, @NotNull CommandFailedException exception, @NotNull AtomicBoolean reported) {
+        // Log only the sanitized message and cause type so nested process errors cannot leak raw command lines.
+        final String baseMessage = Objects.requireNonNullElse(exception.getMessage(), "DDEV " + command + " failed");
+        final String diagnostic = baseMessage + (exception.getCause() == null
+                ? "" : " (" + exception.getCause().getClass().getSimpleName() + ")");
         if (!reported.compareAndSet(false, true)) {
-            LOG.debug(exception);
+            LOG.debug(diagnostic);
             return;
         }
 
-        LOG.warn(exception);
-        final String reason = Objects.requireNonNullElse(exception.getDdevMessage(), exception.getMessage());
+        LOG.warn(diagnostic);
+        final String reason = Objects.requireNonNullElse(exception.getDdevMessage(), baseMessage);
         DdevNotifier.getInstance(this.project).notifyDdevCommandFailed(command, reason);
     }
 }

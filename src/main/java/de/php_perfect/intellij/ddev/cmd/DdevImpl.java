@@ -42,7 +42,7 @@ public final class DdevImpl implements Ddev {
             return new Version(m.group(1));
         }
 
-        throw new CommandFailedException("Unexpected output of ddev version command: " + versionString);
+        throw new CommandFailedException("Unexpected output of ddev version command");
     }
 
     public @NotNull Versions detailedVersions(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
@@ -55,51 +55,53 @@ public final class DdevImpl implements Ddev {
 
     private @NotNull String executeVersionCommand(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
         final GeneralCommandLine commandLine = createDdevCommandLine(binary, "--version", project, false);
+        // Capture before execution, since WSL patching mutates GeneralCommandLine in place.
+        final String commandSummary = CommandLineSummary.format(commandLine);
 
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, VERSION_COMMAND_TIMEOUT, false);
 
             if (processOutput.isTimeout()) {
-                throw new CommandFailedException("Command timed out after " + (VERSION_COMMAND_TIMEOUT / 1000) + " seconds: " + commandLine.getCommandLineString() + " in " + commandLine.getWorkDirectory().getPath());
+                throw new CommandFailedException("Command timed out after " + (VERSION_COMMAND_TIMEOUT / 1000) + " seconds: " + commandSummary);
             }
 
             if (processOutput.getExitCode() != 0) {
-                throw new CommandFailedException("Command '" + commandLine.getCommandLineString() + "' returned non zero exit code " + processOutput,
+                throw new CommandFailedException("Command '" + commandSummary + "' returned non zero exit code " + processOutput.getExitCode(),
                         DdevErrorOutput.extractMessage(processOutput.getStderr()));
             }
 
             return processOutput.getStdout();
         } catch (ExecutionException exception) {
-            throw new CommandFailedException("Failed to execute " + commandLine.getCommandLineString(), exception);
+            throw new CommandFailedException("Failed to execute " + commandSummary, exception);
         }
     }
 
     private @NotNull <T> T execute(final @NotNull String binary, final @NotNull String action, final @NotNull Type type, final @NotNull Project project, int timeout) throws CommandFailedException {
         final GeneralCommandLine commandLine = createDdevCommandLine(binary, action, project);
+        final String commandSummary = CommandLineSummary.format(commandLine);
 
-        ProcessOutput processOutput = null;
         try {
-            processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, timeout, false);
+            final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, timeout, false);
 
             if (processOutput.isTimeout()) {
-                throw new CommandFailedException("Command timed out after " + (timeout / 1000) + " seconds: " + commandLine.getCommandLineString() + " in " + commandLine.getWorkDirectory().getPath());
+                throw new CommandFailedException("Command timed out after " + (timeout / 1000) + " seconds: " + commandSummary);
             }
 
             if (processOutput.getExitCode() != 0) {
-                throw new CommandFailedException("Command '" + commandLine.getCommandLineString() + "' returned non zero exit code " + processOutput,
+                throw new CommandFailedException("Command '" + commandSummary + "' returned non zero exit code " + processOutput.getExitCode(),
                         DdevErrorOutput.extractMessage(processOutput.getStderr()));
             }
 
             if (processOutput.getStdout().isBlank()) {
-                throw new CommandFailedException("Command '" + commandLine.getCommandLineString() + "' returned no output",
+                throw new CommandFailedException("Command '" + commandSummary + "' returned no output",
                         DdevErrorOutput.extractMessage(processOutput.getStderr()));
             }
 
             return JsonParser.getInstance().parse(processOutput.getStdout(), type);
         } catch (ExecutionException exception) {
-            throw new CommandFailedException("Failed to execute " + commandLine.getCommandLineString(), exception);
+            throw new CommandFailedException("Failed to execute " + commandSummary, exception);
         } catch (JsonParserException exception) {
-            throw new CommandFailedException("Failed to parse output of command '" + commandLine.getCommandLineString() + "': " + processOutput.getStdout(), exception);
+            throw new CommandFailedException("Failed to parse output of command '" + commandSummary + "'", exception);
         }
     }
 

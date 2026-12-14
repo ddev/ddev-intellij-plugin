@@ -232,6 +232,30 @@ final class DdevContainerExecutorImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void describeExecSummaryOmitsCredentialValuesAndUnsafeMetadata() {
+        final Map<String, String> env = new LinkedHashMap<>();
+        env.put("APP_KEY", "base64:exec-app-key");
+        env.put("PWD", "/var/www/html");
+        env.put(null, "ignored");
+
+        final String summary = DdevContainerExecutorImpl.describeExecSummary(
+                "web", env, "mysql", List.of("-uroot", "-pEXEC_SECRET", "--author=Jane"));
+        Assertions.assertEquals("service=web, executable=mysql, envKeys=[APP_KEY, PWD], argCount=3", summary);
+        Assertions.assertFalse(summary.contains("exec-app-key"), summary);
+        Assertions.assertFalse(summary.contains("EXEC_SECRET"), summary);
+
+        final String custom = DdevContainerExecutorImpl.describeExecSummary(
+                "custom --token=PRIVATE", Map.of("NAME=PRIVATE", "value"),
+                "bash -c PRIVATE", List.of("PRIVATE"));
+        Assertions.assertEquals("service=<custom>, executable=<custom>, envKeys=[], argCount=1", custom);
+        Assertions.assertFalse(custom.contains("PRIVATE"), custom);
+
+        final String defaulted = DdevContainerExecutorImpl.describeExecSummary(
+                "  ", Map.of(), "/usr/bin/php", List.of("-v"));
+        Assertions.assertEquals("service=web, executable=<custom>, envKeys=[], argCount=1", defaulted);
+    }
+
+    @Test
     void translatesProjectPathsBidirectionally() {
         final DdevContainerExecutorImpl executor = new DdevContainerExecutorImpl(this.getProject());
         final String basePath = this.getProject().getBasePath();

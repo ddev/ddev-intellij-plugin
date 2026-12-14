@@ -3,8 +3,12 @@ package de.php_perfect.intellij.ddev.state;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.ProcessNotCreatedException;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationsManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.testFramework.LoggedErrorProcessor;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.cmd.BinaryLocator;
@@ -14,6 +18,8 @@ import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import de.php_perfect.intellij.ddev.settings.DdevWorkspaceSettings;
 import de.php_perfect.intellij.ddev.version.Version;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +30,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 final class DdevStateManagerTest extends BasePlatformTestCase {
     @Override
@@ -178,6 +185,44 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
     }
 
     @Test
+    void testFailingVersionLogsSanitizedDiagnosticWithoutCause() {
+        final Project project = this.getProject();
+        final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
+        settings.ddevBinary = "ddev";
+
+        try {
+            final DdevNotifier notifier = Mockito.mock(DdevNotifier.class);
+            ServiceContainerUtil.replaceService(project, DdevNotifier.class, notifier, this.getTestRootDisposable());
+
+            final MockProcessExecutor mockProcessExecutor = (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
+            mockProcessExecutor.addProcessFailure("ddev --version",
+                    new ProcessNotCreatedException("Cannot run /PRIVATE/ddev --token=PRIVATE_VALUE",
+                            new GeneralCommandLine("/PRIVATE/ddev", "--version", "--token=PRIVATE_VALUE")));
+
+            final AtomicReference<String> warningMessage = new AtomicReference<>();
+            final AtomicReference<Throwable> warningCause = new AtomicReference<>();
+
+            LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
+                @Override
+                public boolean processWarn(@NotNull String category, @NotNull String message, @Nullable Throwable t) {
+                    if (message.contains("Failed to execute")) {
+                        warningMessage.set(message);
+                        warningCause.set(t);
+                        return false;
+                    }
+                    return super.processWarn(category, message, t);
+                }
+            }, () -> new DdevStateManagerImpl(project).initialize());
+
+            Assertions.assertEquals("Failed to execute ddev --version (argCount=1) (ProcessNotCreatedException)", warningMessage.get());
+            Assertions.assertNull(warningCause.get(), "ProcessNotCreatedException causes can include unredacted command lines");
+            Mockito.verify(notifier).notifyDdevCommandFailed("--version", "Failed to execute ddev --version (argCount=1)");
+        } finally {
+            settings.ddevBinary = "";
+        }
+    }
+
+    @Test
     void testRepeatedVersionFailureKeepsVersionEmpty() {
         final Project project = this.getProject();
         final DdevWorkspaceSettings settings = DdevWorkspaceSettings.getInstance(project);
@@ -229,6 +274,11 @@ final class DdevStateManagerTest extends BasePlatformTestCase {
         ddevConfigLoader.setExists(false);
 
         DdevStateManager.getInstance(this.getProject()).resetState();
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        final NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        for (Notification notification : notificationManager.getNotificationsOfType(Notification.class, this.getProject())) {
+            notificationManager.expire(notification);
+        }
 
         super.tearDown();
     }

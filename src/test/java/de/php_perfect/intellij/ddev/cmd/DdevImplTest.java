@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
@@ -133,7 +134,8 @@ final class DdevImplTest extends BasePlatformTestCase {
         this.executor().addProcessOutput("ddev --version", new ProcessOutput("something else", "", 0, false, false));
 
         final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().version("ddev", getProject()));
-        Assertions.assertTrue(exception.getMessage().contains("something else"));
+        Assertions.assertTrue(exception.getMessage().contains("Unexpected output"));
+        Assertions.assertFalse(exception.getMessage().contains("something else"));
     }
 
     @Test
@@ -181,11 +183,47 @@ final class DdevImplTest extends BasePlatformTestCase {
 
     @Test
     void describeWithInvalidJson() {
-        this.executor().addProcessOutput("ddev describe --json-output", new ProcessOutput("not json", "", 0, false, false));
+        this.executor().addProcessOutput("ddev describe --json-output",
+                new ProcessOutput("{\"dbinfo\":{\"password\":\"leaked-secret\"}} not json", "", 0, false, false));
 
         final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
-        Assertions.assertTrue(exception.getMessage().endsWith("not json"));
+        Assertions.assertTrue(exception.getMessage().contains("Failed to parse output"));
+        Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
         Assertions.assertNotNull(exception.getCause());
+        Assertions.assertFalse(exception.getCause().getMessage().contains("leaked-secret"));
+    }
+
+    @Test
+    void describeNonZeroExitDoesNotLeakStdout() {
+        this.executor().addProcessOutput("ddev describe --json-output",
+                new ProcessOutput("{\"dbinfo\":{\"password\":\"leaked-secret\"}}", "command failed", 1, false, false));
+
+        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().describe("ddev", getProject()));
+        Assertions.assertTrue(exception.getMessage().contains("exit code 1"));
+        Assertions.assertFalse(exception.getMessage().contains("leaked-secret"));
+    }
+
+    @Test
+    void describePreservesSummaryWhenExecutorMutatesCommandLineInPlace() {
+        final ProcessExecutor mutatingExecutor = (commandLine, timeout, loginShell) -> {
+            // Simulate WSLDistribution.patchCommandLine mutating GeneralCommandLine in place.
+            commandLine.setExePath("wsl.exe");
+            commandLine.getParametersList().clearAll();
+            commandLine.addParameters("--distribution", "Ubuntu", "--", "ddev", "describe", "--json-output");
+            return new ProcessOutput("", "command failed", 1, false, false);
+        };
+        ServiceContainerUtil.replaceService(
+                ApplicationManager.getApplication(),
+                ProcessExecutor.class,
+                mutatingExecutor,
+                this.getTestRootDisposable()
+        );
+
+        final CommandFailedException exception = Assertions.assertThrows(CommandFailedException.class,
+                () -> new DdevImpl().describe("/usr/local/bin/ddev", getProject()));
+        Assertions.assertTrue(exception.getMessage().contains("ddev describe (argCount=2)"), exception.getMessage());
+        Assertions.assertFalse(exception.getMessage().contains("wsl.exe"), exception.getMessage());
+        Assertions.assertFalse(exception.getMessage().contains("Ubuntu"), exception.getMessage());
     }
 
     private MockProcessExecutor executor() {
