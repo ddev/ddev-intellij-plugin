@@ -24,8 +24,6 @@ public interface DdevRunner {
 
     void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName);
 
-    void deleteSnapshot(@NotNull Project project, @NotNull String snapshotName);
-
     void clearSnapshots(@NotNull Project project);
 
     void importDatabase(@NotNull Project project, @NotNull String filePath);

@@ -3,11 +3,11 @@ package de.php_perfect.intellij.ddev.actions;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
-import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.function.BinaryOperator;
@@ -26,15 +26,24 @@ abstract class DdevDatabaseAction extends DdevRunAction {
         }
 
         final Description description = state.getDescription();
-        return description != null
-                && description.getStatus() == Description.Status.RUNNING
-                && description.getDatabaseInfo() != null;
+        if (description == null || description.getStatus() != Description.Status.RUNNING) {
+            return false;
+        }
+
+        final var services = description.getServices();
+        final var db = services.get("db");
+        if (services.containsKey("db") && (db == null || !db.isTerminalAvailable())) {
+            return false;
+        }
+
+        final DatabaseInfo databaseInfo = description.getDatabaseInfo();
+        return databaseInfo != null && databaseInfo.type() != null;
     }
 
     static void resolveCommandPath(@NotNull Project project, @NotNull String filePath,
                                    @NotNull String errorTitle, @NotNull Consumer<String> onResolved) {
-        final String projectRoot = DdevProjectRoot.of(project);
-        resolveCommandPath(project, filePath, projectRoot, errorTitle, WslAware.isWslPath(projectRoot),
+        final String basePath = project.getBasePath();
+        resolveCommandPath(project, filePath, basePath, errorTitle, WslAware.isWslPath(basePath),
                 WslAware::toCommandPath, onResolved);
     }
 

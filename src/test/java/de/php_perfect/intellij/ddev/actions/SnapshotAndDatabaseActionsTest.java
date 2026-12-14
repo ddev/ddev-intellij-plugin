@@ -29,6 +29,7 @@ import de.php_perfect.intellij.ddev.cmd.DatabaseInfo;
 import de.php_perfect.intellij.ddev.cmd.Ddev;
 import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.Service;
 import de.php_perfect.intellij.ddev.cmd.Snapshot;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
 import org.junit.jupiter.api.AfterEach;
@@ -43,7 +44,9 @@ import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -102,13 +105,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     }
 
     @Test
-    void deleteAndClearSnapshotsActiveWhenAvailableAndConfigured() {
+    void clearSnapshotsActiveWhenAvailableAndConfigured() {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
-        assertThat(new DdevDeleteSnapshotAction().isActive(getProject())).isTrue();
         assertThat(new DdevClearSnapshotsAction().isActive(getProject())).isTrue();
 
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, false, null);
-        assertThat(new DdevDeleteSnapshotAction().isActive(getProject())).isFalse();
         assertThat(new DdevClearSnapshotsAction().isActive(getProject())).isFalse();
     }
 
@@ -118,13 +119,42 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         assertThat(new DdevImportDatabaseAction().isActive(getProject())).isFalse();
         assertThat(new DdevExportDatabaseAction().isActive(getProject())).isFalse();
 
+        final DatabaseInfo dbInfo = new DatabaseInfo(DatabaseInfo.Type.MARIADB, "11.8", 3306, "db", "db", "db", "db", 33060);
         Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
-                .databaseInfo(new DatabaseInfo(DatabaseInfo.Type.MARIADB, "11.8", 3306, "db", "db", "db", "db", 33060))
+                .databaseInfo(dbInfo)
                 .build());
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isTrue();
         assertThat(new DdevRestoreSnapshotAction().isActive(getProject())).isTrue();
         assertThat(new DdevImportDatabaseAction().isActive(getProject())).isTrue();
         assertThat(new DdevExportDatabaseAction().isActive(getProject())).isTrue();
+
+        // Unknown/empty database info or stopped/null db service disables database actions.
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
+                .databaseInfo(new DatabaseInfo(null, null, 0, null, null, null, null, 0))
+                .build());
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+
+        final Service stoppedDb = Mockito.mock(Service.class);
+        Mockito.when(stoppedDb.isTerminalAvailable()).thenReturn(false);
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
+                .databaseInfo(dbInfo)
+                .services(Map.of("db", stoppedDb))
+                .build());
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+
+        final Map<String, Service> nullDbEntry = new HashMap<>();
+        nullDbEntry.put("db", null);
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
+                .databaseInfo(dbInfo)
+                .services(nullDbEntry)
+                .build());
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
+
+        Mockito.when(state.getDescription()).thenReturn(Description.builder().status(Description.Status.RUNNING)
+                .databaseInfo(dbInfo)
+                .services(Map.of("db", new Service("ddev-site-db", null, null)))
+                .build());
+        assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isTrue();
 
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.STOPPED);
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
@@ -138,37 +168,35 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         final Snapshot blank = new Snapshot("  ", "2026-01-02T00:00:00Z");
         Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(older, blank, newer));
 
-        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", true)).containsExactly(newer, older);
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev")).containsExactly(newer, older);
 
         Mockito.when(this.ddev.listSnapshots("broken", getProject()))
                 .thenThrow(new CommandFailedException("failed"));
-        assertThat(SnapshotChooser.loadSnapshots(getProject(), "broken", true)).isNull();
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "broken")).isNull();
         Mockito.verify(this.notifier).notifySnapshotListFailed();
 
         final Project disposedProject = Mockito.mock(Project.class);
         Mockito.when(disposedProject.isDisposed()).thenReturn(true);
         Mockito.when(this.ddev.listSnapshots("broken", disposedProject))
                 .thenThrow(new CommandFailedException("failed"));
-        assertThat(SnapshotChooser.loadSnapshots(disposedProject, "broken", true)).isNull();
+        assertThat(SnapshotChooser.loadSnapshots(disposedProject, "broken")).isNull();
         Mockito.verify(disposedProject, Mockito.never()).getService(DdevNotifier.class);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void worktreeSnapshotsRestoreByPathAndAreExcludedFromDeletion() throws Exception {
+    void worktreeSnapshotsRestoreByPath() throws Exception {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
-        final Snapshot local = new Snapshot("same-name", "2026-01-01T08:00:00Z", "same-name", "same-name", "/repo/main");
+        final Snapshot local = new Snapshot("same-name", "2026-01-01T08:00:00Z", "same-name", "same-name");
         final Snapshot sibling = new Snapshot(
                 "same-name",
                 "2026-01-02T08:00:00Z",
                 "same-name (feature-branch)",
-                "/repo/feature-branch/.ddev/db_snapshots/same-name-mariadb_11.8.gz",
-                "/repo/feature-branch"
+                "/repo/feature-branch/.ddev/db_snapshots/same-name-mariadb_11.8.gz"
         );
         Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(local, sibling));
 
-        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", true)).containsExactly(sibling, local);
-        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", false)).containsExactly(local);
+        assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev")).containsExactly(sibling, local);
         assertThat(SnapshotChooser.formatEntry(sibling)).startsWith("same-name (feature-branch) · ");
 
         final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
@@ -194,22 +222,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
                 getProject(),
                 "/repo/feature-branch/.ddev/db_snapshots/same-name-mariadb_11.8.gz"
         );
-
-        final DdevDeleteSnapshotAction deleteAction = new DdevDeleteSnapshotAction();
-        deleteAction.actionPerformed(event(deleteAction));
-        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-
-        // Even if invoked with a sibling snapshot directly, delete refuses to target the local project.
-        callbackCaptor.getValue().consume(sibling);
-        Mockito.verify(this.runner, Mockito.never()).deleteSnapshot(Mockito.any(), Mockito.anyString());
-
-        callbackCaptor.getValue().consume(local);
-        Mockito.verify(this.runner).deleteSnapshot(getProject(), "same-name");
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void restoreAndDeleteSnapshotActionsRunThroughPopupChooser() throws Exception {
+    void restoreSnapshotActionRunsThroughPopupChooser() throws Exception {
         DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
         final Snapshot snap = new Snapshot("snap-restore", "2026-01-01T00:00:00Z");
         Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of(snap));
@@ -239,17 +256,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         TestDialogManager.setTestDialog(TestDialog.YES);
         callbackCaptor.getValue().consume(snap);
         Mockito.verify(this.runner).restoreSnapshot(getProject(), "snap-restore");
-
-        TestDialogManager.setTestDialog(TestDialog.NO);
-        final DdevDeleteSnapshotAction deleteAction = new DdevDeleteSnapshotAction();
-        deleteAction.actionPerformed(event(deleteAction));
-        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-        callbackCaptor.getValue().consume(snap);
-        Mockito.verify(this.runner, Mockito.never()).deleteSnapshot(Mockito.any(), Mockito.anyString());
-
-        TestDialogManager.setTestDialog(TestDialog.YES);
-        callbackCaptor.getValue().consume(snap);
-        Mockito.verify(this.runner).deleteSnapshot(getProject(), "snap-restore");
 
         Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(List.of());
         TestDialogManager.setTestDialog(TestDialog.OK);
@@ -360,11 +366,11 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         final Snapshot rawDateOld = new Snapshot("raw-old", "2024/01/01");
         final Snapshot rawDateNew = new Snapshot("raw-new", "2025/01/01");
         final Snapshot isoDate = new Snapshot("iso", "2026-01-01T00:00:00Z");
-        final Snapshot blankLabelAndPath = new Snapshot("plain", "", "  ", "  ", null);
+        final Snapshot blankLabelAndPath = new Snapshot("plain", "", "  ", "  ");
         Mockito.when(this.ddev.listSnapshots("ddev", getProject()))
                 .thenReturn(Arrays.asList(null, nullDateA, rawDateOld, isoDate, nullDateB, rawDateNew, blankLabelAndPath));
 
-        final List<Snapshot> loaded = SnapshotChooser.loadSnapshots(getProject(), "ddev", true);
+        final List<Snapshot> loaded = SnapshotChooser.loadSnapshots(getProject(), "ddev");
         assertThat(loaded).hasSize(6);
         assertThat(loaded.subList(0, 3)).containsExactly(isoDate, rawDateNew, rawDateOld);
         assertThat(loaded.subList(3, 6)).containsExactlyInAnyOrder(nullDateA, nullDateB, blankLabelAndPath);
@@ -372,10 +378,9 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         assertThat(SnapshotChooser.formatEntry(nullDateA)).isEqualTo("null-a");
         assertThat(SnapshotChooser.formatEntry(blankLabelAndPath)).isEqualTo("plain");
         assertThat(SnapshotChooser.formatEntry(rawDateNew)).isEqualTo("raw-new · 2025/01/01");
-        assertThat(blankLabelAndPath.isLocal()).isTrue();
         assertThat(blankLabelAndPath.displayLabel()).isEqualTo("plain");
         assertThat(blankLabelAndPath.restoreTarget()).isEqualTo("plain");
-        assertThat(new Snapshot(null, null).hasUsableName()).isFalse();
+        assertThat(new Snapshot(null, null).hasUsableRestoreTarget()).isFalse();
 
         final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
         final IPopupChooserBuilder<Snapshot> builder = Mockito.mock(IPopupChooserBuilder.class);
@@ -418,7 +423,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
                 List.of(blank, unparseableBetween, laterUtcLowerClock, earlierUtcHigherClock)
         )) {
             Mockito.when(this.ddev.listSnapshots("ddev", getProject())).thenReturn(input);
-            assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev", true))
+            assertThat(SnapshotChooser.loadSnapshots(getProject(), "ddev"))
                     .containsExactly(laterUtcLowerClock, earlierUtcHigherClock, unparseableBetween, blank);
         }
     }
@@ -426,7 +431,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
     @Test
     void actionsHandleUnavailableStateAndMissingBinary() {
         DdevStateStub.install(getProject(), getTestRootDisposable(), false, false, null);
-        assertThat(new DdevDeleteSnapshotAction().isActive(getProject())).isFalse();
         assertThat(new DdevClearSnapshotsAction().isActive(getProject())).isFalse();
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
 
@@ -434,10 +438,8 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         Mockito.when(unavailableBinaryState.getDdevBinary()).thenReturn(null);
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
         new DdevRestoreSnapshotAction().actionPerformed(event(new DdevRestoreSnapshotAction()));
-        new DdevDeleteSnapshotAction().actionPerformed(event(new DdevDeleteSnapshotAction()));
         Mockito.when(unavailableBinaryState.getDdevBinary()).thenReturn("  ");
         new DdevRestoreSnapshotAction().actionPerformed(event(new DdevRestoreSnapshotAction()));
-        new DdevDeleteSnapshotAction().actionPerformed(event(new DdevDeleteSnapshotAction()));
         Mockito.verifyNoInteractions(this.ddev);
 
         final var runningState = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();

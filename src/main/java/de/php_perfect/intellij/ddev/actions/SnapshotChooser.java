@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Lets the user pick one of the project's database snapshots to restore or delete.
+ * Lets the user pick one of the project's database snapshots to restore.
  */
 public final class SnapshotChooser {
     private static final DateTimeFormatter DISPLAY_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
@@ -40,14 +40,26 @@ public final class SnapshotChooser {
     }
 
     public static void restore(@NotNull Project project, @NotNull String binary) {
-        choose(project, binary, true);
+        final String title = DdevIntegrationBundle.message("snapshot.restore.popupTitle");
+        new Task.Backgroundable(project, DdevIntegrationBundle.message("snapshot.loading"), true) {
+            private @Nullable List<Snapshot> snapshots;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                this.snapshots = loadSnapshots(project, binary);
+            }
+
+            @Override
+            public void onSuccess() {
+                if (project.isDisposed() || this.snapshots == null) {
+                    return;
+                }
+                showChoices(project, this.snapshots, title);
+            }
+        }.queue();
     }
 
-    public static void delete(@NotNull Project project, @NotNull String binary) {
-        choose(project, binary, false);
-    }
-
-    static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary, boolean restore) {
+    static @Nullable List<Snapshot> loadSnapshots(@NotNull Project project, @NotNull String binary) {
         final List<Snapshot> raw;
         try {
             raw = Ddev.getInstance().listSnapshots(binary, project);
@@ -58,36 +70,12 @@ public final class SnapshotChooser {
             return null;
         }
         return raw.stream()
-                .filter(snapshot -> snapshot != null && (restore
-                        ? snapshot.hasUsableRestoreTarget()
-                        : snapshot.isLocal() && snapshot.hasUsableName()))
+                .filter(snapshot -> snapshot != null && snapshot.hasUsableRestoreTarget())
                 .sorted(NEWEST_FIRST)
                 .toList();
     }
 
-    private static void choose(@NotNull Project project, @NotNull String binary, boolean restore) {
-        final String title = DdevIntegrationBundle.message(
-                restore ? "snapshot.restore.popupTitle" : "snapshot.delete.popupTitle");
-        new Task.Backgroundable(project, DdevIntegrationBundle.message("snapshot.loading"), true) {
-            private @Nullable List<Snapshot> snapshots;
-
-            @Override
-            public void run(@NotNull ProgressIndicator indicator) {
-                this.snapshots = loadSnapshots(project, binary, restore);
-            }
-
-            @Override
-            public void onSuccess() {
-                if (project.isDisposed() || this.snapshots == null) {
-                    return;
-                }
-                showChoices(project, this.snapshots, title, restore);
-            }
-        }.queue();
-    }
-
-    private static void showChoices(@NotNull Project project, @NotNull List<Snapshot> snapshots,
-                                    @NotNull String title, boolean restore) {
+    private static void showChoices(@NotNull Project project, @NotNull List<Snapshot> snapshots, @NotNull String title) {
         if (snapshots.isEmpty()) {
             Messages.showInfoMessage(project, DdevIntegrationBundle.message("snapshot.none.message"), title);
             return;
@@ -105,31 +93,21 @@ public final class SnapshotChooser {
                 })
                 .setNamerForFiltering(snapshot -> Objects.requireNonNullElse(snapshot.displayLabel(), ""))
                 .setFilterAlwaysVisible(true)
-                .setItemChosenCallback(snapshot -> confirm(project, snapshot, restore))
+                .setItemChosenCallback(snapshot -> confirmRestore(project, snapshot))
                 .createPopup()
                 .showCenteredInCurrentWindow(project);
     }
 
-    private static void confirm(@NotNull Project project, @NotNull Snapshot snapshot, boolean restore) {
-        final String target = restore ? snapshot.restoreTarget() : snapshot.name();
-        final boolean valid = restore
-                ? snapshot.hasUsableRestoreTarget()
-                : snapshot.isLocal() && snapshot.hasUsableName();
-        if (!valid || target == null) {
+    private static void confirmRestore(@NotNull Project project, @NotNull Snapshot snapshot) {
+        final String target = snapshot.restoreTarget();
+        if (!snapshot.hasUsableRestoreTarget() || target == null) {
             return;
         }
         final String display = Objects.requireNonNullElse(snapshot.displayLabel(), target);
-        final String title = DdevIntegrationBundle.message(
-                restore ? "snapshot.restore.confirm.title" : "snapshot.delete.confirm.title");
-        final String message = DdevIntegrationBundle.message(
-                restore ? "snapshot.restore.confirm.message" : "snapshot.delete.confirm.message", display);
-        if (!MessageDialogBuilder.yesNo(title, message).ask(project)) {
-            return;
-        }
-        if (restore) {
+        final String title = DdevIntegrationBundle.message("snapshot.restore.confirm.title");
+        final String message = DdevIntegrationBundle.message("snapshot.restore.confirm.message", display);
+        if (MessageDialogBuilder.yesNo(title, message).ask(project)) {
             DdevRunner.getInstance().restoreSnapshot(project, target);
-        } else {
-            DdevRunner.getInstance().deleteSnapshot(project, target);
         }
     }
 

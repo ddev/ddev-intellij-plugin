@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -93,21 +94,23 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.reset(this.runner);
         this.assertRunsAndRefreshesDescription(
                 ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "before-upgrade"),
-                "ddev snapshot restore before-upgrade",
+                "ddev snapshot restore -- before-upgrade",
+                "DDEV Restore Snapshot"
+        );
+
+        Mockito.reset(this.runner);
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "--latest"),
+                "ddev snapshot restore -- --latest",
                 "DDEV Restore Snapshot"
         );
 
         Mockito.reset(this.runner);
         this.assertRunsAndRefreshesDescription(
                 ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "/repo/feat/.ddev/db_snapshots/snap-mariadb_11.8.gz"),
-                "ddev snapshot restore /repo/feat/.ddev/db_snapshots/snap-mariadb_11.8.gz",
+                "ddev snapshot restore -- /repo/feat/.ddev/db_snapshots/snap-mariadb_11.8.gz",
                 "DDEV Restore Snapshot"
         );
-
-        Mockito.reset(this.runner);
-        new DdevRunnerImpl().deleteSnapshot(getProject(), "before-upgrade");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Delete Snapshot"));
-        Assertions.assertEquals("ddev snapshot --cleanup --name=before-upgrade --yes", commandLine.getValue().getCommandLineString());
 
         Mockito.reset(this.runner);
         new DdevRunnerImpl().clearSnapshots(getProject());
@@ -255,6 +258,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq(expectedTitle), afterCompletion.capture());
         Assertions.assertEquals(expectedCommandLine, commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals(Path.of(getProject().getBasePath()), commandLine.getValue().getWorkDirectory().toPath());
 
         ApplicationManager.getApplication().invokeAndWait(afterCompletion.getValue());
 

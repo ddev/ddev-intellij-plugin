@@ -24,8 +24,6 @@ import java.util.Objects;
 public final class DdevRunnerImpl implements DdevRunner {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
     private static final String CMD_SNAPSHOT = "snapshot";
-    private static final String FLAG_YES = "--yes";
-    private static final String FLAG_CLEANUP = "--cleanup";
 
     @Override
     public void start(@NotNull Project project) {
@@ -89,18 +87,9 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName) {
         final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
         Runner.getInstance(project).run(
-                this.createCommandLine(CMD_SNAPSHOT, project).withParameters("restore", snapshotName),
+                this.createCommandLine(CMD_SNAPSHOT, project).withParameters("restore", "--", snapshotName),
                 title,
                 () -> this.updateDescription(project)
-        );
-    }
-
-    @Override
-    public void deleteSnapshot(@NotNull Project project, @NotNull String snapshotName) {
-        final String title = DdevIntegrationBundle.message("ddev.run.deleteSnapshot");
-        Runner.getInstance(project).run(
-                this.createCommandLine(CMD_SNAPSHOT, project).withParameters(FLAG_CLEANUP, "--name=" + snapshotName, FLAG_YES),
-                title
         );
     }
 
@@ -108,7 +97,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void clearSnapshots(@NotNull Project project) {
         final String title = DdevIntegrationBundle.message("ddev.run.clearSnapshots");
         Runner.getInstance(project).run(
-                this.createCommandLine(CMD_SNAPSHOT, project).withParameters(FLAG_CLEANUP, FLAG_YES),
+                this.createCommandLine(CMD_SNAPSHOT, project).withParameters("--cleanup", "--yes"),
                 title
         );
     }

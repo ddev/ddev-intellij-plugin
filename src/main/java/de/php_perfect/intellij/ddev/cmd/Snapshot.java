@@ -6,31 +6,16 @@ import org.jetbrains.annotations.Nullable;
 /**
  * A database snapshot as returned by {@code ddev snapshot --list}.
  * DDEV serializes these with capitalized JSON keys. Since DDEV 1.25.6, sibling Git worktree
- * snapshots are included with {@code Label}, {@code Path}, and {@code SourceRoot}; older
- * versions omit those fields.
+ * snapshots are included with {@code Label} and {@code Path}; older versions omit those fields.
  */
 public record Snapshot(
         @SerializedName("Name") @Nullable String name,
         @SerializedName("Created") @Nullable String created,
         @SerializedName("Label") @Nullable String label,
-        @SerializedName("Path") @Nullable String path,
-        @SerializedName("SourceRoot") @Nullable String sourceRoot
+        @SerializedName("Path") @Nullable String path
 ) {
     public Snapshot(@Nullable String name, @Nullable String created) {
-        this(name, created, null, null, null);
-    }
-
-    public boolean hasUsableName() {
-        return this.name != null && !this.name.isBlank();
-    }
-
-    /**
-     * Returns whether this snapshot belongs to the current project rather than a sibling Git worktree.
-     * DDEV sets {@code Path} to the bare snapshot name for local snapshots and to an absolute file path
-     * for sibling worktree snapshots; older DDEV versions omit {@code Path}.
-     */
-    public boolean isLocal() {
-        return this.path == null || this.path.isBlank() || this.path.equals(this.name);
+        this(name, created, null, null);
     }
 
     /**

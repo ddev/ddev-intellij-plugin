@@ -107,14 +107,11 @@ final class DdevImplTest extends BasePlatformTestCase {
         this.executor().addProcessOutput("ddev snapshot --list --json-output", new ProcessOutput(output, "", 0, false, false));
 
         List<Snapshot> expected = List.of(
-                new Snapshot("snap", "2026-07-06T08:15:32+02:00", "snap", "snap", "/repo/main"),
-                new Snapshot("snap", "2026-07-07T08:15:32+02:00", "snap (feature)", "/repo/feature/.ddev/db_snapshots/snap-mariadb_11.8.gz", "/repo/feature")
+                new Snapshot("snap", "2026-07-06T08:15:32+02:00", "snap", "snap"),
+                new Snapshot("snap", "2026-07-07T08:15:32+02:00", "snap (feature)", "/repo/feature/.ddev/db_snapshots/snap-mariadb_11.8.gz")
         );
 
-        final List<Snapshot> snapshots = new DdevImpl().listSnapshots("ddev", getProject());
-        Assertions.assertEquals(expected, snapshots);
-        Assertions.assertTrue(snapshots.get(0).isLocal());
-        Assertions.assertFalse(snapshots.get(1).isLocal());
+        Assertions.assertEquals(expected, new DdevImpl().listSnapshots("ddev", getProject()));
     }
 
     @Test
