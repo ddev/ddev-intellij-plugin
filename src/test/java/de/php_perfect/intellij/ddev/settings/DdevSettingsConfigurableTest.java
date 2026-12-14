@@ -84,7 +84,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings.autoConfigurePhpInterpreter = true;
         this.settings.autoConfigureNodeJsInterpreter = false;
         this.settings.createSnapshotOnStop = true;
-        this.settings.omitSnapshotOnDelete = true;
 
         this.configurable.reset();
 
@@ -95,7 +94,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertTrue(this.checkbox("PHP Interpreter").isSelected());
         Assertions.assertFalse(this.checkbox("NodeJs Interpreter").isSelected());
         Assertions.assertTrue(this.checkbox("Create a database snapshot").isSelected());
-        Assertions.assertTrue(this.checkbox("Skip the automatic database snapshot").isSelected());
         Assertions.assertFalse(this.configurable.isModified());
     }
 
@@ -114,8 +112,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
                 "Data Source",
                 "PHP Interpreter",
                 "NodeJs Interpreter",
-                "Create a database snapshot",
-                "Skip the automatic database snapshot"
+                "Create a database snapshot"
         }) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
@@ -136,7 +133,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.checkbox("PHP Interpreter").setSelected(false);
         this.checkbox("NodeJs Interpreter").setSelected(false);
         this.checkbox("Create a database snapshot").setSelected(true);
-        this.checkbox("Skip the automatic database snapshot").setSelected(true);
 
         this.configurable.apply();
 
@@ -147,7 +143,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.settings.autoConfigurePhpInterpreter);
         Assertions.assertFalse(this.settings.autoConfigureNodeJsInterpreter);
         Assertions.assertTrue(this.settings.createSnapshotOnStop);
-        Assertions.assertTrue(this.settings.omitSnapshotOnDelete);
         Assertions.assertFalse(this.configurable.isModified());
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));

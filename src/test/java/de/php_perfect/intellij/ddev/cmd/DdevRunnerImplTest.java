@@ -102,33 +102,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
     @Test
     void delete() throws InterruptedException {
-        this.assertRunsAndRefreshesDescription(
-                ddevRunner -> ddevRunner.delete(getProject(), "my-site"),
-                "ddev delete --yes --omit-snapshot=false my-site",
-                "DDEV Delete"
-        );
-    }
-
-    @Test
-    void deleteOmitsSnapshotWhenConfigured() {
-        DdevSettingsState.getInstance(getProject()).omitSnapshotOnDelete = true;
-        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
-
-        new DdevRunnerImpl().delete(getProject(), "my-site");
-
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Delete"), Mockito.any(Runnable.class));
-        Assertions.assertEquals("ddev delete --yes --omit-snapshot my-site", commandLine.getValue().getCommandLineString());
-    }
-
-    @Test
-    void deleteRejectsUnsafeProjectNames() {
-        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
-        final Project project = getProject();
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, ""));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, "  "));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, "--all"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.delete(project, "site one"));
-        Mockito.verifyNoInteractions(this.runner);
+        this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.delete(getProject()), "ddev delete", "DDEV Delete");
     }
 
     @Test

@@ -47,6 +47,7 @@ final class DdevRunActionTest extends BasePlatformTestCase {
                 runAction("restart", DdevRestartAction::new, DdevRunner::restart),
                 runAction("stop", DdevStopAction::new, DdevRunner::stop),
                 runAction("power off", DdevPowerOffAction::new, DdevRunner::powerOff),
+                runAction("delete", DdevDeleteAction::new, DdevRunner::delete),
                 runAction("share", DdevShareAction::new, DdevRunner::share),
                 runAction("config", DdevConfigAction::new, DdevRunner::config)
         );

@@ -31,7 +31,6 @@ import de.php_perfect.intellij.ddev.cmd.DdevRunner;
 import de.php_perfect.intellij.ddev.cmd.Description;
 import de.php_perfect.intellij.ddev.cmd.Snapshot;
 import de.php_perfect.intellij.ddev.notification.DdevNotifier;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -584,73 +583,6 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         final var runningState = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
         Mockito.when(runningState.getDescription()).thenReturn(null);
         assertThat(new DdevCreateSnapshotAction().isActive(getProject())).isFalse();
-        assertThat(new DdevDeleteAction().isActive(getProject())).isTrue();
-    }
-
-    @Test
-    void deleteActionResolvesCurrentProjectBeforeConfirmationAndBindsTarget() throws Exception {
-        final var state = DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING).getState();
-        // Cached state still has the stale name "project-a", while live `ddev describe` reports "project-b".
-        Mockito.when(state.getDescription()).thenReturn(Description.builder().name("project-a").status(Description.Status.RUNNING).build());
-        Mockito.when(this.ddev.describe("ddev", getProject())).thenReturn(Description.builder().name("project-b").status(Description.Status.RUNNING).build());
-
-        final List<String> dialogMessages = new ArrayList<>();
-        TestDialogManager.setTestDialog(message -> {
-            dialogMessages.add(message);
-            return Messages.NO;
-        });
-
-        final DdevDeleteAction action = new DdevDeleteAction();
-        action.actionPerformed(event(action));
-        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-        assertThat(dialogMessages).singleElement().asString().contains("project-b").doesNotContain("project-a");
-        Mockito.verifyNoInteractions(this.runner);
-
-        dialogMessages.clear();
-        TestDialogManager.setTestDialog(message -> {
-            dialogMessages.add(message);
-            return Messages.YES;
-        });
-        action.actionPerformed(event(action));
-        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-        assertThat(dialogMessages).singleElement().asString().contains("project-b");
-        Mockito.verify(this.runner).delete(getProject(), "project-b");
-
-        // When live resolution fails or returns an unsafe name, delete aborts without calling the runner.
-        Mockito.reset(this.runner);
-        dialogMessages.clear();
-        Mockito.when(this.ddev.describe("ddev", getProject())).thenThrow(new CommandFailedException("broken config"));
-        action.actionPerformed(event(action));
-        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-        Mockito.verifyNoInteractions(this.runner);
-        assertThat(dialogMessages).singleElement().asString().contains("Could not determine the current DDEV project name");
-
-        assertThat(DdevDeleteAction.resolveCurrentProjectName(getProject(), "ddev")).isNull();
-        Mockito.doReturn(Description.builder().name("--all").build()).when(this.ddev).describe("ddev", getProject());
-        assertThat(DdevDeleteAction.resolveCurrentProjectName(getProject(), "ddev")).isNull();
-        Mockito.doReturn(Description.builder().name("   ").build()).when(this.ddev).describe("ddev", getProject());
-        assertThat(DdevDeleteAction.resolveCurrentProjectName(getProject(), "ddev")).isNull();
-
-        Mockito.when(state.getDdevBinary()).thenReturn("  ");
-        action.actionPerformed(event(action));
-        Mockito.verifyNoInteractions(this.runner);
-    }
-
-    @Test
-    void deleteConfirmMessageReflectsSettings() {
-        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
-        final boolean origOmit = settings.omitSnapshotOnDelete;
-        try {
-            settings.omitSnapshotOnDelete = false;
-            assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
-                    .contains("database", "snapshot is saved first");
-
-            settings.omitSnapshotOnDelete = true;
-            assertThat(DdevDeleteAction.confirmMessage(getProject(), "demo"))
-                    .contains("database", "without creating a database snapshot");
-        } finally {
-            settings.omitSnapshotOnDelete = origOmit;
-        }
     }
 
     @Test

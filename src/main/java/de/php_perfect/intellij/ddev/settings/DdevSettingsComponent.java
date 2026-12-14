@@ -31,7 +31,6 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
     private final @NotNull JBCheckBox createSnapshotOnStop = new JBCheckBox(DdevIntegrationBundle.message("settings.createSnapshotOnStop"));
-    private final @NotNull JBCheckBox omitSnapshotOnDelete = new JBCheckBox(DdevIntegrationBundle.message("settings.omitSnapshotOnDelete"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
@@ -118,10 +117,7 @@ public final class DdevSettingsComponent {
 
         final JPanel snapshotPanel = titledPanel(DdevIntegrationBundle.message("settings.snapshots"));
         this.createSnapshotOnStop.setAlignmentX(Component.LEFT_ALIGNMENT);
-        this.omitSnapshotOnDelete.setAlignmentX(Component.LEFT_ALIGNMENT);
         snapshotPanel.add(this.createSnapshotOnStop);
-        snapshotPanel.add(Box.createVerticalStrut(5));
-        snapshotPanel.add(this.omitSnapshotOnDelete);
 
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
@@ -240,14 +236,6 @@ public final class DdevSettingsComponent {
 
     public void setCreateSnapshotOnStop(boolean newStatus) {
         this.createSnapshotOnStop.setSelected(newStatus);
-    }
-
-    public boolean getOmitSnapshotOnDelete() {
-        return this.omitSnapshotOnDelete.isSelected();
-    }
-
-    public void setOmitSnapshotOnDelete(boolean newStatus) {
-        this.omitSnapshotOnDelete.setSelected(newStatus);
     }
 
     public @NotNull String getDdevBinary() {

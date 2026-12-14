@@ -29,7 +29,6 @@ public final class DdevRunnerImpl implements DdevRunner {
     private static final String CMD_SNAPSHOT = "snapshot";
     private static final String FLAG_YES = "--yes";
     private static final String FLAG_CLEANUP = "--cleanup";
-    private static final String FLAG_OMIT_SNAPSHOT = "--omit-snapshot";
 
     @Override
     public void start(@NotNull Project project) {
@@ -66,17 +65,10 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     @Override
-    public void delete(@NotNull Project project, @NotNull String projectName) {
-        requireProjectName(projectName);
+    public void delete(@NotNull Project project) {
         final String title = DdevIntegrationBundle.message("ddev.run.delete");
-        // Override DDEV's global omit_snapshot_on_delete so the command matches the confirmation message.
-        final String snapshotFlag = DdevSettingsState.getInstance(project).omitSnapshotOnDelete
-                ? FLAG_OMIT_SNAPSHOT
-                : FLAG_OMIT_SNAPSHOT + "=false";
-        final GeneralCommandLine commandLine = this.createCommandLine("delete", project)
-                .withParameters(FLAG_YES, snapshotFlag, projectName);
-
-        Runner.getInstance(project).run(commandLine, title, () -> this.updateDescription(project));
+        final Runner runner = Runner.getInstance(project);
+        runner.run(this.createCommandLine("delete", project), title, () -> this.updateDescription(project));
     }
 
     @Override
@@ -160,12 +152,6 @@ public final class DdevRunnerImpl implements DdevRunner {
                         this.createCommandLine("export-db", project).withParameters(compressionFlag, "--file=" + commandPath),
                         title
                 ));
-    }
-
-    private static void requireProjectName(@NotNull String projectName) {
-        if (projectName.isBlank() || projectName.startsWith("-") || projectName.chars().anyMatch(Character::isWhitespace)) {
-            throw new IllegalArgumentException("Unsafe DDEV project name: " + projectName);
-        }
     }
 
     private static void requireSnapshotName(@NotNull String snapshotName) {

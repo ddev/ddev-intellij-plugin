@@ -17,7 +17,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
     public boolean autoConfigurePhpInterpreter;
     public boolean autoConfigureNodeJsInterpreter;
     public boolean createSnapshotOnStop;
-    public boolean omitSnapshotOnDelete;
 
     public DdevSettingsState() {
         // Set default values for new installations
@@ -27,7 +26,6 @@ public final class DdevSettingsState implements PersistentStateComponent<DdevSet
         this.autoConfigurePhpInterpreter = true;
         this.autoConfigureNodeJsInterpreter = true;
         this.createSnapshotOnStop = false;
-        this.omitSnapshotOnDelete = false;
     }
 
     public static @NotNull DdevSettingsState getInstance(Project project) {
