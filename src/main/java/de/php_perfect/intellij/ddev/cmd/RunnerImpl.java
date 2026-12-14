@@ -47,6 +47,9 @@ public final class RunnerImpl implements Runner, Disposable {
                      @Nullable Runnable afterCompletion, boolean onlyOnSuccess) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (this.project.isDisposed()) {
+                return;
+            }
             // Capture before WSL patching, which mutates GeneralCommandLine in place.
             final String commandSummary = CommandLineSummary.format(commandLine);
             try {
@@ -54,6 +57,10 @@ public final class RunnerImpl implements Runner, Disposable {
 
                 // Switch back to EDT for UI operations
                 ApplicationManager.getApplication().invokeLater(() -> {
+                    if (this.project.isDisposed()) {
+                        processHandler.destroyProcess();
+                        return;
+                    }
                     final Runnable completionCallback = afterCompletion == null ? null : () -> {
                         if (!onlyOnSuccess || Integer.valueOf(0).equals(processHandler.getExitCode())) {
                             afterCompletion.run();

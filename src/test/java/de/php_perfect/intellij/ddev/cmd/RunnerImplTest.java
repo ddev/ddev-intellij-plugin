@@ -4,8 +4,10 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LoggedErrorProcessor;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.jetbrains.annotations.NotNull;
@@ -136,5 +138,54 @@ final class RunnerImplTest extends BasePlatformTestCase {
         Assertions.assertFalse(message.get().contains(missingBinary));
         Assertions.assertFalse(message.get().contains("PRIVATE_VALUE"));
         Assertions.assertNull(cause.get(), "Process creation errors can include the entire unredacted command");
+    }
+
+    @Test
+    void skipsExecutionWhenProjectIsDisposed() throws InterruptedException {
+        final Project disposedProject = Mockito.mock(Project.class);
+        final CountDownLatch checked = new CountDownLatch(1);
+        Mockito.when(disposedProject.isDisposed()).thenAnswer(invocation -> {
+            checked.countDown();
+            return true;
+        });
+
+        final RunnerImpl disposedRunner = new RunnerImpl(disposedProject);
+        try {
+            final CountDownLatch completed = new CountDownLatch(1);
+            final GeneralCommandLine commandLine = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-version")
+                    .withWorkDirectory(System.getProperty("java.io.tmpdir"));
+            disposedRunner.run(commandLine, "Disposed", completed::countDown);
+
+            Assertions.assertTrue(checked.await(10, TimeUnit.SECONDS));
+            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            Assertions.assertEquals(1, completed.getCount());
+        } finally {
+            Disposer.dispose(disposedRunner);
+        }
+
+        final Project closingProject = Mockito.mock(Project.class);
+        final CountDownLatch secondCheck = new CountDownLatch(1);
+        // First check (on pooled thread) returns false, second check (on EDT) returns true.
+        Mockito.when(closingProject.isDisposed()).thenReturn(false).thenAnswer(invocation -> {
+            secondCheck.countDown();
+            return true;
+        });
+
+        final RunnerImpl closingRunner = new RunnerImpl(closingProject);
+        try {
+            final CountDownLatch completed = new CountDownLatch(1);
+            final GeneralCommandLine commandLine = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-version")
+                    .withWorkDirectory(System.getProperty("java.io.tmpdir"));
+            closingRunner.run(commandLine, "Closing", completed::countDown);
+
+            final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (secondCheck.getCount() > 0 && System.nanoTime() < deadline) {
+                ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+            }
+            Assertions.assertEquals(0, secondCheck.getCount());
+            Assertions.assertEquals(1, completed.getCount());
+        } finally {
+            Disposer.dispose(closingRunner);
+        }
     }
 }

@@ -22,8 +22,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Lets the user pick one of the project's database snapshots to restore or delete.
@@ -88,6 +90,8 @@ public final class SnapshotChooser {
             return;
         }
 
+        final Set<String> ambiguousTargets = findAmbiguousTargets(snapshots, restore);
+
         JBPopupFactory.getInstance()
                 .createPopupChooserBuilder(snapshots)
                 .setTitle(title)
@@ -100,13 +104,30 @@ public final class SnapshotChooser {
                 })
                 .setNamerForFiltering(snapshot -> Objects.requireNonNullElse(snapshot.displayLabel(), ""))
                 .setFilterAlwaysVisible(true)
-                .setItemChosenCallback(snapshot -> confirm(project, snapshot, restore))
+                .setItemChosenCallback(snapshot -> confirm(project, snapshot, restore, ambiguousTargets))
                 .createPopup()
                 .showCenteredInCurrentWindow(project);
     }
 
-    private static void confirm(@NotNull Project project, @NotNull Snapshot snapshot, boolean restore) {
-        final String target = restore ? snapshot.restoreTarget() : snapshot.name();
+    static @NotNull Set<String> findAmbiguousTargets(@NotNull List<Snapshot> snapshots, boolean restore) {
+        final Set<String> seen = new HashSet<>();
+        final Set<String> ambiguous = new HashSet<>();
+        for (final Snapshot snapshot : snapshots) {
+            final String target = targetFor(snapshot, restore);
+            if (target != null && !seen.add(target)) {
+                ambiguous.add(target);
+            }
+        }
+        return ambiguous;
+    }
+
+    private static @Nullable String targetFor(@NotNull Snapshot snapshot, boolean restore) {
+        return restore ? snapshot.restoreTarget() : snapshot.name();
+    }
+
+    private static void confirm(@NotNull Project project, @NotNull Snapshot snapshot, boolean restore,
+                                @NotNull Set<String> ambiguousTargets) {
+        final String target = targetFor(snapshot, restore);
         final boolean valid = restore
                 ? snapshot.hasUsableRestoreTarget()
                 : snapshot.isLocal() && snapshot.hasUsableName();
@@ -116,6 +137,14 @@ public final class SnapshotChooser {
         final String display = Objects.requireNonNullElse(snapshot.displayLabel(), target);
         final String title = DdevIntegrationBundle.message(
                 restore ? "snapshot.restore.confirm.title" : "snapshot.delete.confirm.title");
+        if (ambiguousTargets.contains(target)) {
+            Messages.showErrorDialog(
+                    project,
+                    DdevIntegrationBundle.message("snapshot.ambiguous.message", display),
+                    title
+            );
+            return;
+        }
         final String message = DdevIntegrationBundle.message(
                 restore ? "snapshot.restore.confirm.message" : "snapshot.delete.confirm.message", display);
         if (!MessageDialogBuilder.yesNo(title, message).ask(project)) {

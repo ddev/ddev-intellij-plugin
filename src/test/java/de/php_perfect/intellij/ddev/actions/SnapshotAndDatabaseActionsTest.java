@@ -463,6 +463,68 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void snapshotChooserBlocksAmbiguousDuplicateTargetsForRestoreAndDelete() throws Exception {
+        DdevStateStub.install(getProject(), getTestRootDisposable(), true, true, Description.Status.RUNNING);
+        final Snapshot baselineGz = new Snapshot("baseline", "2026-01-01T08:00:00Z", "baseline", "baseline", "/repo/main");
+        final Snapshot baselineZst = new Snapshot("baseline", "2026-01-02T08:00:00Z", "baseline", "baseline", "/repo/main");
+        final Snapshot unique = new Snapshot("unique", "2026-01-03T08:00:00Z", "unique", "unique", "/repo/main");
+        final Snapshot siblingDupA = new Snapshot("shared", "2026-01-01T09:00:00Z", "shared (feat)", "/repo/feat/.ddev/db_snapshots/shared-mariadb_10.11.gz", "/repo/feat");
+        final Snapshot siblingDupB = new Snapshot("shared", "2026-01-02T09:00:00Z", "shared (feat)", "/repo/feat/.ddev/db_snapshots/shared-mariadb_10.11.gz", "/repo/feat");
+        Mockito.when(this.ddev.listSnapshots("ddev", getProject()))
+                .thenReturn(List.of(baselineGz, baselineZst, unique, siblingDupA, siblingDupB));
+
+        assertThat(SnapshotChooser.findAmbiguousTargets(List.of(baselineGz, baselineZst, unique, siblingDupA, siblingDupB), true))
+                .containsExactlyInAnyOrder("baseline", "/repo/feat/.ddev/db_snapshots/shared-mariadb_10.11.gz");
+        assertThat(SnapshotChooser.findAmbiguousTargets(List.of(baselineGz, baselineZst, unique), false))
+                .containsExactly("baseline");
+
+        final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
+        final IPopupChooserBuilder<Snapshot> builder = Mockito.mock(IPopupChooserBuilder.class);
+        final JBPopup popup = Mockito.mock(JBPopup.class);
+        Mockito.when(popupFactory.createPopupChooserBuilder(Mockito.anyList())).thenReturn((IPopupChooserBuilder) builder);
+        Mockito.when(builder.setTitle(Mockito.anyString())).thenReturn(builder);
+        Mockito.when(builder.setRenderer(Mockito.any())).thenReturn(builder);
+        Mockito.when(builder.setNamerForFiltering(Mockito.any())).thenReturn(builder);
+        Mockito.when(builder.setFilterAlwaysVisible(Mockito.anyBoolean())).thenReturn(builder);
+        final ArgumentCaptor<Consumer<Snapshot>> callbackCaptor = ArgumentCaptor.forClass(Consumer.class);
+        Mockito.when(builder.setItemChosenCallback(callbackCaptor.capture())).thenReturn(builder);
+        Mockito.when(builder.createPopup()).thenReturn(popup);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), JBPopupFactory.class, popupFactory, getTestRootDisposable());
+
+        final List<String> messages = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            messages.add(message);
+            return Messages.YES;
+        });
+
+        SnapshotChooser.restore(getProject(), "ddev");
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        callbackCaptor.getValue().consume(baselineZst);
+        callbackCaptor.getValue().consume(siblingDupB);
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(messages).hasSize(2);
+        assertThat(messages.get(0)).contains("baseline", ".ddev/db_snapshots");
+        assertThat(messages.get(1)).contains("shared (feat)", ".ddev/db_snapshots");
+
+        callbackCaptor.getValue().consume(unique);
+        Mockito.verify(this.runner).restoreSnapshot(getProject(), "unique");
+
+        Mockito.reset(this.runner);
+        messages.clear();
+        SnapshotChooser.delete(getProject(), "ddev");
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        callbackCaptor.getValue().consume(baselineGz);
+        Mockito.verifyNoInteractions(this.runner);
+        assertThat(messages).singleElement().asString().contains("baseline", ".ddev/db_snapshots");
+
+        callbackCaptor.getValue().consume(unique);
+        Mockito.verify(this.runner).deleteSnapshot(getProject(), "unique");
+    }
+
     private AnActionEvent event(DdevRunAction action) {
         return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
     }
