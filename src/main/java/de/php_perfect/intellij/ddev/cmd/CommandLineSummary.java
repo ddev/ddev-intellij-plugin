@@ -14,7 +14,8 @@ import java.util.Set;
 public final class CommandLineSummary {
     private static final Set<String> DDEV_ACTIONS = Set.of(
             "--version", "version", "describe", "exec", "start", "stop", "restart",
-            "poweroff", "delete", "share", "config"
+            "poweroff", "delete", "share", "config",
+            "snapshot", "import-db", "export-db"
     );
 
     private static final Set<String> WINDOWS_EXTENSIONS = Set.of(".exe", ".cmd", ".bat", ".com");

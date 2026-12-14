@@ -20,6 +20,16 @@ public interface DdevRunner {
 
     void config(@NotNull Project project);
 
+    void createSnapshot(@NotNull Project project);
+
+    void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName);
+
+    void clearSnapshots(@NotNull Project project);
+
+    void importDatabase(@NotNull Project project, @NotNull String filePath);
+
+    void exportDatabase(@NotNull Project project, @NotNull String filePath);
+
     static DdevRunner getInstance() {
         return ApplicationManager.getApplication().getService(DdevRunner.class);
     }

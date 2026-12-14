@@ -1,0 +1,35 @@
+package de.php_perfect.intellij.ddev.cmd;
+
+import com.google.gson.annotations.SerializedName;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * A database snapshot as returned by {@code ddev snapshot --list}.
+ * DDEV serializes these with capitalized JSON keys. Since DDEV 1.25.6, sibling Git worktree
+ * snapshots are included with {@code Label} and {@code Path}; older versions omit those fields.
+ */
+public record Snapshot(
+        @SerializedName("Name") @Nullable String name,
+        @SerializedName("Created") @Nullable String created,
+        @SerializedName("Label") @Nullable String label,
+        @SerializedName("Path") @Nullable String path
+) {
+    public Snapshot(@Nullable String name, @Nullable String created) {
+        this(name, created, null, null);
+    }
+
+    /**
+     * Returns the display label shown in the UI, falling back to {@link #name()} for older DDEV responses.
+     */
+    public @Nullable String displayLabel() {
+        return this.label != null && !this.label.isBlank() ? this.label : this.name;
+    }
+
+    /**
+     * Returns the argument to pass to {@code ddev snapshot restore}: the absolute path for sibling
+     * worktree snapshots, or the bare name for local snapshots and older DDEV responses.
+     */
+    public @Nullable String restoreTarget() {
+        return this.path != null && !this.path.isBlank() ? this.path : this.name;
+    }
+}

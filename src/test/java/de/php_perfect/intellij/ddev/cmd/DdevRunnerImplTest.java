@@ -84,6 +84,56 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void snapshotCommands() throws InterruptedException {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+
+        new DdevRunnerImpl().createSnapshot(getProject());
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Create Snapshot"));
+        Assertions.assertEquals("ddev snapshot", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "before-upgrade"),
+                "ddev snapshot restore -- before-upgrade",
+                "DDEV Restore Snapshot"
+        );
+
+        Mockito.reset(this.runner);
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "--latest"),
+                "ddev snapshot restore -- --latest",
+                "DDEV Restore Snapshot"
+        );
+
+        Mockito.reset(this.runner);
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "/repo/feat/.ddev/db_snapshots/snap-mariadb_11.8.gz"),
+                "ddev snapshot restore -- /repo/feat/.ddev/db_snapshots/snap-mariadb_11.8.gz",
+                "DDEV Restore Snapshot"
+        );
+
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().clearSnapshots(getProject());
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Clear Snapshots"));
+        Assertions.assertEquals("ddev snapshot --cleanup --yes", commandLine.getValue().getCommandLineString());
+    }
+
+    @Test
+    void importAndExportDatabase() throws InterruptedException {
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.importDatabase(getProject(), "/tmp/dump.sql.gz"),
+                "ddev import-db --file=/tmp/dump.sql.gz",
+                "DDEV Import Database"
+        );
+
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql.gz");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
+    }
+
+    @Test
     void share() {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
 
@@ -182,7 +232,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Assertions.assertEquals(expectedCommandLine, commandLine.getValue().getCommandLineString());
         Assertions.assertEquals(Path.of(getProject().getBasePath()), commandLine.getValue().getWorkDirectory().toPath());
 
-        afterCompletion.getValue().run();
+        ApplicationManager.getApplication().invokeAndWait(afterCompletion.getValue());
 
         Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
     }

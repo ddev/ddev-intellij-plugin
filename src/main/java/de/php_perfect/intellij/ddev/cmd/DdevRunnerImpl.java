@@ -21,6 +21,7 @@ import java.util.Objects;
 
 public final class DdevRunnerImpl implements DdevRunner {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
+    private static final String CMD_SNAPSHOT = "snapshot";
 
     @Override
     public void start(@NotNull Project project) {
@@ -74,6 +75,50 @@ public final class DdevRunnerImpl implements DdevRunner {
         });
     }
 
+    @Override
+    public void createSnapshot(@NotNull Project project) {
+        final String title = DdevIntegrationBundle.message("ddev.run.createSnapshot");
+        Runner.getInstance(project).run(this.createCommandLine(CMD_SNAPSHOT, project), title);
+    }
+
+    @Override
+    public void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName) {
+        final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
+        Runner.getInstance(project).run(
+                this.createCommandLine(CMD_SNAPSHOT, project).withParameters("restore", "--", snapshotName),
+                title,
+                () -> this.updateDescription(project)
+        );
+    }
+
+    @Override
+    public void clearSnapshots(@NotNull Project project) {
+        final String title = DdevIntegrationBundle.message("ddev.run.clearSnapshots");
+        Runner.getInstance(project).run(
+                this.createCommandLine(CMD_SNAPSHOT, project).withParameters("--cleanup", "--yes"),
+                title
+        );
+    }
+
+    @Override
+    public void importDatabase(@NotNull Project project, @NotNull String filePath) {
+        final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
+        Runner.getInstance(project).run(
+                this.createCommandLine("import-db", project).withParameters("--file=" + filePath),
+                title,
+                () -> this.updateDescription(project)
+        );
+    }
+
+    @Override
+    public void exportDatabase(@NotNull Project project, @NotNull String filePath) {
+        final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
+        Runner.getInstance(project).run(
+                this.createCommandLine("export-db", project).withParameters("--file=" + filePath),
+                title
+        );
+    }
+
     private void openConfig(@NotNull Project project) {
         VirtualFile ddevConfig = DdevConfigLoader.getInstance(project).load();
 
@@ -83,11 +128,19 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     private void updateDescription(Project project) {
-        ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).updateDescription());
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (!project.isDisposed()) {
+                DdevStateManager.getInstance(project).updateDescription();
+            }
+        });
     }
 
     private void updateConfiguration(Project project) {
-        ApplicationManager.getApplication().executeOnPooledThread(() -> DdevStateManager.getInstance(project).updateConfiguration());
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            if (!project.isDisposed()) {
+                DdevStateManager.getInstance(project).updateConfiguration();
+            }
+        });
     }
 
     private @NotNull GeneralCommandLine buildConfigCommandLine(@NotNull Project project) {
