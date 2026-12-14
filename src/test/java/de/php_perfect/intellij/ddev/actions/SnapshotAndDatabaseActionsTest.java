@@ -336,6 +336,7 @@ final class SnapshotAndDatabaseActionsTest extends BasePlatformTestCase {
         DdevDatabaseAction.deliverCommandPath(disposed, "/mnt/c/db.sql", "Import Database", resolved::set);
         assertThat(resolved.get()).isNull();
 
+        // MockedStatic is thread-local, so this exercises the async handoff; WslAwareTest covers WSL path conversion.
         final CountDownLatch delivered = new CountDownLatch(1);
         final String basePath = getProject().getBasePath();
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {

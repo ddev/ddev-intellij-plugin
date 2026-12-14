@@ -37,7 +37,7 @@ public final class DdevImportDatabaseAction extends DdevDatabaseAction {
                                                @NotNull String commandPath) {
         final String title = DdevIntegrationBundle.message("dialog.importDatabase.confirm.title");
         final String message = DdevIntegrationBundle.message("dialog.importDatabase.confirm.message", displayPath);
-        if (MessageDialogBuilder.yesNo(title, message).ask(project)) {
+        if (MessageDialogBuilder.yesNo(title, message).asWarning().ask(project)) {
             DdevRunner.getInstance().importDatabase(project, commandPath);
         }
     }

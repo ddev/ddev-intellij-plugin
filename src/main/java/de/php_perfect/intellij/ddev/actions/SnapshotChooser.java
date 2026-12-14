@@ -1,5 +1,6 @@
 package de.php_perfect.intellij.ddev.actions;
 
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
@@ -30,6 +31,7 @@ import java.util.Objects;
  * Lets the user pick one of the project's database snapshots to restore.
  */
 public final class SnapshotChooser {
+    private static final Logger LOG = Logger.getInstance(SnapshotChooser.class);
     private static final DateTimeFormatter DISPLAY_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private static final Comparator<Snapshot> NEWEST_FIRST = Comparator.comparing(
@@ -65,6 +67,7 @@ public final class SnapshotChooser {
         try {
             raw = Ddev.getInstance().listSnapshots(binary, project);
         } catch (CommandFailedException exception) {
+            LOG.warn("Failed to list DDEV snapshots: " + exception.getMessage());
             if (!project.isDisposed()) {
                 DdevNotifier.getInstance(project).notifySnapshotListFailed();
             }
@@ -107,7 +110,7 @@ public final class SnapshotChooser {
         final String display = Objects.requireNonNullElse(snapshot.displayLabel(), target);
         final String title = DdevIntegrationBundle.message("snapshot.restore.confirm.title");
         final String message = DdevIntegrationBundle.message("snapshot.restore.confirm.message", display);
-        if (MessageDialogBuilder.yesNo(title, message).ask(project)) {
+        if (MessageDialogBuilder.yesNo(title, message).asWarning().ask(project)) {
             DdevRunner.getInstance().restoreSnapshot(project, target);
         }
     }

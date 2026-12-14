@@ -13,7 +13,7 @@ public final class DdevClearSnapshotsAction extends DdevRunAction {
     protected void run(@NotNull Project project) {
         final String title = DdevIntegrationBundle.message("dialog.clearSnapshots.title");
         final String message = DdevIntegrationBundle.message("dialog.clearSnapshots.message");
-        if (MessageDialogBuilder.yesNo(title, message).ask(project)) {
+        if (MessageDialogBuilder.yesNo(title, message).asWarning().ask(project)) {
             DdevRunner.getInstance().clearSnapshots(project);
         }
     }
