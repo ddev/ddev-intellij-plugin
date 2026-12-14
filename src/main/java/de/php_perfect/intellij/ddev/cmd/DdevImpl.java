@@ -62,7 +62,7 @@ public final class DdevImpl implements Ddev {
         // The raw payload maps each project name to its snapshot list (null when there are none).
         final Type listType = TypeToken.getParameterized(List.class, Snapshot.class).getType();
         final Type type = TypeToken.getParameterized(Map.class, String.class, listType).getType();
-        final Map<String, List<Snapshot>> snapshotsByProject = execute(binary, List.of("snapshot", "--list"), type, project, STATUS_COMMAND_TIMEOUT);
+        final Map<String, List<Snapshot>> snapshotsByProject = execute(binary, List.of("snapshot", "--list"), type, project, DETAILED_VERSION_COMMAND_TIMEOUT);
 
         return snapshotsByProject.values().stream()
                 .filter(Objects::nonNull)

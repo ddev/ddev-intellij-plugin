@@ -5,20 +5,14 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.Messages;
-import com.intellij.openapi.ui.TestDialog;
-import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
-import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
-import de.php_perfect.intellij.ddev.version.Version;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,12 +20,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 final class DdevRunnerImplTest extends BasePlatformTestCase {
@@ -40,7 +31,6 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     private Runner runner;
     private DdevStateManager stateManager;
     private DdevConfigLoader configLoader;
-    private DdevSettingsState originalSettings;
 
     @Override
     @BeforeEach
@@ -56,8 +46,6 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.when(this.stateManager.getState()).thenReturn(state);
 
         final Project project = getProject();
-        this.originalSettings = new DdevSettingsState();
-        this.originalSettings.loadState(DdevSettingsState.getInstance(project));
         ServiceContainerUtil.replaceService(project, Runner.class, this.runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevStateManager.class, this.stateManager, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevConfigLoader.class, this.configLoader, getTestRootDisposable());
@@ -66,12 +54,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        try {
-            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
-            DdevSettingsState.getInstance(getProject()).loadState(this.originalSettings);
-        } finally {
-            super.tearDown();
-        }
+        super.tearDown();
     }
 
     @Test
@@ -87,12 +70,6 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Test
     void stop() throws InterruptedException {
         this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.stop(getProject()), "ddev stop", "DDEV Stop");
-    }
-
-    @Test
-    void stopWithSnapshotSetting() throws InterruptedException {
-        DdevSettingsState.getInstance(getProject()).createSnapshotOnStop = true;
-        this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.stop(getProject()), "ddev stop --snapshot", "DDEV Stop");
     }
 
     @Test
@@ -130,7 +107,7 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.reset(this.runner);
         new DdevRunnerImpl().deleteSnapshot(getProject(), "before-upgrade");
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Delete Snapshot"));
-        Assertions.assertEquals("ddev snapshot --cleanup --name before-upgrade --yes", commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals("ddev snapshot --cleanup --name=before-upgrade --yes", commandLine.getValue().getCommandLineString());
 
         Mockito.reset(this.runner);
         new DdevRunnerImpl().clearSnapshots(getProject());
@@ -139,119 +116,46 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
-    void snapshotCommandsRejectInvalidNames() {
-        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
-        final Project project = getProject();
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(project, ""));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(project, "--latest"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(project, "."));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(project, ".."));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(project, "/repo/feat/.ddev/db_snapshots/.."));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(project, "  "));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(project, "-f"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(project, "."));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(project, ".."));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(project, "sub/snap"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(project, "sub\\snap"));
-        Mockito.verifyNoInteractions(this.runner);
-    }
-
-    @Test
     void importAndExportDatabase() throws InterruptedException {
-        final State state = this.stateManager.getState();
-        Mockito.when(state.getDdevVersion()).thenReturn(new Version("v1.25.4"));
-
         this.assertRunsAndRefreshesDescription(
                 ddevRunner -> ddevRunner.importDatabase(getProject(), "/tmp/dump.sql.gz"),
                 "ddev import-db --file=/tmp/dump.sql.gz",
                 "DDEV Import Database"
         );
 
-        Mockito.reset(this.runner);
-        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
-        new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --gzip=false --file=/tmp/out.sql", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
-        new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql.gz");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --gzip --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
-
-        Mockito.reset(this.runner);
         final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
         final Project project = getProject();
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.exportDatabase(project, "/tmp/backup.gz"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.exportDatabase(project, "/tmp/backup.sql.zst"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.importDatabase(project, "/tmp/backup.gz"));
-        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.importDatabase(project, "/tmp/backup.sql.zst"));
-        Mockito.verifyNoInteractions(this.runner);
-
-        Mockito.when(state.getDdevVersion()).thenReturn(new Version("v1.25.6"));
-        ddevRunner.exportDatabase(project, "/tmp/out.sql.zst");
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --compression=zstd --file=/tmp/out.sql.zst", commandLine.getValue().getCommandLineString());
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
 
         Mockito.reset(this.runner);
         ddevRunner.exportDatabase(project, "/tmp/out.sql");
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
-        Assertions.assertEquals("ddev export-db --compression=none --file=/tmp/out.sql", commandLine.getValue().getCommandLineString());
-    }
+        Assertions.assertEquals("ddev export-db --gzip=false --file=/tmp/out.sql", commandLine.getValue().getCommandLineString());
 
-    @Test
-    void resolveDatabaseFileMapsWslPathsOffEdtAndAbortsWhenUnmapped() {
-        final CountDownLatch mappedLatch = new CountDownLatch(1);
-        final AtomicReference<String> resolved = new AtomicReference<>();
-        final AtomicBoolean mappedOnEdt = new AtomicBoolean(true);
-        final AtomicBoolean resolvedOnEdt = new AtomicBoolean(false);
+        Mockito.reset(this.runner);
+        ddevRunner.exportDatabase(project, "/tmp/OUT.MYSQL");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --gzip=false --file=/tmp/OUT.MYSQL", commandLine.getValue().getCommandLineString());
 
-        DdevRunnerImpl.resolveDatabaseFile(
-                getProject(),
-                "C:\\dumps\\db.sql",
-                "DDEV Import Database",
-                true,
-                (path, workDir) -> {
-                    mappedOnEdt.set(ApplicationManager.getApplication().isDispatchThread());
-                    return "/mnt/c/dumps/db.sql";
-                },
-                commandPath -> {
-                    resolvedOnEdt.set(ApplicationManager.getApplication().isDispatchThread());
-                    resolved.set(commandPath);
-                    mappedLatch.countDown();
-                }
-        );
+        Mockito.reset(this.runner);
+        ddevRunner.exportDatabase(project, "/tmp/out.sql.bz2");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --bzip2 --file=/tmp/out.sql.bz2", commandLine.getValue().getCommandLineString());
 
-        final long mappedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (mappedLatch.getCount() > 0 && System.nanoTime() < mappedDeadline) {
-            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-        }
-        Assertions.assertEquals(0, mappedLatch.getCount());
-        Assertions.assertFalse(mappedOnEdt.get());
-        Assertions.assertTrue(resolvedOnEdt.get());
-        Assertions.assertEquals("/mnt/c/dumps/db.sql", resolved.get());
+        Mockito.reset(this.runner);
+        ddevRunner.exportDatabase(project, "/tmp/out.sql.xz");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --xz --file=/tmp/out.sql.xz", commandLine.getValue().getCommandLineString());
 
-        final CountDownLatch dialogShown = new CountDownLatch(1);
-        final AtomicBoolean callbackCalled = new AtomicBoolean(false);
-        TestDialogManager.setTestDialog(message -> {
-            dialogShown.countDown();
-            return Messages.OK;
-        });
+        Mockito.reset(this.runner);
+        ddevRunner.exportDatabase(project, "/tmp/out.sql.gz");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
 
-        DdevRunnerImpl.resolveDatabaseFile(
-                getProject(),
-                "Z:\\unmapped.sql",
-                "DDEV Import Database",
-                true,
-                (path, workDir) -> null,
-                commandPath -> callbackCalled.set(true)
-        );
-
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (dialogShown.getCount() > 0 && System.nanoTime() < deadline) {
-            ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-        }
-        Assertions.assertEquals(0, dialogShown.getCount());
-        Assertions.assertFalse(callbackCalled.get());
+        Mockito.reset(this.runner);
+        ddevRunner.exportDatabase(project, "/tmp/out.sql.zst");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.zst", commandLine.getValue().getCommandLineString());
     }
 
     @Test
@@ -351,9 +255,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
 
         Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq(expectedTitle), afterCompletion.capture());
         Assertions.assertEquals(expectedCommandLine, commandLine.getValue().getCommandLineString());
-        Assertions.assertEquals(Path.of(getProject().getBasePath()), commandLine.getValue().getWorkDirectory().toPath());
 
-        afterCompletion.getValue().run();
+        ApplicationManager.getApplication().invokeAndWait(afterCompletion.getValue());
 
         Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
     }

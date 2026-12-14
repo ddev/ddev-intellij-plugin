@@ -1,7 +1,6 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.google.gson.annotations.SerializedName;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -21,13 +20,8 @@ public record Snapshot(
         this(name, created, null, null, null);
     }
 
-    /**
-     * DDEV interprets bare names starting with {@code -} (such as {@code --latest}) as CLI flags,
-     * and resolves {@code .}, {@code ..}, or path separators relative to {@code .ddev/db_snapshots}
-     * during cleanup.
-     */
     public boolean hasUsableName() {
-        return isSafeSnapshotName(this.name);
+        return this.name != null && !this.name.isBlank();
     }
 
     /**
@@ -56,32 +50,6 @@ public record Snapshot(
 
     public boolean hasUsableRestoreTarget() {
         final String target = this.restoreTarget();
-        return this.isLocal() ? isSafeSnapshotName(target) : isSafeRestoreTarget(target);
-    }
-
-    public static boolean isSafeSnapshotName(@Nullable String value) {
-        return value != null
-                && !value.isBlank()
-                && !value.startsWith("-")
-                && !".".equals(value)
-                && !"..".equals(value)
-                && value.indexOf('/') < 0
-                && value.indexOf('\\') < 0;
-    }
-
-    public static boolean isSafeRestoreTarget(@Nullable String value) {
-        return value != null
-                && !value.isBlank()
-                && !value.startsWith("-")
-                && !hasDotSegment(value);
-    }
-
-    private static boolean hasDotSegment(@NotNull String value) {
-        for (final String segment : value.split("[/\\\\]", -1)) {
-            if (".".equals(segment) || "..".equals(segment)) {
-                return true;
-            }
-        }
-        return false;
+        return target != null && !target.isBlank();
     }
 }

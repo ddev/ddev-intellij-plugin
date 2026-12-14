@@ -30,7 +30,6 @@ public final class DdevSettingsComponent {
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
-    private final @NotNull JBCheckBox createSnapshotOnStop = new JBCheckBox(DdevIntegrationBundle.message("settings.createSnapshotOnStop"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
@@ -115,26 +114,14 @@ public final class DdevSettingsComponent {
             terminalPanel.add(terminalWarning);
         }
 
-        final JPanel snapshotPanel = titledPanel(DdevIntegrationBundle.message("settings.snapshots"));
-        this.createSnapshotOnStop.setAlignmentX(Component.LEFT_ALIGNMENT);
-        snapshotPanel.add(this.createSnapshotOnStop);
-
         this.jPanel = FormBuilder.createFormBuilder()
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
                 .addComponent(panel, 1)
                 .addComponent(terminalPanel, 1)
-                .addComponent(snapshotPanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
                 .getPanel();
-    }
-
-    private static @NotNull JPanel titledPanel(@NotNull String title) {
-        final JPanel panel = new JPanel();
-        panel.setBorder(IdeBorderFactory.createTitledBorder(title, true));
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        return panel;
     }
 
     /**
@@ -228,14 +215,6 @@ public final class DdevSettingsComponent {
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {
         this.watchDdevCheckbox.setSelected(newStatus);
-    }
-
-    public boolean getCreateSnapshotOnStop() {
-        return this.createSnapshotOnStop.isSelected();
-    }
-
-    public void setCreateSnapshotOnStop(boolean newStatus) {
-        this.createSnapshotOnStop.setSelected(newStatus);
     }
 
     public @NotNull String getDdevBinary() {

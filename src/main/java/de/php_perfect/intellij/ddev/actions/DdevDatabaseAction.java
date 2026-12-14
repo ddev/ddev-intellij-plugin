@@ -1,10 +1,17 @@
 package de.php_perfect.intellij.ddev.actions;
 
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
+import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.cmd.Description;
+import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
+import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.function.BinaryOperator;
+import java.util.function.Consumer;
 
 /**
  * Base class for actions that require the current project's DDEV database container to be running.
@@ -22,5 +29,32 @@ abstract class DdevDatabaseAction extends DdevRunAction {
         return description != null
                 && description.getStatus() == Description.Status.RUNNING
                 && description.getDatabaseInfo() != null;
+    }
+
+    static void resolveCommandPath(@NotNull Project project, @NotNull String filePath,
+                                   @NotNull String errorTitle, @NotNull Consumer<String> onResolved) {
+        final String projectRoot = DdevProjectRoot.of(project);
+        resolveCommandPath(project, filePath, projectRoot, errorTitle, WslAware.isWslPath(projectRoot),
+                WslAware::toCommandPath, onResolved);
+    }
+
+    static void resolveCommandPath(@NotNull Project project, @NotNull String filePath, String projectRoot,
+                                   @NotNull String errorTitle, boolean wslProject,
+                                   @NotNull BinaryOperator<String> pathMapper,
+                                   @NotNull Consumer<String> onResolved) {
+        if (!wslProject) {
+            onResolved.accept(filePath);
+            return;
+        }
+        WslAware.mapCommandPathAsync(filePath, projectRoot, pathMapper, mappedPath -> {
+            if (project.isDisposed()) {
+                return;
+            }
+            if (mappedPath == null) {
+                Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), errorTitle);
+                return;
+            }
+            onResolved.accept(mappedPath);
+        });
     }
 }

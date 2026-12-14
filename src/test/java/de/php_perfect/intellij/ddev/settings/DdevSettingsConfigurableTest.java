@@ -83,7 +83,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings.autoConfigureDataSource = false;
         this.settings.autoConfigurePhpInterpreter = true;
         this.settings.autoConfigureNodeJsInterpreter = false;
-        this.settings.createSnapshotOnStop = true;
 
         this.configurable.reset();
 
@@ -93,7 +92,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.checkbox("Data Source").isSelected());
         Assertions.assertTrue(this.checkbox("PHP Interpreter").isSelected());
         Assertions.assertFalse(this.checkbox("NodeJs Interpreter").isSelected());
-        Assertions.assertTrue(this.checkbox("Create a database snapshot").isSelected());
         Assertions.assertFalse(this.configurable.isModified());
     }
 
@@ -106,14 +104,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.configurable.reset();
         Assertions.assertFalse(this.configurable.isModified());
 
-        for (String label : new String[]{
-                "Check for DDEV updates",
-                "Watch DDEV state",
-                "Data Source",
-                "PHP Interpreter",
-                "NodeJs Interpreter",
-                "Create a database snapshot"
-        }) {
+        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter"}) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
             Assertions.assertTrue(this.configurable.isModified(), label);
@@ -132,7 +123,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.checkbox("Data Source").setSelected(false);
         this.checkbox("PHP Interpreter").setSelected(false);
         this.checkbox("NodeJs Interpreter").setSelected(false);
-        this.checkbox("Create a database snapshot").setSelected(true);
 
         this.configurable.apply();
 
@@ -142,7 +132,6 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.settings.autoConfigureDataSource);
         Assertions.assertFalse(this.settings.autoConfigurePhpInterpreter);
         Assertions.assertFalse(this.settings.autoConfigureNodeJsInterpreter);
-        Assertions.assertTrue(this.settings.createSnapshotOnStop);
         Assertions.assertFalse(this.configurable.isModified());
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));

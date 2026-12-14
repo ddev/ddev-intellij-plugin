@@ -6,23 +6,20 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
-import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
-import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
-import java.util.function.BinaryOperator;
-import java.util.function.Consumer;
 
 public final class DdevRunnerImpl implements DdevRunner {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
@@ -48,13 +45,7 @@ public final class DdevRunnerImpl implements DdevRunner {
     public void stop(@NotNull Project project) {
         final String title = DdevIntegrationBundle.message("ddev.run.stop");
         final Runner runner = Runner.getInstance(project);
-        final GeneralCommandLine commandLine = this.createCommandLine("stop", project);
-
-        if (DdevSettingsState.getInstance(project).createSnapshotOnStop) {
-            commandLine.addParameters("--snapshot");
-        }
-
-        runner.run(commandLine, title, () -> this.updateDescription(project));
+        runner.run(this.createCommandLine("stop", project), title, () -> this.updateDescription(project));
     }
 
     @Override
@@ -96,7 +87,6 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void restoreSnapshot(@NotNull Project project, @NotNull String snapshotName) {
-        requireRestoreTarget(snapshotName);
         final String title = DdevIntegrationBundle.message("ddev.run.restoreSnapshot");
         Runner.getInstance(project).run(
                 this.createCommandLine(CMD_SNAPSHOT, project).withParameters("restore", snapshotName),
@@ -107,10 +97,9 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void deleteSnapshot(@NotNull Project project, @NotNull String snapshotName) {
-        requireSnapshotName(snapshotName);
         final String title = DdevIntegrationBundle.message("ddev.run.deleteSnapshot");
         Runner.getInstance(project).run(
-                this.createCommandLine(CMD_SNAPSHOT, project).withParameters(FLAG_CLEANUP, "--name", snapshotName, FLAG_YES),
+                this.createCommandLine(CMD_SNAPSHOT, project).withParameters(FLAG_CLEANUP, "--name=" + snapshotName, FLAG_YES),
                 title
         );
     }
@@ -126,64 +115,38 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void importDatabase(@NotNull Project project, @NotNull String filePath) {
-        final State state = DdevStateManager.getInstance(project).getState();
-        if (!DatabaseDumpFormat.isSupportedImportFile(filePath, state.getDdevVersion())) {
-            throw new IllegalArgumentException("Unsupported database import file: " + filePath);
-        }
         final String title = DdevIntegrationBundle.message("ddev.run.importDatabase");
-        resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
-                commandPath -> Runner.getInstance(project).run(
-                        this.createCommandLine("import-db", project).withParameters("--file=" + commandPath),
-                        title,
-                        () -> this.updateDescription(project)
-                ));
+        Runner.getInstance(project).run(
+                this.createCommandLine("import-db", project).withParameters("--file=" + filePath),
+                title,
+                () -> this.updateDescription(project)
+        );
     }
 
     @Override
     public void exportDatabase(@NotNull Project project, @NotNull String filePath) {
-        final State state = DdevStateManager.getInstance(project).getState();
-        final String compressionFlag = DatabaseDumpFormat.exportCompressionFlag(filePath, state.getDdevVersion());
-        if (compressionFlag == null) {
-            throw new IllegalArgumentException("Unsupported database export file: " + filePath);
-        }
         final String title = DdevIntegrationBundle.message("ddev.run.exportDatabase");
-        resolveDatabaseFile(project, filePath, title, WslAware.isWslPath(project.getBasePath()), WslAware::toCommandPath,
-                commandPath -> Runner.getInstance(project).run(
-                        this.createCommandLine("export-db", project).withParameters(compressionFlag, "--file=" + commandPath),
-                        title
-                ));
+        final GeneralCommandLine commandLine = this.createCommandLine("export-db", project);
+        final String compressionFlag = exportCompressionFlag(filePath);
+        if (compressionFlag != null) {
+            commandLine.addParameters(compressionFlag);
+        }
+        commandLine.addParameters("--file=" + filePath);
+        Runner.getInstance(project).run(commandLine, title);
     }
 
-    private static void requireSnapshotName(@NotNull String snapshotName) {
-        if (!Snapshot.isSafeSnapshotName(snapshotName)) {
-            throw new IllegalArgumentException("Unsafe snapshot name: " + snapshotName);
+    private static @Nullable String exportCompressionFlag(@NotNull String filePath) {
+        final String lower = filePath.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".sql") || lower.endsWith(".mysql")) {
+            return "--gzip=false";
         }
-    }
-
-    private static void requireRestoreTarget(@NotNull String target) {
-        if (!Snapshot.isSafeRestoreTarget(target)) {
-            throw new IllegalArgumentException("Unsafe snapshot restore target: " + target);
+        if (lower.endsWith(".bz2")) {
+            return "--bzip2";
         }
-    }
-
-    static void resolveDatabaseFile(@NotNull Project project, @NotNull String filePath,
-                                    @NotNull String title, boolean wslProject,
-                                    @NotNull BinaryOperator<String> pathMapper,
-                                    @NotNull Consumer<String> onResolved) {
-        if (!wslProject) {
-            onResolved.accept(filePath);
-            return;
+        if (lower.endsWith(".xz")) {
+            return "--xz";
         }
-        WslAware.mapCommandPathAsync(filePath, project.getBasePath(), pathMapper, mappedPath -> {
-            if (project.isDisposed()) {
-                return;
-            }
-            if (mappedPath == null) {
-                Messages.showErrorDialog(project, DdevIntegrationBundle.message("database.unmappedFile"), title);
-                return;
-            }
-            onResolved.accept(mappedPath);
-        });
+        return null;
     }
 
     private void openConfig(@NotNull Project project) {
