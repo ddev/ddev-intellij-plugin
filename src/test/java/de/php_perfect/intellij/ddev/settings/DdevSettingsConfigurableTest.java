@@ -3,6 +3,7 @@ package de.php_perfect.intellij.ddev.settings;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -11,6 +12,7 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.UIUtil;
 import de.php_perfect.intellij.ddev.cmd.MockProcessExecutor;
 import de.php_perfect.intellij.ddev.cmd.ProcessExecutor;
+import de.php_perfect.intellij.ddev.dbmanager.DatabaseManager;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.state.StateWatcher;
@@ -83,6 +85,10 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.settings.autoConfigureDataSource = false;
         this.settings.autoConfigurePhpInterpreter = true;
         this.settings.autoConfigureNodeJsInterpreter = false;
+        this.settings.createSnapshotOnStop = true;
+        this.settings.omitSnapshotOnDelete = true;
+        this.settings.deleteDdevFolderOnDelete = true;
+        this.settings.databaseManager = DatabaseManager.DBEAVER.label();
 
         this.configurable.reset();
 
@@ -92,6 +98,10 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.checkbox("Data Source").isSelected());
         Assertions.assertTrue(this.checkbox("PHP Interpreter").isSelected());
         Assertions.assertFalse(this.checkbox("NodeJs Interpreter").isSelected());
+        Assertions.assertTrue(this.checkbox("Create a database snapshot").isSelected());
+        Assertions.assertTrue(this.checkbox("Skip the automatic database snapshot").isSelected());
+        Assertions.assertTrue(this.checkbox("Delete the project's .ddev").isSelected());
+        Assertions.assertEquals(DatabaseManager.DBEAVER.label(), this.databaseManagerBox().getSelectedItem());
         Assertions.assertFalse(this.configurable.isModified());
     }
 
@@ -104,7 +114,16 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.configurable.reset();
         Assertions.assertFalse(this.configurable.isModified());
 
-        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter"}) {
+        for (String label : new String[]{
+                "Check for DDEV updates",
+                "Watch DDEV state",
+                "Data Source",
+                "PHP Interpreter",
+                "NodeJs Interpreter",
+                "Create a database snapshot",
+                "Skip the automatic database snapshot",
+                "Delete the project's .ddev"
+        }) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
             Assertions.assertTrue(this.configurable.isModified(), label);
@@ -112,6 +131,11 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
             this.configurable.reset();
             Assertions.assertFalse(this.configurable.isModified(), label);
         }
+
+        this.databaseManagerBox().setSelectedItem(DatabaseManager.DBEAVER.label());
+        Assertions.assertTrue(this.configurable.isModified());
+        this.configurable.reset();
+        Assertions.assertFalse(this.configurable.isModified());
     }
 
     @Test
@@ -123,6 +147,10 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.checkbox("Data Source").setSelected(false);
         this.checkbox("PHP Interpreter").setSelected(false);
         this.checkbox("NodeJs Interpreter").setSelected(false);
+        this.checkbox("Create a database snapshot").setSelected(true);
+        this.checkbox("Skip the automatic database snapshot").setSelected(true);
+        this.checkbox("Delete the project's .ddev").setSelected(true);
+        this.databaseManagerBox().setSelectedItem(DatabaseManager.DBEAVER.label());
 
         this.configurable.apply();
 
@@ -132,6 +160,10 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertFalse(this.settings.autoConfigureDataSource);
         Assertions.assertFalse(this.settings.autoConfigurePhpInterpreter);
         Assertions.assertFalse(this.settings.autoConfigureNodeJsInterpreter);
+        Assertions.assertTrue(this.settings.createSnapshotOnStop);
+        Assertions.assertTrue(this.settings.omitSnapshotOnDelete);
+        Assertions.assertTrue(this.settings.deleteDdevFolderOnDelete);
+        Assertions.assertEquals(DatabaseManager.DBEAVER.label(), this.settings.databaseManager);
         Assertions.assertFalse(this.configurable.isModified());
         Mockito.verify(this.stateWatcher).stopWatching();
         Assertions.assertTrue(this.reinitialized.await(10, TimeUnit.SECONDS));
@@ -240,6 +272,11 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
 
     private TextFieldWithBrowseButton binaryField() {
         return UIUtil.findComponentOfType(this.panel, TextFieldWithBrowseButton.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ComboBox<String> databaseManagerBox() {
+        return UIUtil.findComponentOfType(this.panel, ComboBox.class);
     }
 
     private MockProcessExecutor processExecutor() {

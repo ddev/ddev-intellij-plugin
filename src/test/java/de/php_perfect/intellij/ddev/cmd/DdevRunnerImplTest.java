@@ -5,11 +5,15 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.ExtensionTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
+import de.php_perfect.intellij.ddev.cmd.wsl.WslAware;
+import de.php_perfect.intellij.ddev.settings.DdevSettingsState;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
@@ -17,21 +21,29 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 final class DdevRunnerImplTest extends BasePlatformTestCase {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
 
+    @TempDir
+    private Path tempDir;
+
     private Runner runner;
     private DdevStateManager stateManager;
     private DdevConfigLoader configLoader;
+    private DdevSettingsState originalSettings;
 
     @Override
     @BeforeEach
@@ -47,6 +59,8 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
         Mockito.when(this.stateManager.getState()).thenReturn(state);
 
         final Project project = getProject();
+        this.originalSettings = new DdevSettingsState();
+        this.originalSettings.loadState(DdevSettingsState.getInstance(project));
         ServiceContainerUtil.replaceService(project, Runner.class, this.runner, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevStateManager.class, this.stateManager, getTestRootDisposable());
         ServiceContainerUtil.replaceService(project, DdevConfigLoader.class, this.configLoader, getTestRootDisposable());
@@ -55,7 +69,12 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        super.tearDown();
+        try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+            DdevSettingsState.getInstance(getProject()).loadState(this.originalSettings);
+        } finally {
+            super.tearDown();
+        }
     }
 
     @Test
@@ -74,13 +93,184 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void stopWithSnapshotSetting() throws InterruptedException {
+        DdevSettingsState.getInstance(getProject()).createSnapshotOnStop = true;
+        this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.stop(getProject()), "ddev stop --snapshot", "DDEV Stop");
+    }
+
+    @Test
     void powerOff() throws InterruptedException {
         this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.powerOff(getProject()), "ddev poweroff", "DDEV Power Off");
     }
 
     @Test
     void delete() throws InterruptedException {
-        this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.delete(getProject()), "ddev delete", "DDEV Delete");
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
+        final CountDownLatch updated = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            updated.countDown();
+            return null;
+        }).when(this.stateManager).updateDescription();
+
+        new DdevRunnerImpl().delete(getProject());
+
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), onSuccess.capture());
+        Assertions.assertEquals("ddev delete --yes --omit-snapshot=false", commandLine.getValue().getCommandLineString());
+
+        onSuccess.getValue().run();
+        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void deleteOmitsSnapshotWhenConfigured() {
+        DdevSettingsState.getInstance(getProject()).omitSnapshotOnDelete = true;
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+
+        new DdevRunnerImpl().delete(getProject());
+
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), Mockito.any(Runnable.class));
+        Assertions.assertEquals("ddev delete --yes --omit-snapshot", commandLine.getValue().getCommandLineString());
+    }
+
+    @Test
+    void deleteRemovesDdevFolderWhenConfigured() throws Exception {
+        final DdevSettingsState settings = DdevSettingsState.getInstance(getProject());
+        settings.deleteDdevFolderOnDelete = true;
+        final Path ddevDir = Path.of(getProject().getBasePath()).resolve(".ddev");
+        Files.createDirectories(ddevDir);
+        Files.writeString(ddevDir.resolve("config.yaml"), "name: test\n");
+
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
+        final CountDownLatch updated = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            updated.countDown();
+            return null;
+        }).when(this.stateManager).updateConfiguration();
+
+        new DdevRunnerImpl().delete(getProject());
+
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Delete"), onSuccess.capture());
+        Assertions.assertEquals("ddev delete --yes --omit-snapshot", commandLine.getValue().getCommandLineString());
+
+        onSuccess.getValue().run();
+        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+        Assertions.assertFalse(Files.exists(ddevDir));
+    }
+
+    @Test
+    void deleteDdevFolderHandlesMissingAndNestedDirectories() throws Exception {
+        Assertions.assertFalse(DdevRunnerImpl.deleteDdevFolder(null));
+        Assertions.assertFalse(DdevRunnerImpl.deleteDdevFolder(this.tempDir.toString()));
+
+        final Path nested = this.tempDir.resolve(".ddev/db_snapshots");
+        Files.createDirectories(nested);
+        Files.writeString(nested.resolve("snap.sql.gz"), "data");
+
+        Assertions.assertTrue(DdevRunnerImpl.deleteDdevFolder(this.tempDir.toString()));
+        Assertions.assertFalse(Files.exists(this.tempDir.resolve(".ddev")));
+    }
+
+    @Test
+    void snapshotCommands() throws InterruptedException {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+
+        new DdevRunnerImpl().createSnapshot(getProject());
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Create Snapshot"));
+        Assertions.assertEquals("ddev snapshot", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.restoreSnapshot(getProject(), "before-upgrade"),
+                "ddev snapshot restore before-upgrade",
+                "DDEV Restore Snapshot"
+        );
+
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().deleteSnapshot(getProject(), "before-upgrade");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Delete Snapshot"));
+        Assertions.assertEquals("ddev snapshot --cleanup --name before-upgrade --yes", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().clearSnapshots(getProject());
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Clear Snapshots"));
+        Assertions.assertEquals("ddev snapshot --cleanup --yes", commandLine.getValue().getCommandLineString());
+    }
+
+    @Test
+    void snapshotCommandsRejectInvalidNames() {
+        final DdevRunnerImpl ddevRunner = new DdevRunnerImpl();
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(getProject(), ""));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.restoreSnapshot(getProject(), "--latest"));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(getProject(), "  "));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> ddevRunner.deleteSnapshot(getProject(), "-f"));
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void importAndExportDatabase() throws InterruptedException {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
+        final CountDownLatch updated = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            updated.countDown();
+            return null;
+        }).when(this.stateManager).updateDescription();
+
+        new DdevRunnerImpl().importDatabase(getProject(), "/tmp/dump.sql.gz");
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Import Database"), onSuccess.capture());
+        Assertions.assertEquals("ddev import-db --file=/tmp/dump.sql.gz", commandLine.getValue().getCommandLineString());
+        onSuccess.getValue().run();
+        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().exportDatabase(getProject(), "/tmp/out.sql.gz");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Export Database"));
+        Assertions.assertEquals("ddev export-db --file=/tmp/out.sql.gz", commandLine.getValue().getCommandLineString());
+    }
+
+    @Test
+    void importAndExportAbortWhenWslPathCannotBeMapped() {
+        TestDialogManager.setTestDialog(TestDialog.OK);
+        try (MockedStatic<WslAware> wsl = Mockito.mockStatic(WslAware.class)) {
+            wsl.when(() -> WslAware.toCommandPath(Mockito.anyString(), Mockito.any())).thenReturn(null);
+            new DdevRunnerImpl().importDatabase(getProject(), "Z:\\unmapped.sql");
+            new DdevRunnerImpl().exportDatabase(getProject(), "Z:\\unmapped.sql");
+        }
+        Mockito.verifyNoInteractions(this.runner);
+    }
+
+    @Test
+    void runHostCommandInstallAddOnAndRestartWithCallback() throws InterruptedException {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        new DdevRunnerImpl().runHostCommand(getProject(), "dbeaver");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV dbeaver"));
+        Assertions.assertEquals("ddev dbeaver", commandLine.getValue().getCommandLineString());
+
+        Mockito.reset(this.runner);
+        final ArgumentCaptor<Runnable> onSuccess = ArgumentCaptor.forClass(Runnable.class);
+        final AtomicBoolean callbackRan = new AtomicBoolean(false);
+        final CountDownLatch updated = new CountDownLatch(2);
+        Mockito.doAnswer(invocation -> {
+            updated.countDown();
+            return null;
+        }).when(this.stateManager).updateDescription();
+
+        new DdevRunnerImpl().installAddOn(getProject(), "ddev/ddev-adminer", () -> callbackRan.set(true));
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Install Add-On ddev/ddev-adminer"), onSuccess.capture());
+        Assertions.assertEquals("ddev add-on get ddev/ddev-adminer", commandLine.getValue().getCommandLineString());
+        onSuccess.getValue().run();
+        Assertions.assertTrue(callbackRan.get());
+
+        Mockito.reset(this.runner);
+        callbackRan.set(false);
+        new DdevRunnerImpl().restart(getProject(), () -> callbackRan.set(true));
+        Mockito.verify(this.runner).runOnSuccess(commandLine.capture(), Mockito.eq("DDEV Restart"), onSuccess.capture());
+        Assertions.assertEquals("ddev restart", commandLine.getValue().getCommandLineString());
+        onSuccess.getValue().run();
+        Assertions.assertTrue(callbackRan.get());
+        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
     }
 
     @Test

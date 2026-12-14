@@ -34,6 +34,17 @@ public final class RunnerImpl implements Runner, Disposable {
 
     @Override
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
+        this.run(commandLine, title, afterCompletion, false);
+    }
+
+    @Override
+    public void runOnSuccess(@NotNull GeneralCommandLine commandLine, @NotNull String title,
+                             @Nullable Runnable afterSuccessfulCompletion) {
+        this.run(commandLine, title, afterSuccessfulCompletion, true);
+    }
+
+    private void run(@NotNull GeneralCommandLine commandLine, @NotNull String title,
+                     @Nullable Runnable afterCompletion, boolean onlyOnSuccess) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             // Capture before WSL patching, which mutates GeneralCommandLine in place.
@@ -43,10 +54,15 @@ public final class RunnerImpl implements Runner, Disposable {
 
                 // Switch back to EDT for UI operations
                 ApplicationManager.getApplication().invokeLater(() -> {
+                    final Runnable completionCallback = afterCompletion == null ? null : () -> {
+                        if (!onlyOnSuccess || Integer.valueOf(0).equals(processHandler.getExitCode())) {
+                            afterCompletion.run();
+                        }
+                    };
                     final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                             .withTitle(title)
                             .withActivateToolWindow(true)
-                            .withAfterCompletion(afterCompletion)
+                            .withAfterCompletion(completionCallback)
                             .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
                     Disposer.register(this, runContentExecutor);
                     runContentExecutor.run();

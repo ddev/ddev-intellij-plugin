@@ -6,6 +6,8 @@ import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -38,7 +41,11 @@ final class DdevRunActionTest extends BasePlatformTestCase {
     @Override
     @AfterEach
     protected void tearDown() throws Exception {
-        super.tearDown();
+        try {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+        } finally {
+            super.tearDown();
+        }
     }
 
     static Stream<Arguments> runActions() {
@@ -60,11 +67,22 @@ final class DdevRunActionTest extends BasePlatformTestCase {
     @ParameterizedTest
     @MethodSource("runActions")
     void actionRunsDdevCommandForProject(Supplier<DdevRunAction> actionSupplier, BiConsumer<DdevRunner, Project> command) {
+        TestDialogManager.setTestDialog(TestDialog.YES);
         final DdevRunAction action = actionSupplier.get();
 
         action.actionPerformed(event(action, SimpleDataContext.getProjectContext(getProject())));
 
         command.accept(Mockito.verify(this.runner), getProject());
+    }
+
+    @Test
+    void deleteActionDoesNothingWhenDeclined() {
+        TestDialogManager.setTestDialog(TestDialog.NO);
+        final DdevDeleteAction action = new DdevDeleteAction();
+
+        action.actionPerformed(event(action, SimpleDataContext.getProjectContext(getProject())));
+
+        Mockito.verifyNoInteractions(this.runner);
     }
 
     @ParameterizedTest

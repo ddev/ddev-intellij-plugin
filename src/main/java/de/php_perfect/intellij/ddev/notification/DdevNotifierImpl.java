@@ -142,4 +142,16 @@ public final class DdevNotifierImpl implements DdevNotifier {
                     .notify(this.project);
         }, ModalityState.nonModal());
     }
+
+    @Override
+    public void notifySnapshotListFailed() {
+        ApplicationManager.getApplication().invokeLater(() -> NotificationGroupManager.getInstance()
+                .getNotificationGroup(NON_STICKY)
+                .createNotification(
+                        DdevIntegrationBundle.message("notification.SnapshotListFailed.title"),
+                        DdevIntegrationBundle.message("notification.SnapshotListFailed.text"),
+                        NotificationType.WARNING
+                )
+                .notify(this.project), ModalityState.nonModal());
+    }
 }

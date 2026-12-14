@@ -11,6 +11,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import java.nio.file.Path;
+
 final class WslAwareTest {
     private static final String WSL_PATH = "\\\\wsl$\\Ubuntu\\home\\user\\project";
 
@@ -53,6 +55,36 @@ final class WslAwareTest {
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(Mockito.anyString())).thenReturn(distribution);
 
             Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
+        }
+    }
+
+    @Test
+    void keepsCommandLineWithoutWorkingDirectory() {
+        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start");
+        Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
+    }
+
+    @Test
+    void toCommandPathMapsWslPathsAndRejectsUnmappedOnes() {
+        Assertions.assertEquals("/tmp/db.sql", WslAware.toCommandPath("/tmp/db.sql", null));
+        Assertions.assertEquals("/tmp/db.sql", WslAware.toCommandPath("/tmp/db.sql", "/home/user/project"));
+
+        final WSLDistribution distribution = Mockito.mock(WSLDistribution.class);
+        Mockito.when(distribution.getWslPath(Path.of("C:\\dumps\\db.sql"))).thenReturn("/mnt/c/dumps/db.sql");
+        Mockito.when(distribution.getWslPath(Path.of("Z:\\unmapped\\db.sql"))).thenReturn(null);
+        Mockito.when(distribution.getWslPath(Path.of("invalid"))).thenThrow(new IllegalArgumentException("unmappable"));
+
+        try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
+            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PATH)).thenReturn(distribution);
+            wslPath.when(() -> WslPath.parseWindowsUncPath(WSL_PATH))
+                    .thenReturn(new WslPath("\\\\wsl$\\", "Ubuntu", "/home/user/project"));
+
+            Assertions.assertEquals("/mnt/c/dumps/db.sql", WslAware.toCommandPath("C:\\dumps\\db.sql", WSL_PATH));
+            Assertions.assertNull(WslAware.toCommandPath("Z:\\unmapped\\db.sql", WSL_PATH));
+            Assertions.assertNull(WslAware.toCommandPath("invalid", WSL_PATH));
+
+            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(WSL_PATH)).thenReturn(null);
+            Assertions.assertNull(WslAware.toCommandPath("C:\\dumps\\db.sql", WSL_PATH));
         }
     }
 }

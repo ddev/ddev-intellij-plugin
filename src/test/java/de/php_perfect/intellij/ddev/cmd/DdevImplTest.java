@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 
 final class DdevImplTest extends BasePlatformTestCase {
     @Override
@@ -82,6 +83,27 @@ final class DdevImplTest extends BasePlatformTestCase {
         mockProcessExecutor.addProcessOutput("ddev describe --json-output", processOutput);
 
         Assertions.assertEquals(expected, new DdevImpl().describe("ddev", getProject()));
+    }
+
+    @Test
+    void listSnapshots() throws CommandFailedException, IOException {
+        ProcessOutput processOutput = new ProcessOutput(Files.readString(Path.of("src/test/resources/ddev_snapshot_list.json")), "", 0, false, false);
+        this.executor().addProcessOutput("ddev snapshot --list --json-output", processOutput);
+
+        List<Snapshot> expected = List.of(
+                new Snapshot("claude-test-snap", "2026-07-06T08:15:32.93905135+02:00"),
+                new Snapshot("older-snap", "2026-07-01T10:00:00.00000000+02:00")
+        );
+
+        Assertions.assertEquals(expected, new DdevImpl().listSnapshots("ddev", getProject()));
+    }
+
+    @Test
+    void listSnapshotsEmpty() throws CommandFailedException, IOException {
+        ProcessOutput processOutput = new ProcessOutput(Files.readString(Path.of("src/test/resources/ddev_snapshot_list_empty.json")), "", 0, false, false);
+        this.executor().addProcessOutput("ddev snapshot --list --json-output", processOutput);
+
+        Assertions.assertEquals(List.of(), new DdevImpl().listSnapshots("ddev", getProject()));
     }
 
     @Test
