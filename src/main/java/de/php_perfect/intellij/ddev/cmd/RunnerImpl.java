@@ -56,28 +56,44 @@ public final class RunnerImpl implements Runner, Disposable {
                 final ProcessHandler processHandler = this.createProcessHandler(commandLine);
 
                 // Switch back to EDT for UI operations
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    if (this.project.isDisposed()) {
-                        processHandler.destroyProcess();
-                        return;
-                    }
-                    final Runnable completionCallback = afterCompletion == null ? null : () -> {
-                        if (!onlyOnSuccess || Integer.valueOf(0).equals(processHandler.getExitCode())) {
-                            afterCompletion.run();
-                        }
-                    };
-                    final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
-                            .withTitle(title)
-                            .withActivateToolWindow(true)
-                            .withAfterCompletion(completionCallback)
-                            .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
-                    Disposer.register(this, runContentExecutor);
-                    runContentExecutor.run();
-                }, ModalityState.nonModal());
+                ApplicationManager.getApplication().invokeLater(
+                        () -> this.showRunContent(processHandler, title, afterCompletion, onlyOnSuccess),
+                        ModalityState.nonModal()
+                );
             } catch (ExecutionException exception) {
                 LOG.warn("An error occurred running " + commandSummary + " (" + exception.getClass().getSimpleName() + ")");
             }
         });
+    }
+
+    private void showRunContent(@NotNull ProcessHandler processHandler, @NotNull String title,
+                                @Nullable Runnable afterCompletion, boolean onlyOnSuccess) {
+        if (this.project.isDisposed()) {
+            // startNotify() registers ProcessWaitFor's callback so its waiter thread terminates cleanly.
+            processHandler.startNotify();
+            processHandler.destroyProcess();
+            return;
+        }
+        final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
+                .withTitle(title)
+                .withActivateToolWindow(true)
+                .withAfterCompletion(completionCallback(processHandler, afterCompletion, onlyOnSuccess))
+                .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
+        Disposer.register(this, runContentExecutor);
+        runContentExecutor.run();
+    }
+
+    private static @Nullable Runnable completionCallback(@NotNull ProcessHandler processHandler,
+                                                         @Nullable Runnable afterCompletion,
+                                                         boolean onlyOnSuccess) {
+        if (afterCompletion == null) {
+            return null;
+        }
+        return () -> {
+            if (!onlyOnSuccess || Integer.valueOf(0).equals(processHandler.getExitCode())) {
+                afterCompletion.run();
+            }
+        };
     }
 
     private @NotNull ProcessHandler createProcessHandler(GeneralCommandLine commandLine) throws ExecutionException {
