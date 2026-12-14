@@ -85,14 +85,20 @@ final class ServiceTest {
                 "stopped":{"full_name":"ddev-site-web","status":"stopped"}}}}
                 """.replace("\n", ""), Description.class);
         final var services = description.getServices();
+        final Service running = services.get("running");
+        final Service blank = services.get("blank");
+        final Service omitted = services.get("omitted");
+        final Service stopped = services.get("stopped");
 
-        assertThat(services.get("running").isTerminalAvailable()).isTrue();
-        assertThat(services.get("blank").isTerminalAvailable()).isTrue();
-        assertThat(services.get("omitted").isTerminalAvailable()).isTrue();
-        assertThat(services.get("stopped").isTerminalAvailable()).isFalse();
+        assertThat(running.isTerminalAvailable()).isTrue();
+        assertThat(blank.isTerminalAvailable()).isTrue();
+        assertThat(omitted.isTerminalAvailable()).isTrue();
+        assertThat(stopped.isTerminalAvailable()).isFalse();
 
-        assertThat(services.get("running")).isNotEqualTo(services.get("stopped"));
-        assertThat(services.get("omitted")).isEqualTo(new Service("ddev-site-web", null, null));
-        assertThat(services.get("omitted").hashCode()).isEqualTo(new Service("ddev-site-web", null, null).hashCode());
+        final Service expectedOmitted = new Service("ddev-site-web", null, null);
+        assertThat(running).isNotEqualTo(stopped);
+        assertThat(omitted)
+                .isEqualTo(expectedOmitted)
+                .hasSameHashCodeAs(expectedOmitted);
     }
 }
