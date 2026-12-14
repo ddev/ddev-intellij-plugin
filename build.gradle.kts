@@ -1,4 +1,5 @@
 import java.util.concurrent.ConcurrentSkipListSet
+import org.gradle.api.artifacts.repositories.RepositoryContentDescriptor
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
@@ -51,7 +52,31 @@ group = properties("pluginGroup").get()
 version = "$pluginVersion+$platformVariantName"
 
 repositories {
-    mavenCentral()
+    // JetBrains-only artifacts (IDE distributions, bundled plugins/modules) live in
+    // intellijPlatform.defaultRepositories(). Excluding them avoids wasted lookups against
+    // Maven Central and its mirror.
+    val excludeJetBrainsOnlyGroups: RepositoryContentDescriptor.() -> Unit = {
+        excludeGroupByRegex("""com\.jetbrains\.intellij\..*""")
+        excludeGroup("com.jetbrains.plugins")
+        excludeGroup("webide")
+        excludeGroup("webstorm")
+        excludeGroup("datagrip")
+        excludeGroup("idea")
+        excludeGroup("bundledPlugin")
+        excludeGroup("bundledModule")
+        excludeGroup("localIde")
+        excludeGroup("localPlugin")
+        excludeGroup("localJetBrainsRuntime")
+    }
+    // Prefer Google's official Maven Central mirror to avoid Maven Central HTTP 429
+    // rate limits on shared GitHub Actions runner IPs, with mavenCentral() as fallback.
+    maven("https://maven-central.storage-download.googleapis.com/maven2") {
+        name = "MavenCentralMirror"
+        content(excludeJetBrainsOnlyGroups)
+    }
+    mavenCentral {
+        content(excludeJetBrainsOnlyGroups)
+    }
     intellijPlatform {
         defaultRepositories()
     }
