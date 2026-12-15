@@ -42,6 +42,8 @@
                   topic="de.php_perfect.intellij.ddev.StateInitializedListener" activeInTestMode="false"/>
         <listener class="de.php_perfect.intellij.ddev.state.StartWatcherListener"
                   topic="de.php_perfect.intellij.ddev.StateInitializedListener" activeInTestMode="false"/>
+        <listener class="de.php_perfect.intellij.ddev.state.AutoStartListener"
+                  topic="de.php_perfect.intellij.ddev.StateInitializedListener" activeInTestMode="false"/>
         <listener class="de.php_perfect.intellij.ddev.service_actions.ServiceActionChangedListener"
                   topic="de.php_perfect.intellij.ddev.DescriptionChangedListener" activeInTestMode="false"/>
         <listener class="de.php_perfect.intellij.ddev.state.UnknownStateListener"

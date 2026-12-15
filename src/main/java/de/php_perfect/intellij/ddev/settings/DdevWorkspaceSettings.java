@@ -22,6 +22,7 @@ import java.util.List;
 public final class DdevWorkspaceSettings implements PersistentStateComponent<DdevWorkspaceSettings> {
     public @NotNull String ddevBinary = "";
     public @NotNull List<String> exposedCommands = new ArrayList<>();
+    public boolean autoStart = false;
 
     public static @NotNull DdevWorkspaceSettings getInstance(@NotNull Project project) {
         return project.getService(DdevWorkspaceSettings.class);

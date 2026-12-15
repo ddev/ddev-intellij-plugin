@@ -54,6 +54,7 @@ public final class DdevSettingsConfigurable implements Configurable {
         boolean modified = !this.ddevSettingsComponent.getDdevBinary().trim().equals(workspaceSettings.ddevBinary);
         modified |= this.ddevSettingsComponent.getCheckForUpdatedStatus() != settings.checkForUpdates;
         modified |= this.ddevSettingsComponent.getWatchDdevCheckboxStatus() != settings.watchDdev;
+        modified |= this.ddevSettingsComponent.getAutoStart() != workspaceSettings.autoStart;
         modified |= this.ddevSettingsComponent.getAutoConfigureDataSource() != settings.autoConfigureDataSource;
         modified |= this.ddevSettingsComponent.getAutoConfigurePhpInterpreter() != settings.autoConfigurePhpInterpreter;
         modified |= this.ddevSettingsComponent.getAutoConfigureNodeJsInterpreter() != settings.autoConfigureNodeJsInterpreter;
@@ -73,6 +74,7 @@ public final class DdevSettingsConfigurable implements Configurable {
         }
 
         workspaceSettings.ddevBinary = newBinary;
+        workspaceSettings.autoStart = this.ddevSettingsComponent.getAutoStart();
         this.ddevSettingsComponent.setDdevBinary(newBinary);
         if (binaryChanged) {
             this.ddevSettingsComponent.setDdevBinaryPlaceholder(
@@ -113,6 +115,7 @@ public final class DdevSettingsConfigurable implements Configurable {
         this.updateBinaryPlaceholder(workspaceSettings);
         this.ddevSettingsComponent.setCheckForUpdatesStatus(settings.checkForUpdates);
         this.ddevSettingsComponent.setWatchDdevCheckboxStatus(settings.watchDdev);
+        this.ddevSettingsComponent.setAutoStart(workspaceSettings.autoStart);
         this.ddevSettingsComponent.setAutoConfigureDataSource(settings.autoConfigureDataSource);
         this.ddevSettingsComponent.setAutoConfigurePhpInterpreter(settings.autoConfigurePhpInterpreter);
         this.ddevSettingsComponent.setAutoConfigureNodeJsInterpreter(settings.autoConfigureNodeJsInterpreter);
