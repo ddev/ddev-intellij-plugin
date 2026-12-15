@@ -33,7 +33,18 @@ final class BrowserActionsTest extends BasePlatformTestCase {
     void installationInstructionsOpenDdevDocumentation() {
         perform(new InstallationInstructionsAction());
 
-        Mockito.verify(this.browserLauncher).browse(Mockito.eq("https://ddev.readthedocs.io/en/stable/"), Mockito.any(), Mockito.any());
+        Mockito.verify(this.browserLauncher).browse(
+                Mockito.eq("https://docs.ddev.com/en/stable/users/install/ddev-installation/"),
+                Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void upgradeInstructionsOpenDdevUpgradeDocumentation() {
+        perform(new UpgradeInstructionsAction());
+
+        Mockito.verify(this.browserLauncher).browse(
+                Mockito.eq("https://docs.ddev.com/en/stable/users/install/ddev-upgrade/"),
+                Mockito.any(), Mockito.any());
     }
 
     @Test

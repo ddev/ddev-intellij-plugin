@@ -6,6 +6,10 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import de.php_perfect.intellij.ddev.actions.ChangeSettingsAction;
+import de.php_perfect.intellij.ddev.actions.DisableCheckForUpdatesAction;
+import de.php_perfect.intellij.ddev.actions.InstallationInstructionsAction;
+import de.php_perfect.intellij.ddev.actions.UpgradeInstructionsAction;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,8 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(1, notifications);
         assertSize(2, notifications[0].getActions());
+        assertInstanceOf(notifications[0].getActions().get(0), InstallationInstructionsAction.class);
+        assertInstanceOf(notifications[0].getActions().get(1), ChangeSettingsAction.class);
     }
 
     @Test
@@ -49,6 +55,9 @@ final class DdevNotifierTest extends BasePlatformTestCase {
 
         notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(1, notifications);
+        assertSize(2, notifications[0].getActions());
+        assertInstanceOf(notifications[0].getActions().get(0), UpgradeInstructionsAction.class);
+        assertInstanceOf(notifications[0].getActions().get(1), DisableCheckForUpdatesAction.class);
     }
 
     @Test

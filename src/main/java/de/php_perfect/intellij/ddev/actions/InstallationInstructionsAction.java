@@ -14,6 +14,6 @@ public final class InstallationInstructionsAction extends DumbAwareAction {
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        BrowserUtil.browse("https://ddev.readthedocs.io/en/stable/");
+        BrowserUtil.browse("https://docs.ddev.com/en/stable/users/install/ddev-installation/");
     }
 }

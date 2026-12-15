@@ -41,7 +41,7 @@ or from your IDE.
 In your IDE, navigate to `Settings > Plugins > Marketplace` and search for "DDEV Integration". Click Install and restart
 your IDE.
 
-Please refer to the [DDEV Installation Guide](https://ddev.readthedocs.io/en/stable/) on how to install DDEV on your
+Please refer to the [DDEV Installation Guide](https://docs.ddev.com/en/stable/users/install/ddev-installation/) on how to install DDEV on your
 system.
 
 ## Contributions and Issues
