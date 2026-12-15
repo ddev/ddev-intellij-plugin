@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import de.php_perfect.intellij.ddev.DdevConfigArgumentProvider;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
+import de.php_perfect.intellij.ddev.editor.DdevConfigRestartTracker;
 import de.php_perfect.intellij.ddev.state.DdevConfigLoader;
 import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
@@ -32,6 +33,7 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void restart(@NotNull Project project) {
+        DdevConfigRestartTracker.getInstance(project).clearRestartRequired();
         final String title = DdevIntegrationBundle.message("ddev.run.restart");
         final Runner runner = Runner.getInstance(project);
         runner.run(this.createCommandLine("restart", project), title, () -> this.updateDescription(project));
