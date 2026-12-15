@@ -13,31 +13,50 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class WslAware {
     private WslAware() {
     }
 
-    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine) {
+    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine) throws ExecutionException {
         return patchCommandLine(commandLine, false);
     }
 
-    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine, boolean loginShell) {
+    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine, boolean loginShell) throws ExecutionException {
         if (commandLine.getWorkDirectory() == null) {
             return commandLine;
         }
-        WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(commandLine.getWorkDirectory().getPath());
+        final String workDir = commandLine.getWorkDirectory().getPath();
+        WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(workDir);
 
         if (distribution == null) {
+            if (isWslPath(workDir)) {
+                throw new ExecutionException("The selected WSL distribution is unavailable");
+            }
             return commandLine;
         }
 
-        try {
-            return applyWslPatch(commandLine, distribution, loginShell);
-        } catch (ExecutionException ignored) {
-            return commandLine;
+        // A failed patch must never turn a WSL operation into a native Windows operation.
+        return applyWslPatch(commandLine, distribution, loginShell);
+    }
+
+    /** WSL launches from the console require a progress indicator. */
+    public static <T extends GeneralCommandLine> T patchWithProgress(T commandLine) throws ExecutionException {
+        final AtomicReference<T> patched = new AtomicReference<>();
+        final AtomicReference<ExecutionException> failure = new AtomicReference<>();
+        ProgressManager.getInstance().runProcess(() -> {
+            try {
+                patched.set(patchCommandLine(commandLine));
+            } catch (ExecutionException exception) {
+                failure.set(exception);
+            }
+        }, new EmptyProgressIndicator());
+        if (failure.get() != null) {
+            throw failure.get();
         }
+        return patched.get();
     }
 
     public static boolean isWslPath(@Nullable String path) {
