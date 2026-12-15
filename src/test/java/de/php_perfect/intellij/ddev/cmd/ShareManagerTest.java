@@ -38,21 +38,21 @@ final class ShareManagerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void extractsTunnelUrlAcrossProvidersAndStripsAnsi() {
+    void extractsTunnelUrlAndStripsAnsi() {
         Assertions.assertEquals(
                 "https://abc123.ngrok-free.app",
                 ShareManager.extractShareUrl("\u001B[32mTunnel URL: https://abc123.ngrok-free.app\u001B[0m")
         );
         Assertions.assertEquals(
-                "https://my-tunnel.ngrok.io",
-                ShareManager.extractShareUrl("Forwarding  https://my-tunnel.ngrok.io -> http://127.0.0.1:49239")
+                "https://calm-river.trycloudflare.com",
+                ShareManager.extractShareUrl("Tunnel URL: https://calm-river.trycloudflare.com")
         );
         Assertions.assertEquals(
-                "https://calm-river.trycloudflare.com",
-                ShareManager.extractShareUrl("  https://calm-river.trycloudflare.com  ")
+                "https://custom.example.org:8443/app",
+                ShareManager.extractShareUrl("Tunnel URL:   https://custom.example.org:8443/app")
         );
-        Assertions.assertNull(ShareManager.extractShareUrl("https://api.trycloudflare.com"));
         Assertions.assertNull(ShareManager.extractShareUrl("Running ngrok http http://127.0.0.1:49239"));
+        Assertions.assertNull(ShareManager.extractShareUrl("https://calm-river.trycloudflare.com"));
     }
 
     @Test
@@ -101,7 +101,7 @@ final class ShareManagerTest extends BasePlatformTestCase {
     }
 
     @Test
-    void flushesTrailingLineOnTermination() {
+    void notifiesFromStderrAndExpiresOnTermination() {
         final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
         Mockito.when(handler.isProcessTerminated()).thenReturn(false);
 
@@ -110,10 +110,29 @@ final class ShareManagerTest extends BasePlatformTestCase {
         Mockito.verify(handler).addProcessListener(listenerCaptor.capture());
 
         listenerCaptor.getValue().onTextAvailable(
-                new ProcessEvent(handler, "https://tail-only.trycloudflare.com"), ProcessOutputTypes.STDERR);
+                new ProcessEvent(handler, "Tunnel URL: https://stderr.trycloudflare.com\n"), ProcessOutputTypes.STDERR);
+        Mockito.verify(this.notifier).notifyShareUrl("https://stderr.trycloudflare.com");
+
+        listenerCaptor.getValue().processTerminated(new ProcessEvent(handler, 0));
+        Mockito.verify(this.notifier).expireShareUrl();
+        Assertions.assertFalse(this.manager.isSharing());
+    }
+
+    @Test
+    void doesNotNotifyAfterTermination() {
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        Mockito.when(handler.isProcessTerminated()).thenReturn(false);
+
+        this.manager.setShareProcessHandler(handler);
+        final ArgumentCaptor<ProcessListener> listenerCaptor = ArgumentCaptor.forClass(ProcessListener.class);
+        Mockito.verify(handler).addProcessListener(listenerCaptor.capture());
+
+        listenerCaptor.getValue().onTextAvailable(
+                new ProcessEvent(handler, "Tunnel URL: https://tail-only.trycloudflare.com"), ProcessOutputTypes.STDERR);
         listenerCaptor.getValue().processTerminated(new ProcessEvent(handler, 0));
 
-        Mockito.verify(this.notifier).notifyShareUrl("https://tail-only.trycloudflare.com");
+        Mockito.verify(this.notifier, Mockito.never()).notifyShareUrl(Mockito.anyString());
+        Mockito.verify(this.notifier).expireShareUrl();
         Assertions.assertFalse(this.manager.isSharing());
     }
 

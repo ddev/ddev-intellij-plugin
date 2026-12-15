@@ -88,7 +88,7 @@ final class DdevShareActionsTest extends BasePlatformTestCase {
 
     @Test
     @SuppressWarnings("unchecked")
-    void shareWithShowsProviderChooserAndRunsSelectedProvider() throws InterruptedException {
+    void shareWithShowsProviderChooserAndRunsSelectedProvider() {
         final JBPopupFactory popupFactory = Mockito.mock(JBPopupFactory.class);
         final IPopupChooserBuilder<String> builder = Mockito.mock(IPopupChooserBuilder.class);
         final JBPopup popup = Mockito.mock(JBPopup.class);

@@ -11,9 +11,11 @@ import java.util.List;
 
 final class ShareProvidersTest {
     @Test
-    void returnsBuiltInProvidersWhenDirectoryIsMissing() {
+    void returnsBuiltInProvidersWhenDirectoryIsMissingOrInvalid(@TempDir Path projectRoot) {
         Assertions.assertEquals(List.of("ngrok", "cloudflared"), ShareProviders.list(null));
         Assertions.assertEquals(List.of("ngrok", "cloudflared"), ShareProviders.list("   "));
+        Assertions.assertEquals(List.of("ngrok", "cloudflared"), ShareProviders.list(projectRoot.toString()));
+        Assertions.assertEquals(List.of("ngrok", "cloudflared"), ShareProviders.list("invalid\0path"));
     }
 
     @Test

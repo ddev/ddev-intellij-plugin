@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +29,12 @@ public final class ShareProviders {
             return providers;
         }
 
-        final Path directory = Path.of(projectRoot, ".ddev", "share-providers");
+        final Path directory;
+        try {
+            directory = Path.of(projectRoot, ".ddev", "share-providers");
+        } catch (InvalidPathException ignored) {
+            return providers;
+        }
         if (!Files.isDirectory(directory)) {
             return providers;
         }

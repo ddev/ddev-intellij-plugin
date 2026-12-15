@@ -21,12 +21,13 @@ public final class ShareProviderChooser {
     }
 
     public static void share(@NotNull Project project) {
-        final String projectRoot = DdevProjectRoot.of(project);
+        final String basePath = project.getBasePath();
 
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            final String projectRoot = basePath == null ? null : DdevProjectRoot.find(basePath);
             final List<String> providers = ShareProviders.list(projectRoot);
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (project.isDisposed()) {
+                if (project.isDisposed() || ShareManager.getInstance(project).isSharing()) {
                     return;
                 }
                 JBPopupFactory.getInstance()

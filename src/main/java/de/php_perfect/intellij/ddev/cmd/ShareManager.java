@@ -14,7 +14,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,10 +25,6 @@ import java.util.regex.Pattern;
 public final class ShareManager implements Disposable {
     private static final @NotNull Pattern ANSI_ESCAPE_PATTERN = Pattern.compile("\\u001B\\[[;?0-9]*[ -/]*[@-~]");
     private static final @NotNull Pattern TUNNEL_URL_PATTERN = Pattern.compile("Tunnel URL:\\s*(https?://[^\\s]+)");
-    private static final @NotNull Pattern FORWARDING_URL_PATTERN = Pattern.compile("Forwarding\\s+(https?://[^\\s]+)\\s+->");
-    private static final @NotNull Pattern PROVIDER_URL_PATTERN = Pattern.compile(
-            "(?im)^\\h*(?:connected at\\h+)?(https://(?!api\\.trycloudflare\\.com\\b)"
-                    + "[a-z0-9-]+(?:\\.[a-z0-9-]+){0,10}(?:\\.ngrok(?:-free)?\\.(?:io|app|dev)|\\.trycloudflare\\.com))\\h*$");
     private static final int MAX_BUFFER_LENGTH = 65_536;
 
     private final @NotNull Project project;
@@ -44,24 +39,30 @@ public final class ShareManager implements Disposable {
      * Only one share is tracked per project; any active share is stopped before replacing it.
      */
     public void setShareProcessHandler(@Nullable ProcessHandler processHandler) {
+        final boolean alreadyDisposed;
         final ProcessHandler previous;
         synchronized (this) {
-            if (this.disposed) {
-                if (processHandler != null && !processHandler.isProcessTerminated()) {
-                    processHandler.destroyProcess();
+            alreadyDisposed = this.disposed;
+            if (alreadyDisposed) {
+                previous = null;
+            } else {
+                previous = this.shareProcessHandler;
+                if (previous == processHandler) {
+                    return;
                 }
-                return;
+                if (previous != null) {
+                    this.expireShareUrlNotification();
+                }
+                this.shareProcessHandler = processHandler;
             }
-            previous = this.shareProcessHandler;
-            if (previous == processHandler) {
-                return;
-            }
-            if (previous != null) {
-                this.expireShareUrlNotification();
-            }
-            this.shareProcessHandler = processHandler;
         }
 
+        if (alreadyDisposed) {
+            if (processHandler != null && !processHandler.isProcessTerminated()) {
+                processHandler.destroyProcess();
+            }
+            return;
+        }
         if (previous != null && !previous.isProcessTerminated()) {
             previous.destroyProcess();
         }
@@ -113,20 +114,17 @@ public final class ShareManager implements Disposable {
     }
 
     static @Nullable String extractShareUrl(@NotNull CharSequence text) {
-        final String clean = stripAnsi(text);
-        for (Pattern pattern : List.of(TUNNEL_URL_PATTERN, FORWARDING_URL_PATTERN, PROVIDER_URL_PATTERN)) {
-            final Matcher matcher = pattern.matcher(clean);
-            while (matcher.find()) {
-                final String candidate = matcher.group(1);
-                try {
-                    final URI uri = new URI(candidate);
-                    if (uri.getHost() != null && uri.getRawUserInfo() == null && uri.getPort() <= 65535
-                            && !uri.getRawAuthority().endsWith(":") && !"api.trycloudflare.com".equalsIgnoreCase(uri.getHost())) {
-                        return candidate;
-                    }
-                } catch (URISyntaxException ignored) {
-                    // Continue checking remaining matches.
+        final Matcher matcher = TUNNEL_URL_PATTERN.matcher(stripAnsi(text));
+        while (matcher.find()) {
+            final String candidate = matcher.group(1);
+            try {
+                final URI uri = new URI(candidate);
+                if (uri.getHost() != null && uri.getRawUserInfo() == null
+                        && uri.getPort() <= 65535 && !uri.getRawAuthority().endsWith(":")) {
+                    return candidate;
                 }
+            } catch (URISyntaxException ignored) {
+                // Continue checking remaining matches.
             }
         }
         return null;
@@ -154,7 +152,7 @@ public final class ShareManager implements Disposable {
             return null;
         }
 
-        String finish() {
+        private @NotNull String finish() {
             final String line = this.pending.toString();
             this.pending.setLength(0);
             this.oversized = false;
@@ -205,11 +203,6 @@ public final class ShareManager implements Disposable {
 
         @Override
         public void processTerminated(@NotNull ProcessEvent event) {
-            synchronized (this) {
-                if (!this.notified && !this.inspectLine(this.stdout.finish())) {
-                    this.inspectLine(this.stderr.finish());
-                }
-            }
             ShareManager.this.stopSharing(this.handler);
         }
 
@@ -217,17 +210,17 @@ public final class ShareManager implements Disposable {
             if (rawLine.isBlank() || ShareManager.this.project.isDisposed()) {
                 return false;
             }
+            final String shareUrl = extractShareUrl(rawLine);
+            if (shareUrl == null) {
+                return false;
+            }
             synchronized (ShareManager.this) {
                 if (!this.isCurrent()) {
                     return true;
                 }
-                final String shareUrl = extractShareUrl(rawLine);
-                if (shareUrl != null) {
-                    DdevNotifier.getInstance(ShareManager.this.project).notifyShareUrl(shareUrl);
-                    this.notified = true;
-                    return true;
-                }
-                return false;
+                DdevNotifier.getInstance(ShareManager.this.project).notifyShareUrl(shareUrl);
+                this.notified = true;
+                return true;
             }
         }
     }
