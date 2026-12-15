@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.application.ApplicationManager;
@@ -49,12 +50,14 @@ final class RunnerImplTest extends BasePlatformTestCase {
         final GeneralCommandLine commandLine = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-version")
                 .withWorkDirectory(System.getProperty("java.io.tmpdir"));
         final CountDownLatch completed = new CountDownLatch(1);
+        final AtomicReference<ProcessHandler> capturedHandler = new AtomicReference<>();
         final RunContentManager contentManager = Mockito.mock(RunContentManager.class);
         ServiceContainerUtil.replaceService(getProject(), RunContentManager.class, contentManager, getTestRootDisposable());
 
-        this.runner.run(commandLine, "Java Version", completed::countDown);
+        this.runner.run(commandLine, "Java Version", completed::countDown, capturedHandler::set);
 
         Assertions.assertTrue(completed.await(60, TimeUnit.SECONDS));
+        Assertions.assertNotNull(capturedHandler.get());
 
         final ArgumentCaptor<RunContentDescriptor> descriptor = ArgumentCaptor.forClass(RunContentDescriptor.class);
         Mockito.verify(contentManager).showRunContent(Mockito.any(), descriptor.capture());
@@ -66,11 +69,11 @@ final class RunnerImplTest extends BasePlatformTestCase {
     void runWithoutCompletionHandlerDelegates() {
         final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start");
         final RunnerImpl spy = Mockito.spy(this.runner);
-        Mockito.doNothing().when(spy).run(Mockito.any(), Mockito.anyString(), Mockito.isNull());
+        Mockito.doNothing().when(spy).run(Mockito.any(), Mockito.anyString(), Mockito.isNull(), Mockito.isNull());
 
         spy.run(commandLine, "DDEV Start");
 
-        Mockito.verify(spy).run(commandLine, "DDEV Start", null);
+        Mockito.verify(spy).run(commandLine, "DDEV Start", null, null);
     }
 
     @Test

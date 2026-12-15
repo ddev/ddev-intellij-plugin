@@ -196,6 +196,25 @@ final class DdevNotifierTest extends BasePlatformTestCase {
         assertSize(1, notifications);
     }
 
+    @Test
+    void notifyAndExpireShareUrl() {
+        Project project = getProject();
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        final DdevNotifierImpl notifier = new DdevNotifierImpl(project);
+
+        notifier.notifyShareUrl("https://demo.ngrok-free.app");
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("https://demo.ngrok-free.app"));
+        assertSize(2, notifications[0].getActions());
+
+        notifier.expireShareUrl();
+        this.waitForEventQueue();
+        assertTrue(notifications[0].isExpired());
+    }
+
     private void waitForEventQueue() {
         ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
     }
