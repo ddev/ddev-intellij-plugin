@@ -1,6 +1,8 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.executors.DefaultRunExecutor;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.application.ApplicationManager;
@@ -75,12 +77,38 @@ final class RunnerImplTest extends BasePlatformTestCase {
         this.runner.runInBackground(commandLine, "DDEV Start", completed::countDown);
 
         Assertions.assertTrue(completed.await(60, TimeUnit.SECONDS));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
 
         final ArgumentCaptor<RunContentDescriptor> descriptor = ArgumentCaptor.forClass(RunContentDescriptor.class);
         Mockito.verify(contentManager).showRunContent(Mockito.any(), descriptor.capture());
         Assertions.assertEquals("DDEV Start", descriptor.getValue().getDisplayName());
         Assertions.assertFalse(descriptor.getValue().isActivateToolWindowWhenAdded());
         Assertions.assertFalse(descriptor.getValue().isAutoFocusContent());
+        Mockito.verify(contentManager, Mockito.never()).toFrontRunContent(Mockito.any(), Mockito.any(ProcessHandler.class));
+        ApplicationManager.getApplication().invokeAndWait(() -> Disposer.dispose(descriptor.getValue()));
+    }
+
+    @Test
+    void surfacesBackgroundOutputOnNonZeroExit() throws InterruptedException {
+        final GeneralCommandLine commandLine = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "--not-a-valid-jvm-flag")
+                .withWorkDirectory(System.getProperty("java.io.tmpdir"));
+        final CountDownLatch completed = new CountDownLatch(1);
+        final RunContentManager contentManager = Mockito.mock(RunContentManager.class);
+        ServiceContainerUtil.replaceService(getProject(), RunContentManager.class, contentManager, getTestRootDisposable());
+
+        this.runner.runInBackground(commandLine, "DDEV Start", completed::countDown);
+
+        Assertions.assertTrue(completed.await(60, TimeUnit.SECONDS));
+        ApplicationManager.getApplication().invokeAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+
+        final ArgumentCaptor<RunContentDescriptor> descriptor = ArgumentCaptor.forClass(RunContentDescriptor.class);
+        Mockito.verify(contentManager).showRunContent(Mockito.any(), descriptor.capture());
+        Assertions.assertFalse(descriptor.getValue().isActivateToolWindowWhenAdded());
+        Assertions.assertFalse(descriptor.getValue().isAutoFocusContent());
+        Mockito.verify(contentManager).toFrontRunContent(
+                DefaultRunExecutor.getRunExecutorInstance(),
+                descriptor.getValue().getProcessHandler()
+        );
         ApplicationManager.getApplication().invokeAndWait(() -> Disposer.dispose(descriptor.getValue()));
     }
 

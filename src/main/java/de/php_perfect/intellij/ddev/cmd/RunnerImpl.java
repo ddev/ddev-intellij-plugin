@@ -3,9 +3,13 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.RunContentExecutor;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.executors.DefaultRunExecutor;
 import com.intellij.execution.process.ColoredProcessHandler;
+import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
 import com.intellij.execution.process.ProcessTerminatedListener;
+import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -72,6 +76,21 @@ public final class RunnerImpl implements Runner, Disposable {
             processHandler.startNotify();
             processHandler.destroyProcess();
             return;
+        }
+        if (!activateToolWindow) {
+            processHandler.addProcessListener(new ProcessListener() {
+                @Override
+                public void processTerminated(@NotNull ProcessEvent event) {
+                    if (event.getExitCode() != 0) {
+                        ApplicationManager.getApplication().invokeLater(() -> {
+                            if (!RunnerImpl.this.project.isDisposed()) {
+                                RunContentManager.getInstance(RunnerImpl.this.project)
+                                        .toFrontRunContent(DefaultRunExecutor.getRunExecutorInstance(), processHandler);
+                            }
+                        }, ModalityState.nonModal());
+                    }
+                }
+            });
         }
         final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                 .withTitle(title)
