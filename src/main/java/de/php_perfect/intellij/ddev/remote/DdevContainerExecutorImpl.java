@@ -177,7 +177,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @NotNull Map<String, String> environment,
             @NotNull String executable,
             @NotNull List<String> arguments
-    ) {
+    ) throws ExecutionException {
         return buildExecCommandLine(
                 ddevBinary,
                 projectBasePath,
@@ -195,7 +195,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
             @Nullable String remoteWorkDir,
             @NotNull String posixCommand,
             boolean skipHooks
-    ) {
+    ) throws ExecutionException {
         final String effectiveService = service.isBlank() ? DdevCredentialsHolder.DEFAULT_SERVICE : service;
         final List<String> params = new ArrayList<>();
         params.add("exec");
@@ -224,7 +224,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
 
         if (projectBasePath != null && !projectBasePath.isBlank()) {
             commandLine.withWorkDirectory(projectBasePath);
-            return WslAware.patchCommandLine(commandLine);
+            return WslAware.patchWithProgress(commandLine);
         }
 
         return commandLine;

@@ -13,17 +13,18 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 public class WslAware {
     private WslAware() {
     }
 
-    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine) {
+    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine) throws ExecutionException {
         return patchCommandLine(commandLine, false);
     }
 
-    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine, boolean loginShell) {
+    public static <T extends GeneralCommandLine> T patchCommandLine(T commandLine, boolean loginShell) throws ExecutionException {
         if (commandLine.getWorkDirectory() == null) {
             return commandLine;
         }
@@ -33,11 +34,29 @@ public class WslAware {
             return commandLine;
         }
 
-        try {
-            return applyWslPatch(commandLine, distribution, loginShell);
-        } catch (ExecutionException ignored) {
-            return commandLine;
+        // A failed patch must never turn a WSL operation into a native Windows operation.
+        return applyWslPatch(commandLine, distribution, loginShell);
+    }
+
+    /** WSL command-line patching requires an active progress indicator. */
+    public static <T extends GeneralCommandLine> T patchWithProgress(T commandLine) throws ExecutionException {
+        final ProgressManager progressManager = ProgressManager.getInstance();
+        if (progressManager.hasProgressIndicator()) {
+            return patchCommandLine(commandLine);
         }
+        final AtomicReference<T> patched = new AtomicReference<>();
+        final AtomicReference<ExecutionException> failure = new AtomicReference<>();
+        progressManager.runProcess(() -> {
+            try {
+                patched.set(patchCommandLine(commandLine));
+            } catch (ExecutionException exception) {
+                failure.set(exception);
+            }
+        }, new EmptyProgressIndicator());
+        if (failure.get() != null) {
+            throw failure.get();
+        }
+        return patched.get();
     }
 
     public static boolean isWslPath(@Nullable String path) {
