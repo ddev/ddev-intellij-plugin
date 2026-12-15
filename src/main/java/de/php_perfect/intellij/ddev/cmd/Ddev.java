@@ -16,6 +16,10 @@ public interface Ddev {
 
     @NotNull List<Snapshot> listSnapshots(@NotNull String binary, @NotNull Project project) throws CommandFailedException;
 
+    @NotNull List<AddOn> listAddOns(@NotNull String binary, @NotNull Project project) throws CommandFailedException;
+
+    @NotNull List<InstalledAddOn> listInstalledAddOns(@NotNull String binary, @NotNull Project project) throws CommandFailedException;
+
     static Ddev getInstance() {
         return ApplicationManager.getApplication().getService(Ddev.class);
     }

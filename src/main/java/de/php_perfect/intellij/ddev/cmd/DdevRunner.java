@@ -30,6 +30,10 @@ public interface DdevRunner {
 
     void exportDatabase(@NotNull Project project, @NotNull String filePath);
 
+    void installAddOn(@NotNull Project project, @NotNull String addOnName);
+
+    void removeAddOn(@NotNull Project project, @NotNull String addOnName);
+
     static DdevRunner getInstance() {
         return ApplicationManager.getApplication().getService(DdevRunner.class);
     }

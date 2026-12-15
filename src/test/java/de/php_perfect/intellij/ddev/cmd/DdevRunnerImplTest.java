@@ -134,6 +134,27 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void installAndRemoveAddOn() throws InterruptedException {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> afterCompletion = ArgumentCaptor.forClass(Runnable.class);
+
+        new DdevRunnerImpl().installAddOn(getProject(), "ddev/ddev-redis");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Install Add-on: ddev/ddev-redis"), afterCompletion.capture());
+        Assertions.assertEquals("ddev add-on get ddev/ddev-redis", commandLine.getValue().getCommandLineString());
+        this.assertUpdatesConfiguration(afterCompletion.getValue());
+
+        Mockito.reset(this.runner, this.stateManager);
+        final State state = Mockito.mock(State.class);
+        Mockito.when(state.getDdevBinary()).thenReturn("ddev");
+        Mockito.when(this.stateManager.getState()).thenReturn(state);
+
+        new DdevRunnerImpl().removeAddOn(getProject(), "redis");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Remove Add-on: redis"), afterCompletion.capture());
+        Assertions.assertEquals("ddev add-on remove redis", commandLine.getValue().getCommandLineString());
+        this.assertUpdatesConfiguration(afterCompletion.getValue());
+    }
+
+    @Test
     void share() {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
 

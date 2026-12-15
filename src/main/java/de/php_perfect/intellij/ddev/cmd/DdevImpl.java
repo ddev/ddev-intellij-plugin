@@ -10,6 +10,7 @@ import de.php_perfect.intellij.ddev.cmd.parser.JsonParserException;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import de.php_perfect.intellij.ddev.version.Version;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -70,6 +71,20 @@ public final class DdevImpl implements Ddev {
                 .toList();
     }
 
+    @Override
+    public @NotNull List<AddOn> listAddOns(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
+        final Type type = TypeToken.getParameterized(List.class, AddOn.class).getType();
+        final List<AddOn> addOns = executeNullable(binary, List.of("add-on", "list", "--all"), type, project, DETAILED_VERSION_COMMAND_TIMEOUT);
+        return Objects.requireNonNullElse(addOns, List.of());
+    }
+
+    @Override
+    public @NotNull List<InstalledAddOn> listInstalledAddOns(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
+        final Type type = TypeToken.getParameterized(List.class, InstalledAddOn.class).getType();
+        final List<InstalledAddOn> addOns = executeNullable(binary, List.of("add-on", "list", "--installed"), type, project, DETAILED_VERSION_COMMAND_TIMEOUT);
+        return Objects.requireNonNullElse(addOns, List.of());
+    }
+
     private @NotNull String executeVersionCommand(final @NotNull String binary, final @NotNull Project project) throws CommandFailedException {
         final GeneralCommandLine commandLine = createDdevCommandLine(binary, "--version", project, false);
         // Capture before execution, since WSL patching mutates GeneralCommandLine in place.
@@ -100,7 +115,28 @@ public final class DdevImpl implements Ddev {
     private @NotNull <T> T execute(final @NotNull String binary, final @NotNull List<String> actionArguments, final @NotNull Type type, final @NotNull Project project, int timeout) throws CommandFailedException {
         final GeneralCommandLine commandLine = createDdevCommandLine(binary, actionArguments, project, true);
         final String commandSummary = CommandLineSummary.format(commandLine);
+        final String stdout = executeJsonStdout(commandLine, commandSummary, timeout);
 
+        try {
+            return JsonParser.getInstance().parse(stdout, type);
+        } catch (JsonParserException exception) {
+            throw new CommandFailedException("Failed to parse output of command '" + commandSummary + "'", exception);
+        }
+    }
+
+    private @Nullable <T> T executeNullable(final @NotNull String binary, final @NotNull List<String> actionArguments, final @NotNull Type type, final @NotNull Project project, int timeout) throws CommandFailedException {
+        final GeneralCommandLine commandLine = createDdevCommandLine(binary, actionArguments, project, true);
+        final String commandSummary = CommandLineSummary.format(commandLine);
+        final String stdout = executeJsonStdout(commandLine, commandSummary, timeout);
+
+        try {
+            return JsonParser.getInstance().parseNullable(stdout, type);
+        } catch (JsonParserException exception) {
+            throw new CommandFailedException("Failed to parse output of command '" + commandSummary + "'", exception);
+        }
+    }
+
+    private @NotNull String executeJsonStdout(final @NotNull GeneralCommandLine commandLine, final @NotNull String commandSummary, int timeout) throws CommandFailedException {
         try {
             final ProcessOutput processOutput = ProcessExecutor.getInstance().executeCommandLine(commandLine, timeout, false);
 
@@ -118,11 +154,9 @@ public final class DdevImpl implements Ddev {
                         DdevErrorOutput.extractMessage(processOutput.getStderr()));
             }
 
-            return JsonParser.getInstance().parse(processOutput.getStdout(), type);
+            return processOutput.getStdout();
         } catch (ExecutionException exception) {
             throw new CommandFailedException("Failed to execute " + commandSummary, exception);
-        } catch (JsonParserException exception) {
-            throw new CommandFailedException("Failed to parse output of command '" + commandSummary + "'", exception);
         }
     }
 
