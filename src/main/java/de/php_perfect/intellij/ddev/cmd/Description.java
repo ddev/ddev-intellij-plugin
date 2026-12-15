@@ -46,6 +46,9 @@ public class Description {
     @SerializedName("primary_url")
     private final @Nullable String primaryUrl;
 
+    @SerializedName("xdebug_enabled")
+    private final boolean xdebugEnabled;
+
     // Private constructor for builder
     private Description(Builder builder) {
         this.name = builder.name;
@@ -58,6 +61,7 @@ public class Description {
         this.services = builder.services != null ? builder.services : new HashMap<>();
         this.databaseInfo = builder.databaseInfo;
         this.primaryUrl = builder.primaryUrl;
+        this.xdebugEnabled = builder.xdebugEnabled;
     }
 
     public static Builder builder() {
@@ -75,6 +79,7 @@ public class Description {
         private @Nullable Map<String, Service> services;
         private @Nullable DatabaseInfo databaseInfo;
         private @Nullable String primaryUrl;
+        private boolean xdebugEnabled;
 
         private Builder() {}
 
@@ -125,6 +130,11 @@ public class Description {
 
         public Builder primaryUrl(@Nullable String primaryUrl) {
             this.primaryUrl = primaryUrl;
+            return this;
+        }
+
+        public Builder xdebugEnabled(boolean xdebugEnabled) {
+            this.xdebugEnabled = xdebugEnabled;
             return this;
         }
 
@@ -183,17 +193,21 @@ public class Description {
         return primaryUrl;
     }
 
+    public boolean isXdebugEnabled() {
+        return this.xdebugEnabled;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         Description that = (Description) o;
-        return Objects.equals(getName(), that.getName()) && Objects.equals(getPhpVersion(), that.getPhpVersion()) && getStatus() == that.getStatus() && Objects.equals(getMailHogHttpsUrl(), that.getMailHogHttpsUrl()) && Objects.equals(getMailHogHttpUrl(), that.getMailHogHttpUrl()) && Objects.equals(getMailpitHttpsUrl(), that.getMailpitHttpsUrl()) && Objects.equals(getMailpitHttpUrl(), that.getMailpitHttpUrl()) && Objects.equals(getServices(), that.getServices()) && Objects.equals(getDatabaseInfo(), that.getDatabaseInfo()) && Objects.equals(getPrimaryUrl(), that.getPrimaryUrl());
+        return this.isXdebugEnabled() == that.isXdebugEnabled() && Objects.equals(getName(), that.getName()) && Objects.equals(getPhpVersion(), that.getPhpVersion()) && getStatus() == that.getStatus() && Objects.equals(getMailHogHttpsUrl(), that.getMailHogHttpsUrl()) && Objects.equals(getMailHogHttpUrl(), that.getMailHogHttpUrl()) && Objects.equals(getMailpitHttpsUrl(), that.getMailpitHttpsUrl()) && Objects.equals(getMailpitHttpUrl(), that.getMailpitHttpUrl()) && Objects.equals(getServices(), that.getServices()) && Objects.equals(getDatabaseInfo(), that.getDatabaseInfo()) && Objects.equals(getPrimaryUrl(), that.getPrimaryUrl());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getName(), getPhpVersion(), getStatus(), getMailHogHttpsUrl(), getMailHogHttpUrl(), getMailpitHttpsUrl(), getMailpitHttpUrl(), getServices(), getDatabaseInfo(), getPrimaryUrl());
+        return Objects.hash(getName(), getPhpVersion(), getStatus(), getMailHogHttpsUrl(), getMailHogHttpUrl(), getMailpitHttpsUrl(), getMailpitHttpUrl(), getServices(), getDatabaseInfo(), getPrimaryUrl(), isXdebugEnabled());
     }
 
     @Override
@@ -209,6 +223,7 @@ public class Description {
                 ", services=" + services +
                 ", databaseInfo=" + databaseInfo +
                 ", primaryUrl='" + primaryUrl + '\'' +
+                ", xdebugEnabled=" + xdebugEnabled +
                 '}';
     }
 }
