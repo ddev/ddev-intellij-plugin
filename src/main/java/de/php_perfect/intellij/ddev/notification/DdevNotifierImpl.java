@@ -43,7 +43,7 @@ public final class DdevNotifierImpl implements DdevNotifier {
                         DdevIntegrationBundle.message("notification.NewVersionAvailable.text", currentVersion, latestVersion),
                         NotificationType.INFORMATION
                 )
-                .addAction(new InstallationInstructionsAction())
+                .addAction(new UpgradeInstructionsAction())
                 .addAction(new DisableCheckForUpdatesAction())
                 .notify(this.project), ModalityState.nonModal());
     }
