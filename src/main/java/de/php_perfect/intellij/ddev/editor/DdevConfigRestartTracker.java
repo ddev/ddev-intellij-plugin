@@ -76,10 +76,10 @@ public final class DdevConfigRestartTracker implements Disposable {
         if (file == null || this.project.isDisposed()) {
             return;
         }
-        if (isDdevConfigFile(DdevProjectRoot.of(this.project), file.getPath()) && this.isProjectRunning()) {
-            if (this.restartRequired.compareAndSet(false, true)) {
-                this.updateNotifications();
-            }
+        if (isDdevConfigFile(DdevProjectRoot.of(this.project), file.getPath())
+                && this.isProjectRunning()
+                && this.restartRequired.compareAndSet(false, true)) {
+            this.updateNotifications();
         }
     }
 
