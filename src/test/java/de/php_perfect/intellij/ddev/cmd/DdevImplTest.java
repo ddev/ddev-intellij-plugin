@@ -284,6 +284,12 @@ final class DdevImplTest extends BasePlatformTestCase {
                 new ProcessOutput("{\"level\":\"info\",\"msg\":\"No registered add-ons were found.\",\"raw\":null}\n", "", 0, false, false)
         );
         Assertions.assertTrue(new DdevImpl().listInstalledAddOns("ddev", getProject()).isEmpty());
+
+        this.executor().addProcessOutput(
+                "ddev add-on list --all --json-output",
+                new ProcessOutput("not-json", "", 0, false, false)
+        );
+        Assertions.assertThrows(CommandFailedException.class, () -> new DdevImpl().listAddOns("ddev", getProject()));
     }
 
     private MockProcessExecutor executor() {

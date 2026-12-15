@@ -128,12 +128,8 @@ public final class AddOnChooser {
 
     private static void showInstallPopup(@NotNull Project project, @NotNull List<AddOn> addOns) {
         final JBList<AddOn> list = new JBList<>(addOns);
-        list.registerKeyboardAction(event -> {
-            final AddOn selected = list.getSelectedValue();
-            if (selected != null && selected.title() != null) {
-                BrowserUtil.browse("https://github.com/" + selected.title());
-            }
-        }, KeyStroke.getKeyStroke(KeyEvent.VK_B, SystemInfo.isMac ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK),
+        list.registerKeyboardAction(event -> openRepository(list.getSelectedValue()),
+                KeyStroke.getKeyStroke(KeyEvent.VK_B, SystemInfo.isMac ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK),
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         new PopupChooserBuilder<>(list)
@@ -180,6 +176,12 @@ public final class AddOnChooser {
                 .setItemChosenCallback(addOn -> confirmAndRemove(project, addOn))
                 .createPopup()
                 .showCenteredInCurrentWindow(project);
+    }
+
+    static void openRepository(@Nullable AddOn addOn) {
+        if (addOn != null && addOn.title() != null) {
+            BrowserUtil.browse("https://github.com/" + addOn.title());
+        }
     }
 
     static boolean isCommunityAddOn(@NotNull AddOn addOn) {
