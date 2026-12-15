@@ -224,7 +224,7 @@ public final class DdevContainerExecutorImpl implements DdevContainerExecutor {
 
         if (projectBasePath != null && !projectBasePath.isBlank()) {
             commandLine.withWorkDirectory(projectBasePath);
-            return WslAware.patchCommandLine(commandLine);
+            return WslAware.patchWithProgress(commandLine);
         }
 
         return commandLine;

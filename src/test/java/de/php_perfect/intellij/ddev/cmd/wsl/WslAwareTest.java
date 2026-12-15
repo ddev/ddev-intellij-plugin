@@ -24,7 +24,6 @@ final class WslAwareTest {
 
         try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(Mockito.anyString())).thenReturn(null);
-            wslPath.when(() -> WslPath.parseWindowsUncPath(Mockito.anyString())).thenReturn(null);
 
             Assertions.assertSame(commandLine, WslAware.patchCommandLine(commandLine));
         }
@@ -66,19 +65,6 @@ final class WslAwareTest {
     }
 
     @Test
-    void throwsWhenWslDistributionIsUnavailable() {
-        final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start").withWorkDirectory(WSL_PATH);
-
-        try (MockedStatic<WslPath> wslPath = Mockito.mockStatic(WslPath.class)) {
-            wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(Mockito.anyString())).thenReturn(null);
-            wslPath.when(() -> WslPath.parseWindowsUncPath(Mockito.anyString()))
-                    .thenReturn(new WslPath("\\\\wsl$\\", "Ubuntu", "/home/user/project"));
-
-            Assertions.assertThrows(ExecutionException.class, () -> WslAware.patchCommandLine(commandLine));
-        }
-    }
-
-    @Test
     void patchWithProgressPatchesAndPropagatesFailure() throws ExecutionException {
         final GeneralCommandLine commandLine = new GeneralCommandLine("ddev", "start").withWorkDirectory(WSL_PATH);
         final GeneralCommandLine patched = new GeneralCommandLine("wsl.exe", "ddev", "start");
@@ -95,7 +81,8 @@ final class WslAwareTest {
             wslPath.when(() -> WslPath.getDistributionByWindowsUncPath(Mockito.anyString())).thenReturn(distribution);
             Mockito.when(distribution.patchCommandLine(Mockito.same(commandLine), Mockito.isNull(), Mockito.any(WSLCommandLineOptions.class)))
                     .thenReturn(patched)
-                    .thenThrow(new ExecutionException("WSL patch failed"));
+                    .thenThrow(new ExecutionException("WSL patch failed"))
+                    .thenReturn(patched);
 
             Assertions.assertSame(patched, WslAware.patchWithProgress(commandLine));
             final ExecutionException thrown = Assertions.assertThrows(
@@ -103,6 +90,11 @@ final class WslAwareTest {
                     () -> WslAware.patchWithProgress(commandLine)
             );
             Assertions.assertEquals("WSL patch failed", thrown.getMessage());
+
+            Mockito.when(progressManager.hasProgressIndicator()).thenReturn(true);
+            Assertions.assertSame(patched, WslAware.patchWithProgress(commandLine));
+            Mockito.verify(progressManager, Mockito.times(2))
+                    .runProcess(Mockito.any(Runnable.class), Mockito.any(ProgressIndicator.class));
         }
     }
 

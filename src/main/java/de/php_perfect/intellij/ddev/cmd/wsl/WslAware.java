@@ -28,13 +28,9 @@ public class WslAware {
         if (commandLine.getWorkDirectory() == null) {
             return commandLine;
         }
-        final String workDir = commandLine.getWorkDirectory().getPath();
-        WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(workDir);
+        WSLDistribution distribution = WslPath.getDistributionByWindowsUncPath(commandLine.getWorkDirectory().getPath());
 
         if (distribution == null) {
-            if (isWslPath(workDir)) {
-                throw new ExecutionException("The selected WSL distribution is unavailable");
-            }
             return commandLine;
         }
 
@@ -42,11 +38,15 @@ public class WslAware {
         return applyWslPatch(commandLine, distribution, loginShell);
     }
 
-    /** WSL launches from the console require a progress indicator. */
+    /** WSL command-line patching requires an active progress indicator. */
     public static <T extends GeneralCommandLine> T patchWithProgress(T commandLine) throws ExecutionException {
+        final ProgressManager progressManager = ProgressManager.getInstance();
+        if (progressManager.hasProgressIndicator()) {
+            return patchCommandLine(commandLine);
+        }
         final AtomicReference<T> patched = new AtomicReference<>();
         final AtomicReference<ExecutionException> failure = new AtomicReference<>();
-        ProgressManager.getInstance().runProcess(() -> {
+        progressManager.runProcess(() -> {
             try {
                 patched.set(patchCommandLine(commandLine));
             } catch (ExecutionException exception) {
