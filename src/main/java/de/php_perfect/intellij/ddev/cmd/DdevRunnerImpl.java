@@ -22,6 +22,7 @@ import java.util.Objects;
 public final class DdevRunnerImpl implements DdevRunner {
     private static final ExtensionPointName<DdevConfigArgumentProvider> CONFIG_ARGUMENT_PROVIDER_EP = ExtensionPointName.create("de.php_perfect.intellij.ddev.ddevConfigArgumentProvider");
     private static final String CMD_SNAPSHOT = "snapshot";
+    private static final String CMD_ADD_ON = "add-on";
 
     @Override
     public void start(@NotNull Project project) {
@@ -116,6 +117,26 @@ public final class DdevRunnerImpl implements DdevRunner {
         Runner.getInstance(project).run(
                 this.createCommandLine("export-db", project).withParameters("--file=" + filePath),
                 title
+        );
+    }
+
+    @Override
+    public void installAddOn(@NotNull Project project, @NotNull String addOnName) {
+        final String title = DdevIntegrationBundle.message("ddev.run.installAddOn", addOnName);
+        Runner.getInstance(project).run(
+                this.createCommandLine(CMD_ADD_ON, project).withParameters("get", addOnName),
+                title,
+                () -> this.updateConfiguration(project)
+        );
+    }
+
+    @Override
+    public void removeAddOn(@NotNull Project project, @NotNull String addOnName) {
+        final String title = DdevIntegrationBundle.message("ddev.run.removeAddOn", addOnName);
+        Runner.getInstance(project).run(
+                this.createCommandLine(CMD_ADD_ON, project).withParameters("remove", addOnName),
+                title,
+                () -> this.updateConfiguration(project)
         );
     }
 

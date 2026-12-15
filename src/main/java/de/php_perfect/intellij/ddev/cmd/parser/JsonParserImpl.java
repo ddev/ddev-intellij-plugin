@@ -28,6 +28,29 @@ public final class JsonParserImpl implements JsonParser {
         throw new JsonParserException("Could not parse the ddev describe output");
     }
 
+    @Override
+    public <T> @Nullable T parseNullable(final String json, final Type typeOfT) throws JsonParserException {
+        boolean foundLogLine = false;
+        try (Scanner scanner = new Scanner(json)) {
+            while (scanner.hasNextLine()) {
+                final String line = scanner.nextLine();
+                final LogLine<T> logLine = parseJson(line, typeOfT);
+
+                if (logLine != null) {
+                    foundLogLine = true;
+                    if (logLine.raw() != null) {
+                        return logLine.raw();
+                    }
+                }
+            }
+        }
+
+        if (foundLogLine) {
+            return null;
+        }
+        throw new JsonParserException("Could not parse the ddev output");
+    }
+
     private <T> @Nullable LogLine<T> parseJson(final String json, final Type typeOfT) throws JsonParserException {
         final Gson gson = new GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
         final Type typeToken = TypeToken.getParameterized(LogLine.class, typeOfT).getType();

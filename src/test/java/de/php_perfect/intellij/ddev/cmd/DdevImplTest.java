@@ -264,6 +264,28 @@ final class DdevImplTest extends BasePlatformTestCase {
         Assertions.assertFalse(exception.getMessage().contains("Ubuntu"), exception.getMessage());
     }
 
+    @Test
+    void listAddOnsAndInstalledAddOns() throws Exception {
+        final String availableJson = Files.readString(Path.of("src/test/resources/ddev_addon_list.json"));
+        final String installedJson = Files.readString(Path.of("src/test/resources/ddev_addon_list_installed.json"));
+        this.executor().addProcessOutput("ddev add-on list --all --json-output", new ProcessOutput(availableJson, "", 0, false, false));
+        this.executor().addProcessOutput("ddev add-on list --installed --json-output", new ProcessOutput(installedJson, "", 0, false, false));
+
+        final List<AddOn> available = new DdevImpl().listAddOns("ddev", getProject());
+        Assertions.assertEquals(2, available.size());
+        Assertions.assertEquals(new AddOn("ddev/ddev-redis", "Redis service for DDEV", "official", "v2.1.0"), available.get(0));
+        Assertions.assertEquals(new AddOn("2ndkauboy/ddev-elasticvue", "Elasticvue service for DDEV", "contrib", "1.1.0"), available.get(1));
+
+        final List<InstalledAddOn> installed = new DdevImpl().listInstalledAddOns("ddev", getProject());
+        Assertions.assertEquals(List.of(new InstalledAddOn("adminer", "ddev/ddev-adminer", "v1.3.1")), installed);
+
+        this.executor().addProcessOutput(
+                "ddev add-on list --installed --json-output",
+                new ProcessOutput("{\"level\":\"info\",\"msg\":\"No registered add-ons were found.\",\"raw\":null}\n", "", 0, false, false)
+        );
+        Assertions.assertTrue(new DdevImpl().listInstalledAddOns("ddev", getProject()).isEmpty());
+    }
+
     private MockProcessExecutor executor() {
         return (MockProcessExecutor) ApplicationManager.getApplication().getService(ProcessExecutor.class);
     }
