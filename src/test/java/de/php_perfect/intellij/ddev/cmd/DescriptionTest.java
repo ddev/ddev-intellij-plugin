@@ -23,6 +23,7 @@ final class DescriptionTest {
         Assertions.assertEquals("http://acol.ddev.site:8028", description.getMailpitHttpUrl());
         Assertions.assertEquals(DATABASE_INFO, description.getDatabaseInfo());
         Assertions.assertEquals("https://acol.ddev.site", description.getPrimaryUrl());
+        Assertions.assertTrue(description.isXdebugEnabled());
     }
 
     @Test
@@ -55,9 +56,10 @@ final class DescriptionTest {
 
     @Test
     void servicesMissingFromJsonAreEmpty() {
-        final Description description = new Gson().fromJson("{\"name\":\"acol\"}", Description.class);
+        final Description description = new Gson().fromJson("{\"name\":\"acol\",\"xdebug_enabled\":true}", Description.class);
 
         Assertions.assertTrue(description.getServices().isEmpty());
+        Assertions.assertTrue(description.isXdebugEnabled());
     }
 
     @Test
@@ -84,7 +86,8 @@ final class DescriptionTest {
                 complete().mailpitHttpUrl(null).build(),
                 complete().services(Map.of()).build(),
                 complete().databaseInfo(null).build(),
-                complete().primaryUrl(null).build()
+                complete().primaryUrl(null).build(),
+                complete().xdebugEnabled(false).build()
         );
 
         for (final Description variant : variants) {
@@ -111,6 +114,7 @@ final class DescriptionTest {
                 .mailpitHttpUrl("http://acol.ddev.site:8028")
                 .services(Map.of("web", new Service("ddev-acol-web", "https://acol.ddev.site", "http://acol.ddev.site")))
                 .databaseInfo(DATABASE_INFO)
-                .primaryUrl("https://acol.ddev.site");
+                .primaryUrl("https://acol.ddev.site")
+                .xdebugEnabled(true);
     }
 }

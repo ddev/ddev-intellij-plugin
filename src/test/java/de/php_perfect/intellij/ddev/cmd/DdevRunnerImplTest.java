@@ -134,6 +134,22 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void setXdebug() throws InterruptedException {
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.setXdebug(getProject(), true),
+                "ddev xdebug on",
+                "DDEV Enable Xdebug"
+        );
+
+        Mockito.reset(this.runner);
+        this.assertRunsAndRefreshesDescription(
+                ddevRunner -> ddevRunner.setXdebug(getProject(), false),
+                "ddev xdebug off",
+                "DDEV Disable Xdebug"
+        );
+    }
+
+    @Test
     void share() {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
 

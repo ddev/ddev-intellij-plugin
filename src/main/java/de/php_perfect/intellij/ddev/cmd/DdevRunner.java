@@ -30,6 +30,8 @@ public interface DdevRunner {
 
     void exportDatabase(@NotNull Project project, @NotNull String filePath);
 
+    void setXdebug(@NotNull Project project, boolean enabled);
+
     static DdevRunner getInstance() {
         return ApplicationManager.getApplication().getService(DdevRunner.class);
     }

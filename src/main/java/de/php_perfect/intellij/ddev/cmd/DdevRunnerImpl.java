@@ -119,6 +119,16 @@ public final class DdevRunnerImpl implements DdevRunner {
         );
     }
 
+    @Override
+    public void setXdebug(@NotNull Project project, boolean enabled) {
+        final String title = DdevIntegrationBundle.message(enabled ? "ddev.run.enableXdebug" : "ddev.run.disableXdebug");
+        Runner.getInstance(project).run(
+                this.createCommandLine("xdebug", project).withParameters(enabled ? "on" : "off"),
+                title,
+                () -> this.updateDescription(project)
+        );
+    }
+
     private void openConfig(@NotNull Project project) {
         VirtualFile ddevConfig = DdevConfigLoader.getInstance(project).load();
 
