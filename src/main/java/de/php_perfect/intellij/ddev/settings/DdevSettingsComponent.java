@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.expose.ExposeCommandsDialog;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -27,28 +28,16 @@ public final class DdevSettingsComponent {
     private final @NotNull JPanel jPanel;
     private final @NotNull JBCheckBox checkForUpdatesCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.checkForUpdates"));
     private final @NotNull JBCheckBox watchDdevCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.watchDdev"));
+    private final @NotNull JBCheckBox autoStartCheckbox = new JBCheckBox(DdevIntegrationBundle.message("settings.autoStart"));
     private final @NotNull JBCheckBox autoConfigureDataSource = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.autoConfigureDataSource"));
     private final @NotNull JBCheckBox autoConfigurePhpInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.phpInterpreter"));
     private final @NotNull JBCheckBox autoConfigureNodeJsInterpreter = new JBCheckBox(DdevIntegrationBundle.message("settings.automaticConfiguration.nodeJsInterpreter"));
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
-        // Create panels with checkboxes and comments manually instead of using deprecated UI.PanelFactory
-        JPanel checkForUpdatesPanel = new JPanel(new BorderLayout());
-        checkForUpdatesPanel.add(this.checkForUpdatesCheckbox, BorderLayout.NORTH);
-        JLabel checkForUpdatesComment = new JLabel(DdevIntegrationBundle.message("settings.checkForUpdates.description"));
-        checkForUpdatesComment.setFont(JBUI.Fonts.smallFont());
-        checkForUpdatesComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
-        checkForUpdatesComment.setBorder(JBUI.Borders.emptyLeft(24));
-        checkForUpdatesPanel.add(checkForUpdatesComment, BorderLayout.CENTER);
-
-        JPanel watchDdevPanel = new JPanel(new BorderLayout());
-        watchDdevPanel.add(this.watchDdevCheckbox, BorderLayout.NORTH);
-        JLabel watchDdevComment = new JLabel(DdevIntegrationBundle.message("settings.watchDdev.description"));
-        watchDdevComment.setFont(JBUI.Fonts.smallFont());
-        watchDdevComment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
-        watchDdevComment.setBorder(JBUI.Borders.emptyLeft(24));
-        watchDdevPanel.add(watchDdevComment, BorderLayout.CENTER);
+        JPanel checkForUpdatesPanel = createCheckboxPanel(this.checkForUpdatesCheckbox, DdevIntegrationBundle.message("settings.checkForUpdates.description"));
+        JPanel watchDdevPanel = createCheckboxPanel(this.watchDdevCheckbox, DdevIntegrationBundle.message("settings.watchDdev.description"));
+        JPanel autoStartPanel = createCheckboxPanel(this.autoStartCheckbox, DdevIntegrationBundle.message("settings.autoStart.description"));
 
         // Set up warning indicators and tooltips
         @NotNull JPanel autoConfigureDataSourcePanel = new JPanel(new BorderLayout());
@@ -118,6 +107,7 @@ public final class DdevSettingsComponent {
                 .addLabeledComponent(new JBLabel(DdevIntegrationBundle.message("settings.ddevBinary")), this.ddevBinary, 1, false)
                 .addComponent(checkForUpdatesPanel, 1)
                 .addComponent(watchDdevPanel, 1)
+                .addComponent(autoStartPanel, 1)
                 .addComponent(panel, 1)
                 .addComponent(terminalPanel, 1)
                 .addComponentFillVertically(new JPanel(), 0)
@@ -169,6 +159,17 @@ public final class DdevSettingsComponent {
         }
     }
 
+    private static @NotNull JPanel createCheckboxPanel(@NotNull JBCheckBox checkbox, @NotNull @Nls String description) {
+        final JPanel checkboxPanel = new JPanel(new BorderLayout());
+        checkboxPanel.add(checkbox, BorderLayout.NORTH);
+        final JLabel comment = new JLabel(description);
+        comment.setFont(JBUI.Fonts.smallFont());
+        comment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
+        comment.setBorder(JBUI.Borders.emptyLeft(24));
+        checkboxPanel.add(comment, BorderLayout.CENTER);
+        return checkboxPanel;
+    }
+
     public @NotNull JPanel getPanel() {
         return this.jPanel;
     }
@@ -215,6 +216,14 @@ public final class DdevSettingsComponent {
 
     public void setWatchDdevCheckboxStatus(boolean newStatus) {
         this.watchDdevCheckbox.setSelected(newStatus);
+    }
+
+    public boolean getAutoStart() {
+        return this.autoStartCheckbox.isSelected();
+    }
+
+    public void setAutoStart(boolean newStatus) {
+        this.autoStartCheckbox.setSelected(newStatus);
     }
 
     public @NotNull String getDdevBinary() {

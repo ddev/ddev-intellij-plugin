@@ -3,9 +3,13 @@ package de.php_perfect.intellij.ddev.cmd;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.RunContentExecutor;
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.executors.DefaultRunExecutor;
 import com.intellij.execution.process.ColoredProcessHandler;
+import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.process.ProcessListener;
 import com.intellij.execution.process.ProcessTerminatedListener;
+import com.intellij.execution.ui.RunContentManager;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -32,6 +36,16 @@ public final class RunnerImpl implements Runner, Disposable {
 
     @Override
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
+        this.execute(commandLine, title, afterCompletion, true);
+    }
+
+    @Override
+    public void runInBackground(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
+        this.execute(commandLine, title, afterCompletion, false);
+    }
+
+    private void execute(@NotNull GeneralCommandLine commandLine, @NotNull String title,
+                         @Nullable Runnable afterCompletion, boolean activateToolWindow) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (this.project.isDisposed()) {
@@ -44,7 +58,7 @@ public final class RunnerImpl implements Runner, Disposable {
 
                 // Switch back to EDT for UI operations
                 ApplicationManager.getApplication().invokeLater(
-                        () -> this.showRunContent(processHandler, title, afterCompletion),
+                        () -> this.showRunContent(processHandler, title, afterCompletion, activateToolWindow),
                         ModalityState.nonModal()
                 );
             } catch (ExecutionException exception) {
@@ -54,16 +68,32 @@ public final class RunnerImpl implements Runner, Disposable {
     }
 
     private void showRunContent(@NotNull ProcessHandler processHandler, @NotNull String title,
-                                @Nullable Runnable afterCompletion) {
+                                @Nullable Runnable afterCompletion, boolean activateToolWindow) {
         if (this.project.isDisposed()) {
             // startNotify() registers ProcessWaitFor's callback so its waiter thread terminates cleanly.
             processHandler.startNotify();
             processHandler.destroyProcess();
             return;
         }
+        if (!activateToolWindow) {
+            processHandler.addProcessListener(new ProcessListener() {
+                @Override
+                public void processTerminated(@NotNull ProcessEvent event) {
+                    if (event.getExitCode() != 0) {
+                        ApplicationManager.getApplication().invokeLater(() -> {
+                            if (!RunnerImpl.this.project.isDisposed()) {
+                                RunContentManager.getInstance(RunnerImpl.this.project)
+                                        .toFrontRunContent(DefaultRunExecutor.getRunExecutorInstance(), processHandler);
+                            }
+                        }, ModalityState.nonModal());
+                    }
+                }
+            });
+        }
         final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                 .withTitle(title)
-                .withActivateToolWindow(true)
+                .withActivateToolWindow(activateToolWindow)
+                .withFocusToolWindow(activateToolWindow)
                 .withAfterCompletion(afterCompletion)
                 .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
         Disposer.register(this, runContentExecutor);
