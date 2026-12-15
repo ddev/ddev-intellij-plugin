@@ -116,4 +116,39 @@ final class ShareManagerTest extends BasePlatformTestCase {
         Mockito.verify(this.notifier).notifyShareUrl("https://tail-only.trycloudflare.com");
         Assertions.assertFalse(this.manager.isSharing());
     }
+
+    @Test
+    void handlesEdgeCasesAndDisposalSafely() {
+        Assertions.assertNull(ShareManager.extractShareUrl("Tunnel URL: http://[::1:99999"));
+        Assertions.assertNull(ShareManager.extractShareUrl("Tunnel URL: https://user:pass@demo.ngrok.io"));
+
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        Mockito.when(handler.isProcessTerminated()).thenReturn(false);
+
+        this.manager.setShareProcessHandler(handler);
+        // Setting the same handler is a no-op.
+        this.manager.setShareProcessHandler(handler);
+        final ArgumentCaptor<ProcessListener> listenerCaptor = ArgumentCaptor.forClass(ProcessListener.class);
+        Mockito.verify(handler, Mockito.times(1)).addProcessListener(listenerCaptor.capture());
+
+        // Non-stdout/stderr chunks, empty chunks, and oversized lines do not break parsing.
+        final ProcessListener listener = listenerCaptor.getValue();
+        listener.onTextAvailable(new ProcessEvent(handler, ""), ProcessOutputTypes.STDOUT);
+        listener.onTextAvailable(new ProcessEvent(handler, "Tunnel URL: https://sys.ngrok.io\n"), ProcessOutputTypes.SYSTEM);
+        listener.onTextAvailable(new ProcessEvent(handler, "x".repeat(70_000) + "\rTunnel URL: https://after-long.ngrok-free.app\n"), ProcessOutputTypes.STDOUT);
+        Mockito.verify(this.notifier).notifyShareUrl("https://after-long.ngrok-free.app");
+
+        // Clearing via null stops the handler.
+        this.manager.setShareProcessHandler(null);
+        Assertions.assertFalse(this.manager.isSharing());
+        Mockito.verify(handler).destroyProcess();
+
+        // After dispose, newly attached handlers are destroyed immediately.
+        this.manager.dispose();
+        final ProcessHandler lateHandler = Mockito.mock(ProcessHandler.class);
+        Mockito.when(lateHandler.isProcessTerminated()).thenReturn(false);
+        this.manager.setShareProcessHandler(lateHandler);
+        Mockito.verify(lateHandler).destroyProcess();
+        Assertions.assertFalse(this.manager.isSharing());
+    }
 }
