@@ -108,6 +108,8 @@
 
         <postStartupActivity implementation="de.php_perfect.intellij.ddev.InitPluginActivity"/>
 
+        <editorNotificationProvider implementation="de.php_perfect.intellij.ddev.editor.DdevConfigRestartBannerProvider"/>
+
         <statusBarWidgetFactory order="before light.edit.large.file.encoding.widget"
                                 implementation="de.php_perfect.intellij.ddev.status_bar.DdevStatusBarWidgetFactoryImpl"
                                 id="DdevStatusBarWidget"/>
