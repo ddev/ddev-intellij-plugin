@@ -78,14 +78,14 @@ final class AutoStartListenerTest extends BasePlatformTestCase {
         listener.onStateInitialized(state(true, true, Description.Status.STOPPED));
         listener.onStateInitialized(state(true, true, Description.Status.STOPPED));
 
-        Mockito.verify(this.runner, Mockito.times(1)).start(getProject());
+        Mockito.verify(this.runner, Mockito.times(1)).startInBackground(getProject());
     }
 
     @Test
     void startsPausedProject() {
         new AutoStartListener(getProject()).onStateInitialized(state(true, true, Description.Status.PAUSED));
 
-        Mockito.verify(this.runner).start(getProject());
+        Mockito.verify(this.runner).startInBackground(getProject());
     }
 
     @Test

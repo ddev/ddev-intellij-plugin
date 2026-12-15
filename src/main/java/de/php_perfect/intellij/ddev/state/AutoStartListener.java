@@ -40,7 +40,7 @@ public final class AutoStartListener implements StateInitializedListener {
         }
         final Description.Status status = description.getStatus();
         if (status == Description.Status.STOPPED || status == Description.Status.PAUSED) {
-            DdevRunner.getInstance().start(this.project);
+            DdevRunner.getInstance().startInBackground(this.project);
         }
     }
 }

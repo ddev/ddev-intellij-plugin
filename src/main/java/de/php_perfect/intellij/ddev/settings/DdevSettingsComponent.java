@@ -15,6 +15,7 @@ import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.expose.ExposeCommandsDialog;
 import de.php_perfect.intellij.ddev.util.FeatureRequiredPlugins;
 import de.php_perfect.intellij.ddev.util.PluginChecker;
+import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -34,9 +35,9 @@ public final class DdevSettingsComponent {
     private final @NotNull TextFieldWithBrowseButton ddevBinary = new TextFieldWithBrowseButton();
 
     public DdevSettingsComponent(Project project) {
-        JPanel checkForUpdatesPanel = createCheckboxPanel(this.checkForUpdatesCheckbox, "settings.checkForUpdates.description");
-        JPanel watchDdevPanel = createCheckboxPanel(this.watchDdevCheckbox, "settings.watchDdev.description");
-        JPanel autoStartPanel = createCheckboxPanel(this.autoStartCheckbox, "settings.autoStart.description");
+        JPanel checkForUpdatesPanel = createCheckboxPanel(this.checkForUpdatesCheckbox, DdevIntegrationBundle.message("settings.checkForUpdates.description"));
+        JPanel watchDdevPanel = createCheckboxPanel(this.watchDdevCheckbox, DdevIntegrationBundle.message("settings.watchDdev.description"));
+        JPanel autoStartPanel = createCheckboxPanel(this.autoStartCheckbox, DdevIntegrationBundle.message("settings.autoStart.description"));
 
         // Set up warning indicators and tooltips
         @NotNull JPanel autoConfigureDataSourcePanel = new JPanel(new BorderLayout());
@@ -158,10 +159,10 @@ public final class DdevSettingsComponent {
         }
     }
 
-    private static @NotNull JPanel createCheckboxPanel(@NotNull JBCheckBox checkbox, @NotNull String descriptionKey) {
+    private static @NotNull JPanel createCheckboxPanel(@NotNull JBCheckBox checkbox, @NotNull @Nls String description) {
         final JPanel checkboxPanel = new JPanel(new BorderLayout());
         checkboxPanel.add(checkbox, BorderLayout.NORTH);
-        final JLabel comment = new JLabel(DdevIntegrationBundle.message(descriptionKey));
+        final JLabel comment = new JLabel(description);
         comment.setFont(JBUI.Fonts.smallFont());
         comment.setForeground(UIManager.getColor(INFO_FOREGROUND_KEY));
         comment.setBorder(JBUI.Borders.emptyLeft(24));

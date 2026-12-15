@@ -8,6 +8,8 @@ public interface DdevRunner {
 
     void start(@NotNull Project project);
 
+    void startInBackground(@NotNull Project project);
+
     void restart(@NotNull Project project);
 
     void stop(@NotNull Project project);

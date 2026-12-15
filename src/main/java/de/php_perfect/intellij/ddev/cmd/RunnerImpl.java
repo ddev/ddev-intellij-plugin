@@ -34,6 +34,16 @@ public final class RunnerImpl implements Runner, Disposable {
 
     @Override
     public void run(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
+        this.execute(commandLine, title, afterCompletion, true);
+    }
+
+    @Override
+    public void runInBackground(@NotNull GeneralCommandLine commandLine, @NotNull String title, @Nullable Runnable afterCompletion) {
+        this.execute(commandLine, title, afterCompletion, false);
+    }
+
+    private void execute(@NotNull GeneralCommandLine commandLine, @NotNull String title,
+                         @Nullable Runnable afterCompletion, boolean activateToolWindow) {
         // Create process handler on background thread to avoid EDT violations
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (this.project.isDisposed()) {
@@ -46,7 +56,7 @@ public final class RunnerImpl implements Runner, Disposable {
 
                 // Switch back to EDT for UI operations
                 ApplicationManager.getApplication().invokeLater(
-                        () -> this.showRunContent(processHandler, title, afterCompletion),
+                        () -> this.showRunContent(processHandler, title, afterCompletion, activateToolWindow),
                         ModalityState.nonModal()
                 );
             } catch (ExecutionException exception) {
@@ -56,7 +66,7 @@ public final class RunnerImpl implements Runner, Disposable {
     }
 
     private void showRunContent(@NotNull ProcessHandler processHandler, @NotNull String title,
-                                @Nullable Runnable afterCompletion) {
+                                @Nullable Runnable afterCompletion, boolean activateToolWindow) {
         if (this.project.isDisposed()) {
             // startNotify() registers ProcessWaitFor's callback so its waiter thread terminates cleanly.
             processHandler.startNotify();
@@ -65,7 +75,8 @@ public final class RunnerImpl implements Runner, Disposable {
         }
         final RunContentExecutor runContentExecutor = new RunContentExecutor(this.project, processHandler)
                 .withTitle(title)
-                .withActivateToolWindow(true)
+                .withActivateToolWindow(activateToolWindow)
+                .withFocusToolWindow(activateToolWindow)
                 .withAfterCompletion(afterCompletion)
                 .withStop(processHandler::destroyProcess, () -> !processHandler.isProcessTerminated());
         Disposer.register(this, runContentExecutor);

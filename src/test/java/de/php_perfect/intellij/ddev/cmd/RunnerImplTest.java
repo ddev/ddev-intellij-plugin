@@ -59,6 +59,28 @@ final class RunnerImplTest extends BasePlatformTestCase {
         final ArgumentCaptor<RunContentDescriptor> descriptor = ArgumentCaptor.forClass(RunContentDescriptor.class);
         Mockito.verify(contentManager).showRunContent(Mockito.any(), descriptor.capture());
         Assertions.assertEquals("Java Version", descriptor.getValue().getDisplayName());
+        Assertions.assertTrue(descriptor.getValue().isActivateToolWindowWhenAdded());
+        Assertions.assertTrue(descriptor.getValue().isAutoFocusContent());
+        ApplicationManager.getApplication().invokeAndWait(() -> Disposer.dispose(descriptor.getValue()));
+    }
+
+    @Test
+    void runsInBackgroundWithoutActivatingOrFocusingToolWindow() throws InterruptedException {
+        final GeneralCommandLine commandLine = new GeneralCommandLine(ProcessExecutorImplTest.javaBinary(), "-version")
+                .withWorkDirectory(System.getProperty("java.io.tmpdir"));
+        final CountDownLatch completed = new CountDownLatch(1);
+        final RunContentManager contentManager = Mockito.mock(RunContentManager.class);
+        ServiceContainerUtil.replaceService(getProject(), RunContentManager.class, contentManager, getTestRootDisposable());
+
+        this.runner.runInBackground(commandLine, "DDEV Start", completed::countDown);
+
+        Assertions.assertTrue(completed.await(60, TimeUnit.SECONDS));
+
+        final ArgumentCaptor<RunContentDescriptor> descriptor = ArgumentCaptor.forClass(RunContentDescriptor.class);
+        Mockito.verify(contentManager).showRunContent(Mockito.any(), descriptor.capture());
+        Assertions.assertEquals("DDEV Start", descriptor.getValue().getDisplayName());
+        Assertions.assertFalse(descriptor.getValue().isActivateToolWindowWhenAdded());
+        Assertions.assertFalse(descriptor.getValue().isAutoFocusContent());
         ApplicationManager.getApplication().invokeAndWait(() -> Disposer.dispose(descriptor.getValue()));
     }
 
