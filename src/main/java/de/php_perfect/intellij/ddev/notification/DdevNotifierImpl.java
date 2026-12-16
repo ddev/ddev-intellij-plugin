@@ -1,20 +1,30 @@
 package de.php_perfect.intellij.ddev.notification;
 
+import com.intellij.ide.BrowserUtil;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import de.php_perfect.intellij.ddev.DdevIntegrationBundle;
 import de.php_perfect.intellij.ddev.actions.*;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.awt.datatransfer.StringSelection;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class DdevNotifierImpl implements DdevNotifier {
     public static final String STICKY = "DdevIntegration.Sticky";
     public static final String NON_STICKY = "DdevIntegration.NonSticky";
     private final @NotNull Project project;
+    private final @NotNull AtomicLong shareUrlGeneration = new AtomicLong();
+    private @Nullable Notification activeShareUrlNotification;
 
     public DdevNotifierImpl(final @NotNull Project project) {
         this.project = project;
@@ -158,5 +168,45 @@ public final class DdevNotifierImpl implements DdevNotifier {
                     )
                     .notify(this.project);
         }, ModalityState.nonModal());
+    }
+
+    @Override
+    public void notifyShareUrl(final @NotNull String url) {
+        final long generation = this.shareUrlGeneration.incrementAndGet();
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (this.project.isDisposed() || this.shareUrlGeneration.get() != generation) {
+                return;
+            }
+            this.expireActiveShareUrlOnEdt();
+            final Notification notification = NotificationGroupManager.getInstance()
+                    .getNotificationGroup(STICKY)
+                    .createNotification(
+                            DdevIntegrationBundle.message("notification.ShareUrl.title"),
+                            DdevIntegrationBundle.message("notification.ShareUrl.text", StringUtil.escapeXmlEntities(url)),
+                            NotificationType.INFORMATION
+                    )
+                    .addAction(NotificationAction.createSimple(
+                            DdevIntegrationBundle.message("notification.ShareUrl.open"),
+                            () -> BrowserUtil.browse(url)))
+                    .addAction(NotificationAction.createSimple(
+                            DdevIntegrationBundle.message("notification.ShareUrl.copy"),
+                            () -> CopyPasteManager.getInstance().setContents(new StringSelection(url))));
+            this.activeShareUrlNotification = notification;
+            notification.notify(this.project);
+        }, ModalityState.nonModal());
+    }
+
+    @Override
+    public void expireShareUrl() {
+        this.shareUrlGeneration.incrementAndGet();
+        ApplicationManager.getApplication().invokeLater(this::expireActiveShareUrlOnEdt, ModalityState.nonModal());
+    }
+
+    private void expireActiveShareUrlOnEdt() {
+        final Notification current = this.activeShareUrlNotification;
+        this.activeShareUrlNotification = null;
+        if (current != null && !current.isExpired()) {
+            current.expire();
+        }
     }
 }

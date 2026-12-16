@@ -1,10 +1,16 @@
 package de.php_perfect.intellij.ddev.notification;
 
+import com.intellij.ide.browsers.BrowserLauncher;
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationsManager;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import de.php_perfect.intellij.ddev.actions.ChangeSettingsAction;
 import de.php_perfect.intellij.ddev.actions.DisableCheckForUpdatesAction;
@@ -14,6 +20,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+
+import java.awt.datatransfer.DataFlavor;
 
 final class DdevNotifierTest extends BasePlatformTestCase {
     @Override
@@ -203,6 +211,35 @@ final class DdevNotifierTest extends BasePlatformTestCase {
 
         notifications = notificationManager.getNotificationsOfType(Notification.class, project);
         assertSize(1, notifications);
+    }
+
+    @Test
+    void notifyAndExpireShareUrl() {
+        Project project = getProject();
+        final BrowserLauncher browserLauncher = Mockito.mock(BrowserLauncher.class);
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), BrowserLauncher.class, browserLauncher, getTestRootDisposable());
+        NotificationsManager notificationManager = NotificationsManager.getNotificationsManager();
+        final DdevNotifierImpl notifier = new DdevNotifierImpl(project);
+
+        notifier.notifyShareUrl("https://demo.ngrok-free.app");
+        this.waitForEventQueue();
+
+        Notification[] notifications = notificationManager.getNotificationsOfType(Notification.class, project);
+        assertSize(1, notifications);
+        assertTrue(notifications[0].getContent().contains("https://demo.ngrok-free.app"));
+        assertSize(2, notifications[0].getActions());
+
+        final NotificationAction openAction = (NotificationAction) notifications[0].getActions().get(0);
+        openAction.actionPerformed(TestActionEvent.createTestEvent(openAction, SimpleDataContext.getProjectContext(project)), notifications[0]);
+        Mockito.verify(browserLauncher).browse(Mockito.eq("https://demo.ngrok-free.app"), Mockito.any(), Mockito.any());
+
+        final NotificationAction copyAction = (NotificationAction) notifications[0].getActions().get(1);
+        copyAction.actionPerformed(TestActionEvent.createTestEvent(copyAction, SimpleDataContext.getProjectContext(project)), notifications[0]);
+        assertEquals("https://demo.ngrok-free.app", CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor));
+
+        notifier.expireShareUrl();
+        this.waitForEventQueue();
+        assertTrue(notifications[0].isExpired());
     }
 
     private void waitForEventQueue() {

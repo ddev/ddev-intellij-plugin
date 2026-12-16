@@ -1,6 +1,7 @@
 package de.php_perfect.intellij.ddev.cmd;
 
 import com.intellij.execution.configurations.GeneralCommandLine;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.extensions.ExtensionPointName;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -134,14 +135,30 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void share() {
         final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Consumer<ProcessHandler>> consumer = ArgumentCaptor.forClass(Consumer.class);
 
         new DdevRunnerImpl().share(getProject());
 
-        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"));
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.isNull(), consumer.capture());
         Assertions.assertEquals("ddev share", commandLine.getValue().getCommandLineString());
         Assertions.assertEquals("true", commandLine.getValue().getEnvironment().get("DDEV_NONINTERACTIVE"));
+
+        final ProcessHandler handler = Mockito.mock(ProcessHandler.class);
+        Mockito.when(handler.isProcessTerminated()).thenReturn(false);
+        consumer.getValue().accept(handler);
+        Assertions.assertTrue(ShareManager.getInstance(getProject()).isSharing());
+
+        new DdevRunnerImpl().stopShare(getProject());
+        Assertions.assertFalse(ShareManager.getInstance(getProject()).isSharing());
+        Mockito.verify(handler).destroyProcess();
+
+        Mockito.reset(this.runner);
+        new DdevRunnerImpl().share(getProject(), "cloudflared");
+        Mockito.verify(this.runner).run(commandLine.capture(), Mockito.eq("DDEV Share"), Mockito.isNull(), Mockito.any());
+        Assertions.assertEquals("ddev share --provider=cloudflared", commandLine.getValue().getCommandLineString());
     }
 
     @Test
