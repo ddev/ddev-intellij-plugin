@@ -41,17 +41,17 @@ tasks {
 
 ## Releases
 
-Every push to the `beta` or `alpha` branch publishes a prerelease to the JetBrains Marketplace channel of the same 
-name and creates a matching GitHub prerelease. To ship a beta, merge or fast-forward `main` into `beta`.
+A nightly workflow publishes `main` to the JetBrains Marketplace `beta` channel and creates a matching GitHub prerelease
+whenever `main` has new commits since the last release or beta. You can also trigger a beta immediately from the Actions
+tab using **Publish Prerelease → Run workflow** on `main`.
 
-A prerelease targets the newest version in [CHANGELOG.md](CHANGELOG.md) when it is above the latest stable release, 
-otherwise the next patch. Adding a `## [1.3.0]` section on `alpha` makes its builds `1.3.0-alpha1`, `1.3.0-alpha2` 
-and so on, each showing that section as change notes. Numbering continues after the highest version already on the 
+A prerelease targets the newest version in [CHANGELOG.md](CHANGELOG.md) when it is above the latest stable release,
+otherwise the next patch. Adding a `## [1.4.0]` section on `main` makes its builds `1.4.0-beta1`, `1.4.0-beta2`
+and so on, each showing that section as change notes. Numbering continues after the highest version already on the
 Marketplace channel.
 
-Stable releases are published by creating a GitHub release with an `X.Y.Z` tag. Add the version's section to 
+Stable releases are published by creating a GitHub release with an `X.Y.Z` tag. Add the version's section to
 [CHANGELOG.md](CHANGELOG.md) first.
 
-To test prereleases, add the channel's repository in `Settings > Plugins > ⚙ > Manage Plugin Repositories`:
-- Beta: `https://plugins.jetbrains.com/plugins/beta/list`
-- Alpha: `https://plugins.jetbrains.com/plugins/alpha/list`
+To test beta prereleases, add this plugin repository in `Settings > Plugins > ⚙ > Manage Plugin Repositories`:
+- `https://plugins.jetbrains.com/plugins/beta/18813`

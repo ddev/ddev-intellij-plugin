@@ -8,7 +8,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      # Prereleases come from the alpha and beta branches.
+      # Prereleases are published to the beta channel by publish-prerelease.yml.
       - name: Require a stable version tag
         env:
           TAG: ${{ github.event.release.tag_name }}

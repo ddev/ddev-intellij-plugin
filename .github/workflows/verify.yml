@@ -2,7 +2,7 @@ name: Verify Plugin
 
 on:
   push:
-    branches: [ main, beta, alpha ]
+    branches: [ main ]
   pull_request:
     types: [ opened, synchronize, reopened ]
 

@@ -1,25 +1,29 @@
 name: Publish Prerelease
 
 on:
-  push:
-    branches: [ alpha, beta ]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
-# Queued per branch so version numbers never collide.
+# Queued so version numbers never collide.
 concurrency:
-  group: prerelease-${{ github.ref_name }}
+  group: prerelease-beta
   cancel-in-progress: false
 
 jobs:
-  checks:
-    uses: ./.github/workflows/build.yml
-
   version:
-    needs: checks
     runs-on: ubuntu-latest
     outputs:
+      should_publish: ${{ steps.version.outputs.should_publish }}
       version: ${{ steps.version.outputs.version }}
       previous: ${{ steps.version.outputs.previous }}
     steps:
+      - name: Require main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Beta prereleases must be published from main, got '$GITHUB_REF'"
+          exit 1
+
       - name: Fetch Sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -27,7 +31,7 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ github.ref_name }}
+          CHANNEL: beta
           PLUGIN_ID: '18813'
         run: |
           stable=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
@@ -46,6 +50,18 @@ jobs:
           pattern="^${base//./\\.}-${CHANNEL}([0-9]+)(\\+|$)"
           gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$base-$CHANNEL" \
             --jq '.[].ref | ltrimstr("refs/tags/")' > tags.txt
+
+          # Release notes and change detection compare against this channel's previous tag (or stable).
+          previous=$(grep -E "^${base//./\\.}-${CHANNEL}[0-9]+$" tags.txt | sort -V | tail -n 1 || true)
+          previous="${previous:-$stable}"
+
+          previous_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq .sha)
+          if [[ "$previous_sha" == "$GITHUB_SHA" ]]; then
+            echo "HEAD ($GITHUB_SHA) matches $previous; skipping prerelease."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           # Tags also count, in case the API lags behind uploads.
           {
             curl -fsS "https://plugins.jetbrains.com/api/plugins/$PLUGIN_ID/updates?channel=$CHANNEL&size=100" \
@@ -54,20 +70,23 @@ jobs:
           } > versions.txt
           last=$(sed -nE "s/${pattern}.*/\\1/p" versions.txt | sort -n | tail -n 1)
 
-          # Release notes compare against this channel's previous tag.
-          previous=$(grep -E "^${base//./\\.}-${CHANNEL}[0-9]+$" tags.txt | sort -V | tail -n 1 || true)
-
           version="$base-$CHANNEL$(( ${last:-0} + 1 ))"
-          echo "Publishing $version"
+          echo "Publishing $version (changes since $previous)"
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "previous=${previous:-$stable}" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    if: ${{ needs.version.outputs.should_publish == 'true' }}
+    uses: ./.github/workflows/build.yml
 
   publish:
-    needs: version
+    needs: [ version, checks ]
     uses: ./.github/workflows/publish-marketplace.yml
     with:
       version: ${{ needs.version.outputs.version }}
-      channel: ${{ github.ref_name }}
+      channel: beta
     secrets: inherit
 
   release:
