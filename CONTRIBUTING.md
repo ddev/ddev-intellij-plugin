@@ -49,7 +49,7 @@ A prerelease targets the newest version in [CHANGELOG.md](CHANGELOG.md) when it 
 otherwise the next patch. Adding a `## [1.4.0]` section on `main` makes its builds `1.4.0-beta1`, `1.4.0-beta2`
 and so on. Numbering continues after the highest version already on the Marketplace channel, and both the GitHub
 prerelease and JetBrains Marketplace change notes are generated automatically from PRs merged since the previous beta
-(or latest stable release).
+for that version (or the latest stable release).
 
 Stable releases are published by creating a GitHub release with an `X.Y.Z` tag. Add the version's section to
 [CHANGELOG.md](CHANGELOG.md) first.
