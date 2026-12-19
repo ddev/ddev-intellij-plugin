@@ -1,6 +1,7 @@
 import java.util.concurrent.ConcurrentSkipListSet
 import org.gradle.api.artifacts.repositories.RepositoryContentDescriptor
 import org.jetbrains.changelog.Changelog
+import org.jetbrains.changelog.markdownToHTML
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
@@ -165,10 +166,15 @@ intellijPlatform {
 
     pluginConfiguration {
         name = properties("pluginName")
-        // Prereleases use the change notes of their upcoming stable version.
+        // Prereleases pass GitHub-generated Markdown via CHANGE_NOTES_MD; stable releases use CHANGELOG.md.
         changeNotes.set(provider {
-            changelog.getOrNull(pluginVersion.substringBefore('-'))
-                ?.let { changelog.renderItem(it, Changelog.OutputType.HTML) }
+            val override = environment("CHANGE_NOTES_MD").orNull?.takeIf { it.isNotBlank() }
+            if (override != null) {
+                markdownToHTML(override)
+            } else {
+                changelog.getOrNull(pluginVersion.substringBefore('-'))
+                    ?.let { changelog.renderItem(it, Changelog.OutputType.HTML) }
+            }
         })
 
         ideaVersion {
