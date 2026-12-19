@@ -14,6 +14,7 @@ import de.php_perfect.intellij.ddev.state.DdevStateManager;
 import de.php_perfect.intellij.ddev.state.State;
 import de.php_perfect.intellij.ddev.util.DdevProjectRoot;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -60,9 +61,27 @@ public final class DdevRunnerImpl implements DdevRunner {
 
     @Override
     public void share(@NotNull Project project) {
+        this.share(project, null);
+    }
+
+    @Override
+    public void share(@NotNull Project project, @Nullable String provider) {
         final String title = DdevIntegrationBundle.message("ddev.run.share");
-        final Runner runner = Runner.getInstance(project);
-        runner.run(this.createCommandLine("share", project), title);
+        final GeneralCommandLine commandLine = this.createCommandLine("share", project);
+        if (provider != null && !provider.isBlank()) {
+            commandLine.addParameter("--provider=" + provider.trim());
+        }
+        Runner.getInstance(project).run(
+                commandLine,
+                title,
+                null,
+                handler -> ShareManager.getInstance(project).setShareProcessHandler(handler)
+        );
+    }
+
+    @Override
+    public void stopShare(@NotNull Project project) {
+        ShareManager.getInstance(project).stopSharing();
     }
 
     @Override
