@@ -17,6 +17,7 @@ jobs:
       should_publish: ${{ steps.version.outputs.should_publish }}
       version: ${{ steps.version.outputs.version }}
       previous: ${{ steps.version.outputs.previous }}
+      notes: ${{ steps.version.outputs.notes }}
     steps:
       - name: Require main branch
         if: github.ref != 'refs/heads/main'
@@ -71,10 +72,22 @@ jobs:
           last=$(sed -nE "s/${pattern}.*/\\1/p" versions.txt | sort -n | tail -n 1)
 
           version="$base-$CHANNEL$(( ${last:-0} + 1 ))"
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$version" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f previous_tag_name="$previous" \
+            --jq .body)
+
           echo "Publishing $version (changes since $previous)"
           echo "should_publish=true" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          delimiter="EOF_$(openssl rand -hex 16)"
+          {
+            echo "notes<<$delimiter"
+            printf '%s\n' "$notes"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
   checks:
     needs: version
@@ -87,6 +100,7 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
       channel: beta
+      change_notes: ${{ needs.version.outputs.notes }}
     secrets: inherit
 
   release:

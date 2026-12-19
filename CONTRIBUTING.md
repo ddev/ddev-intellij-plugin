@@ -47,8 +47,9 @@ tab using **Publish Prerelease → Run workflow** on `main`.
 
 A prerelease targets the newest version in [CHANGELOG.md](CHANGELOG.md) when it is above the latest stable release,
 otherwise the next patch. Adding a `## [1.4.0]` section on `main` makes its builds `1.4.0-beta1`, `1.4.0-beta2`
-and so on, each showing that section as change notes. Numbering continues after the highest version already on the
-Marketplace channel.
+and so on. Numbering continues after the highest version already on the Marketplace channel, and both the GitHub
+prerelease and JetBrains Marketplace change notes are generated automatically from PRs merged since the previous beta
+(or latest stable release).
 
 Stable releases are published by creating a GitHub release with an `X.Y.Z` tag. Add the version's section to
 [CHANGELOG.md](CHANGELOG.md) first.
