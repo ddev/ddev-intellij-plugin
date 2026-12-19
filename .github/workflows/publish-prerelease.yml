@@ -16,7 +16,6 @@ jobs:
     outputs:
       should_publish: ${{ steps.version.outputs.should_publish }}
       version: ${{ steps.version.outputs.version }}
-      previous: ${{ steps.version.outputs.previous }}
       notes: ${{ steps.version.outputs.notes }}
     steps:
       - name: Require main branch
@@ -35,6 +34,13 @@ jobs:
           CHANNEL: beta
           PLUGIN_ID: '18813'
         run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "HEAD ($GITHUB_SHA) is no longer main ($main_sha); skipping stale run."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           stable=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           if [[ ! "$stable" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
             echo "::error::Latest release tag '$stable' is not X.Y.Z"
@@ -81,7 +87,6 @@ jobs:
           echo "Publishing $version (changes since $previous)"
           echo "should_publish=true" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
           delimiter="EOF_$(openssl rand -hex 16)"
           {
             echo "notes<<$delimiter"
@@ -122,7 +127,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
-          generate_release_notes: true
-          previous_tag: ${{ needs.version.outputs.previous }}
+          body: ${{ needs.version.outputs.notes }}
           fail_on_unmatched_files: true
           files: distributions/*.zip
