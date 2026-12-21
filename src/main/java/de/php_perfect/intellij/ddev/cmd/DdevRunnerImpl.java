@@ -31,6 +31,13 @@ public final class DdevRunnerImpl implements DdevRunner {
     }
 
     @Override
+    public void startInBackground(@NotNull Project project) {
+        final String title = DdevIntegrationBundle.message("ddev.run.start");
+        final Runner runner = Runner.getInstance(project);
+        runner.runInBackground(this.createCommandLine("start", project), title, () -> this.updateDescription(project));
+    }
+
+    @Override
     public void restart(@NotNull Project project) {
         final String title = DdevIntegrationBundle.message("ddev.run.restart");
         final Runner runner = Runner.getInstance(project);

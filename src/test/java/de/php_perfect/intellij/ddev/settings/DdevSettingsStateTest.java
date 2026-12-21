@@ -61,13 +61,16 @@ final class DdevSettingsStateTest {
     @Test
     void workspaceSettingsStoresBinaryLocally() {
         final DdevWorkspaceSettings stored = new DdevWorkspaceSettings();
+        Assertions.assertFalse(stored.autoStart);
         stored.ddevBinary = "/custom/bin/ddev";
+        stored.autoStart = true;
 
         final DdevWorkspaceSettings loaded = new DdevWorkspaceSettings();
         loaded.loadState(stored);
 
         Assertions.assertSame(loaded, loaded.getState());
         Assertions.assertEquals("/custom/bin/ddev", loaded.ddevBinary);
+        Assertions.assertTrue(loaded.autoStart);
 
         final DdevWorkspaceSettings withNull = new DdevWorkspaceSettings();
         withNull.ddevBinary = null;

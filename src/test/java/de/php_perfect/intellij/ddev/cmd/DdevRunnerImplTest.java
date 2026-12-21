@@ -64,6 +64,27 @@ final class DdevRunnerImplTest extends BasePlatformTestCase {
     }
 
     @Test
+    void startInBackground() throws InterruptedException {
+        final ArgumentCaptor<GeneralCommandLine> commandLine = ArgumentCaptor.forClass(GeneralCommandLine.class);
+        final ArgumentCaptor<Runnable> afterCompletion = ArgumentCaptor.forClass(Runnable.class);
+        final CountDownLatch updated = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            updated.countDown();
+            return null;
+        }).when(this.stateManager).updateDescription();
+
+        new DdevRunnerImpl().startInBackground(getProject());
+
+        Mockito.verify(this.runner).runInBackground(commandLine.capture(), Mockito.eq("DDEV Start"), afterCompletion.capture());
+        Assertions.assertEquals("ddev start", commandLine.getValue().getCommandLineString());
+        Assertions.assertEquals(Path.of(getProject().getBasePath()), commandLine.getValue().getWorkDirectory().toPath());
+
+        ApplicationManager.getApplication().invokeAndWait(afterCompletion.getValue());
+
+        Assertions.assertTrue(updated.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
     void restart() throws InterruptedException {
         this.assertRunsAndRefreshesDescription(ddevRunner -> ddevRunner.restart(getProject()), "ddev restart", "DDEV Restart");
     }

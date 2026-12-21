@@ -78,6 +78,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
     @Test
     void resetShowsStoredSettings() {
         this.workspaceSettings.ddevBinary = "/usr/local/bin/ddev";
+        this.workspaceSettings.autoStart = true;
         this.settings.checkForUpdates = false;
         this.settings.watchDdev = true;
         this.settings.autoConfigureDataSource = false;
@@ -89,6 +90,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         Assertions.assertEquals("/usr/local/bin/ddev", this.binaryField().getText());
         Assertions.assertFalse(this.checkbox("Check for DDEV updates").isSelected());
         Assertions.assertTrue(this.checkbox("Watch DDEV state").isSelected());
+        Assertions.assertTrue(this.checkbox("Automatically start DDEV").isSelected());
         Assertions.assertFalse(this.checkbox("Data Source").isSelected());
         Assertions.assertTrue(this.checkbox("PHP Interpreter").isSelected());
         Assertions.assertFalse(this.checkbox("NodeJs Interpreter").isSelected());
@@ -104,7 +106,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.configurable.reset();
         Assertions.assertFalse(this.configurable.isModified());
 
-        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Data Source", "PHP Interpreter", "NodeJs Interpreter"}) {
+        for (String label : new String[]{"Check for DDEV updates", "Watch DDEV state", "Automatically start DDEV", "Data Source", "PHP Interpreter", "NodeJs Interpreter"}) {
             final JBCheckBox checkbox = this.checkbox(label);
             checkbox.setSelected(!checkbox.isSelected());
             Assertions.assertTrue(this.configurable.isModified(), label);
@@ -120,6 +122,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.binaryField().setText("");
         this.checkbox("Check for DDEV updates").setSelected(false);
         this.checkbox("Watch DDEV state").setSelected(false);
+        this.checkbox("Automatically start DDEV").setSelected(true);
         this.checkbox("Data Source").setSelected(false);
         this.checkbox("PHP Interpreter").setSelected(false);
         this.checkbox("NodeJs Interpreter").setSelected(false);
@@ -127,6 +130,7 @@ final class DdevSettingsConfigurableTest extends BasePlatformTestCase {
         this.configurable.apply();
 
         Assertions.assertEquals("", this.workspaceSettings.ddevBinary);
+        Assertions.assertTrue(this.workspaceSettings.autoStart);
         Assertions.assertFalse(this.settings.checkForUpdates);
         Assertions.assertFalse(this.settings.watchDdev);
         Assertions.assertFalse(this.settings.autoConfigureDataSource);
